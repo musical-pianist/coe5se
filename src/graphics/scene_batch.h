@@ -81,7 +81,7 @@ static void mod_install_scene_waits(const PluginApi *api) {
 }
 
 static void coe5seGraphicsDrawScene(void (*draw)(void)) {
-    if(!mod_scenes_enabled || !mod_scene_kind || mod_scene_drawing){draw();return;}
+    if(!ta_game_thread || !mod_scenes_enabled || !mod_scene_kind || mod_scene_drawing){draw();return;}
     int previous_highest=in_highest,previous_scope=decor_scope,previous_scene_scope=arrays_scene_scope,previous_replace=ta_scene_replace,previous_native_texture=arrays_native_texture;
     arrays_end_frame();mod_scene_drawing=1;in_highest=decor_scope=arrays_scene_scope=ta_scene_replace=1;arrays_native_texture=mod_scene_vfx_pass!=0;
     array_texture_begin_frame();arrays_begin_frame();
