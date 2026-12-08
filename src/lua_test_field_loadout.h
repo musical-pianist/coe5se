@@ -107,7 +107,7 @@ static int turnOnTestFieldTraining(void) {
 #ifdef __APPLE__
     if (!testFieldTrainingHooks.spellLevel) {
         gameUnitSpellWeaponLevel = GAME_FN(int (*)(int, int), RVA_UNIT_SPELL_WEAPON_LEVEL);
-        testFieldTrainingHooks.spellLevel = macRedirectCalls(RVA_UNIT_SPELL_WEAPON_LEVEL, (void *)testFieldSpellWeaponLevelHook, "unit_spell_weapon_level") > 0;
+        testFieldTrainingHooks.spellLevel = macHookCalls(RVA_UNIT_SPELL_WEAPON_LEVEL, (void *)testFieldSpellWeaponLevelHook, "unit_spell_weapon_level") > 0;
         if (testFieldTrainingHooks.spellLevel) {
             testFieldTrainingHooks.pathExpansionLevel = unitSpellWeaponLevel;
             unitSpellWeaponLevel = testFieldSpellWeaponLevelHook;

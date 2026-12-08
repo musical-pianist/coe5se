@@ -508,7 +508,7 @@ static int lDrawMonsterSprite(lua_State *L) {
         return 2;
     }
     int sprite = *(const int *)(monsterRecord((int)monster) + (RVA_MONSTER_SPRITES - RVA_MONSTER_TABLE));
-    if (sprite < 0 || sprite >= SPRITES_PER_KIND) return refuseSpriteDraw(L, call, "bad_sprite", "monster", monster, sprite);
+    if (!hasMonsterPicture(sprite)) return refuseSpriteDraw(L, call, "bad_sprite", "monster", monster, sprite);
     int results = drawFittedSprite(L, SPRITE_KIND_MONSTER, sprite, f);
     return results ? results : refuseSpriteDraw(L, call, "bad_sprite_size", "monster", monster, sprite);
 }

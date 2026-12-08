@@ -210,7 +210,12 @@ static int contentValuePlace(const ContentWriteRead *e, int row) {
     int width = v->type == T_MONSTER_ATTACK || v->type == T_I64 ? 8 : v->type == T_I16 ? 2 : 4;
     if (e->width != width) return CONTENT_PLACE_NONE;
     contentValueRange(v, &min, &max);
-    if (contentBytesInRange(e->bytes, width, min, max)) return CONTENT_PLACE_TAKES;
+    if (contentBytesInRange(e->bytes, width, min, max)) {
+        if (strcmp(v->name, "monsterSprite")) return CONTENT_PLACE_TAKES;
+        int sprite;
+        memcpy(&sprite, e->bytes, sizeof sprite);
+        return isMonsterSprite(sprite) ? CONTENT_PLACE_TAKES : CONTENT_PLACE_BROKEN;
+    }
     GameVarShape shape = gameVarShape(v);
     if (stride2 && at > 0 && !shape.nameBack && width == 4 &&
         ((shape.list == LIST_TO_BELOW_ZERO_I32 && contentBytesInRange(e->bytes, 4, -1, -1)) ||
@@ -219,7 +224,37 @@ static int contentValuePlace(const ContentWriteRead *e, int row) {
     return CONTENT_PLACE_BROKEN;
 }
 
+static const ContentWriteRead *contentReadEntries;
+static int contentReadCount;
+
+static int contentFinalWeaponInt(int weapon, int offset) {
+    for (int i = contentReadCount - 1; contentReadEntries && i >= 0; i--) {
+        const ContentWriteRead *o = &contentReadEntries[i];
+        if (o->kind == CONTENT_WEAPON && o->index == weapon && o->offset == offset && o->width == 4) {
+            int value;
+            memcpy(&value, o->bytes, sizeof value);
+            return value;
+        }
+    }
+    const unsigned char *record = contentRecord(CONTENT_WEAPON, weapon);
+    return record ? *(const int *)(record + offset) : 0;
+}
+
 static const char *contentWriteEntryRefusal(const ContentWriteRead *e) {
+    const unsigned char *terrain = e->kind == CONTENT_TERRAIN && e->offset == TERRAIN_FLAGS && e->width == 8 ? contentRecord(CONTENT_TERRAIN, e->index) : NULL;
+    if (terrain) {
+        unsigned long long old, bits;
+        memcpy(&old, terrain + TERRAIN_FLAGS, sizeof old);
+        memcpy(&bits, e->bytes, sizeof bits);
+        if (!isTerrainFlagsWrite(e->index, old, bits)) return "out_of_range";
+    }
+    if (e->kind == CONTENT_WEAPON && (e->offset == WEAPON_FLYMODE || e->offset == WEAPON_FLYLOOK) && e->width == 4) {
+        int own;
+        memcpy(&own, e->bytes, sizeof own);
+        int mode = e->offset == WEAPON_FLYMODE ? own : contentFinalWeaponInt(e->index, WEAPON_FLYMODE);
+        int look = e->offset == WEAPON_FLYLOOK ? own : contentFinalWeaponInt(e->index, WEAPON_FLYLOOK);
+        if (!isFlyPair(mode, look)) return "out_of_range";
+    }
     if (e->kind == CONTENT_CASTER_MAX_CAST)
         return e->offset || e->width != 2 ? "no_place" : contentBytesInRange(e->bytes, 2, 0, COMMANDER_CAST_MAX) ? NULL : "out_of_range";
     if (e->kind == CONTENT_NOEXPLODE) return e->offset || e->width != 1 ? "no_place" : e->bytes[0] > 1 ? "out_of_range" : NULL;
@@ -228,7 +263,7 @@ static const char *contentWriteEntryRefusal(const ContentWriteRead *e) {
     for (size_t i = 0; e->kind <= CONTENT_RITUAL && i < sizeof RECORD_WORDS / sizeof RECORD_WORDS[0]; i++) {
         const RecordWord *row = &RECORD_WORDS[i];
         if (row->record != e->kind || row->offset != e->offset || row->kind == WORD_ABILITY) continue;
-        if (row->kind == WORD_FLAG) {
+        if (row->kind == WORD_FLAG || row->kind == WORD_FLAG_CLEAR) {
             if (e->width == (row->size == 4 ? 4 : 8)) return NULL;
             continue;
         }
@@ -245,6 +280,9 @@ static const char *contentWriteEntryRefusal(const ContentWriteRead *e) {
             long long id = 0;
             if (e->width == a.stride) memcpy(&id, e->bytes, (size_t)a.idWidth);
             if (e->width == a.stride && (a.idWidth == 8 ? id : (int)id) >= 1) {
+                int value;
+                memcpy(&value, e->bytes + a.valueAt, sizeof value);
+                if (e->kind == CONTENT_MONSTER && !isMonsterAbilityValue((int)id, e->index, value)) return "out_of_range";
                 if (a.valueWidth == 8 || contentBytesInRange(e->bytes + a.valueAt, 4, INT_MIN, INT_MAX)) return NULL;
             } else if (e->width == a.idWidth && contentBytesZero(e->bytes, e->width)) return NULL;
             broken = 1;
@@ -273,6 +311,7 @@ static void useContentWritesChunk(const SaveChunk *chunk, SaveFile kind) {
         dropped = n, n = 0;
     }
     if (reason) writeLogWarning("content_writes_dropped", "file=save reason=%s", reason);
+    contentReadEntries = e, contentReadCount = n;
     for (int i = 0; i < n; i++) {
         const char *why = contentWriteEntryRefusal(&e[i]);
         if (!why) why = writeContent(e[i].kind, e[i].index, e[i].offset, e[i].bytes, e[i].width);
@@ -283,6 +322,7 @@ static void useContentWritesChunk(const SaveChunk *chunk, SaveFile kind) {
             dropped++;
         } else applied++;
     }
+    contentReadEntries = NULL, contentReadCount = 0;
     free(e);
     if (chunk || undone) writeLog("content_writes_read", "undone=%d applied=%d dropped=%d role=%d", undone, applied, dropped, netRoleNow());
 }

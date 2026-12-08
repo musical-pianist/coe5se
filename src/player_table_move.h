@@ -232,16 +232,12 @@ static const PlayerMacWord PLAYER_MAC_WORDS[] = {
 static struct { unsigned char *at; uint32_t word, old; } playerMoveWrites[PLAYER_MOVE_SITE_COUNT];
 static int playerMoveWriteCount;
 
-static uint32_t playerGameWord(unsigned int rva) {
-    uint32_t word;
-    memcpy(&word, gameBase + rva, 4);
-    return word;
-}
+static uint32_t playerGameWord(unsigned int rva) { return gameWordMac(gameBase + rva); }
 
 static void queuePlayerWord(unsigned int rva, uint32_t word) {
     playerMoveWrites[playerMoveWriteCount].at = gameBase + rva;
     playerMoveWrites[playerMoveWriteCount].word = word;
-    memcpy(&playerMoveWrites[playerMoveWriteCount++].old, gameBase + rva, 4);
+    playerMoveWrites[playerMoveWriteCount++].old = gameWordMac(gameBase + rva);
 }
 
 static int queuePlayerTableWrites(unsigned char *const tables[PLAYER_GROUP_COUNT]) {
@@ -285,13 +281,16 @@ static int queuePlayerTableWrites(unsigned char *const tables[PLAYER_GROUP_COUNT
 }
 
 static int writePlayerWords(void) {
+    for (int k = 0; k < playerMoveWriteCount; k++)
+        if (stepPointHolding(playerMoveWrites[k].at) && !writeGameWordMac(playerMoveWrites[k].at, playerMoveWrites[k].word)) return k;
     int i = 0;
     while (i < playerMoveWriteCount) {
         uintptr_t page = (uintptr_t)playerMoveWrites[i].at & ~(uintptr_t)MAC_PAGE_MASK;
         int end = i;
         while (end < playerMoveWriteCount && ((uintptr_t)playerMoveWrites[end].at & ~(uintptr_t)MAC_PAGE_MASK) == page) end++;
         if (mach_vm_protect(mach_task_self(), page, MAC_PAGE_MASK + 1, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY)) return i;
-        for (int k = i; k < end; k++) memcpy(playerMoveWrites[k].at, &playerMoveWrites[k].word, 4);
+        for (int k = i; k < end; k++)
+            if (!stepPointHolding(playerMoveWrites[k].at)) memcpy(playerMoveWrites[k].at, &playerMoveWrites[k].word, 4);
         if (mach_vm_protect(mach_task_self(), page, MAC_PAGE_MASK + 1, FALSE, VM_PROT_READ | VM_PROT_EXECUTE)) return i;
         sys_icache_invalidate((void *)page, MAC_PAGE_MASK + 1);
         i = end;

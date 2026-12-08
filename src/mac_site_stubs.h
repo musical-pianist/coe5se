@@ -426,7 +426,7 @@ static int installMacFactionSites(void) {
 }
 
 #define MAC_REDIRECTED_MAX 64
-static struct { unsigned int rva; void *hook; unsigned char *trampoline; int on; } macRedirected[MAC_REDIRECTED_MAX];
+static struct { unsigned int rva; void *hook; unsigned char *trampoline; int on, whole; } macRedirected[MAC_REDIRECTED_MAX];
 static int macRedirectedCount;
 
 static int macPointBranches(const unsigned char *from, unsigned char **to, void *hook, int *found) {
@@ -447,36 +447,82 @@ static int macPointBranches(const unsigned char *from, unsigned char **to, void 
         uint32_t nw = (op << 26) | ((uint32_t)((*to - (text + i)) >> 2) & 0x3ffffffu);
         pointed += writeGameCode(text + i, &nw, 4);
     }
+    for (int i = 0; i < stepPointCount; i++) {
+        StepPoint *p = &stepPoints[i];
+        unsigned char *at = gameBase + p->rva;
+        if (!isBl(p->word) || blTarget(at) != from) continue;
+        ++*found;
+        if (!*to && !(*to = newTrampoline(hook))) break;
+        pointed += writeGameWordMac(at, blTo(at, *to));
+    }
     return pointed;
 }
 
-static int macRedirectCalls(unsigned int rva, void *hook, const char *name) {
+static int relinkSitesOfMac(unsigned int rva) {
+    int calls = 0;
+    for (int s = 0; s < SITE_COUNT; s++) {
+        if (!siteInstalled[s] || SITES[s].targetRva != rva || !SITES[s].rvas[0]) continue;
+        void *end = siteGameTarget((CallSite)s);
+        if (siteWraps[s].count) pointWrapAt(siteWraps[s].list[siteWraps[s].count - 1], end);
+        else *siteHeadSlot((CallSite)s) = end;
+        for (int k = 0; k < MAX_SITE_CALLS && SITES[s].rvas[k]; k++) calls++;
+    }
+    return calls;
+}
+
+static int macRedirectCallsAs(unsigned int rva, void *hook, const char *name, int whole) {
     int entry = -1, found = 0;
     for (int i = 0; i < macRedirectedCount; i++)
         if (macRedirected[i].rva == rva && macRedirected[i].hook == hook) entry = i;
     unsigned char *trampoline = entry >= 0 ? macRedirected[entry].trampoline : NULL;
     int pointed = macPointBranches(gameBase + rva, &trampoline, hook, &found);
     writeLog("mac_calls_redirected", "function=%s found=%d pointed=%d", name, found, pointed);
-    if (pointed && entry < 0 && macRedirectedCount < MAC_REDIRECTED_MAX) {
+    if ((pointed || whole) && entry < 0 && macRedirectedCount < MAC_REDIRECTED_MAX) {
         entry = macRedirectedCount++;
         macRedirected[entry].rva = rva;
         macRedirected[entry].hook = hook;
-        macRedirected[entry].trampoline = trampoline;
     }
-    if (pointed && entry >= 0) macRedirected[entry].on = 1;
+    if (entry >= 0) macRedirected[entry].trampoline = trampoline;
+    if ((pointed || whole) && entry >= 0) macRedirected[entry].on = 1, macRedirected[entry].whole = whole;
     return pointed;
+}
+
+static int macRedirectCalls(unsigned int rva, void *hook, const char *name) { return macRedirectCallsAs(rva, hook, name, 0); }
+
+static int macHookCalls(unsigned int rva, void *hook, const char *name) {
+    int pointed = macRedirectCallsAs(rva, hook, name, 1), held = relinkSitesOfMac(rva);
+    if (held) writeLog("mac_calls_through_sites", "function=%s calls=%d", name, held);
+    return pointed + held;
+}
+
+static void *macWholeHookOf(unsigned int rva) {
+    for (int i = 0; i < macRedirectedCount; i++)
+        if (macRedirected[i].rva == rva && macRedirected[i].on && macRedirected[i].whole) return macRedirected[i].hook;
+    return NULL;
+}
+static unsigned char *macWholeHookTrampoline(unsigned int rva) {
+    for (int i = 0; i < macRedirectedCount; i++)
+        if (macRedirected[i].rva == rva && macRedirected[i].on && macRedirected[i].whole) return macRedirected[i].trampoline;
+    return NULL;
 }
 
 static int macRestoreCalls(unsigned int rva, void *hook, const char *name) {
     for (int i = 0; i < macRedirectedCount; i++) {
         if (macRedirected[i].rva != rva || macRedirected[i].hook != hook || !macRedirected[i].on) continue;
         unsigned char *game = gameBase + rva;
-        int found = 0, pointed = macPointBranches(macRedirected[i].trampoline, &game, NULL, &found);
+        int found = 0, pointed = macRedirected[i].trampoline ? macPointBranches(macRedirected[i].trampoline, &game, NULL, &found) : 0;
         writeLog("mac_calls_restored", "function=%s found=%d pointed=%d", name, found, pointed);
         if (pointed == found) macRedirected[i].on = 0;
+        if (macRedirected[i].whole && !macRedirected[i].on) relinkSitesOfMac(rva);
         return pointed == found;
     }
     return 1;
+}
+
+static unsigned char *macRedirectedTrampoline(unsigned int rva) {
+    for (int i = 0; i < macRedirectedCount; i++)
+        if (macRedirected[i].rva == rva && macRedirected[i].on) return macRedirected[i].trampoline;
+    return NULL;
 }
 
 static void *macRedirectedHook(unsigned int rva) {

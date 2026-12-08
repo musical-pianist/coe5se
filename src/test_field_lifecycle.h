@@ -174,8 +174,7 @@ static TestFieldCall testFieldUniqueCall = {RVA_NEW_UNIT_UNIQUE_CALL, RVA_MONSTE
 static const int32_t testFieldNoUnitCount = -1;
 static struct {
     StepHook hook;
-    uint32_t game, branch;
-    int put, on;
+    int put;
 } testFieldUniqueRead;
 
 static void testFieldUniqueCountRead(StepContext *ctx, const StepHook *hook) {
@@ -184,29 +183,15 @@ static void testFieldUniqueCountRead(StepContext *ctx, const StepHook *hook) {
 }
 
 static int pointTestFieldUniqueRead(void) {
-    if (testFieldUniqueRead.on) return 1;
-    unsigned char *at = gameBase + RVA_NEW_UNIT_UNIQUE_COUNT_READ;
-    if (!testFieldUniqueRead.put) {
-        memcpy(&testFieldUniqueRead.game, at, 4);
-        if (testFieldUniqueRead.game != NEW_UNIT_UNIQUE_COUNT_READ_WORD) {
-            writeLog("hook_skipped", "site=new_unit_unique reason=not_the_expected_code");
-            return 0;
-        }
-        testFieldUniqueRead.hook.handler = testFieldUniqueCountRead;
-        if (!putStepHookMac(RVA_NEW_UNIT_UNIQUE_COUNT_READ, &testFieldUniqueRead.hook, "new_unit_unique", 0)) return 0;
-        memcpy(&testFieldUniqueRead.branch, at, 4);
-        testFieldUniqueRead.put = testFieldUniqueRead.on = 1;
-        return 1;
+    if (testFieldUniqueRead.put) return 1;
+    uint32_t game = gameWordMac(gameBase + RVA_NEW_UNIT_UNIQUE_COUNT_READ);
+    if (game != NEW_UNIT_UNIQUE_COUNT_READ_WORD) {
+        writeLog("hook_skipped", "site=new_unit_unique reason=not_the_expected_code");
+        return 0;
     }
-    if (!writeGameCode(at, &testFieldUniqueRead.branch, 4)) return 0;
-    testFieldUniqueRead.on = 1;
-    return 1;
-}
-
-static int restoreTestFieldUniqueRead(void) {
-    if (!testFieldUniqueRead.on) return 1;
-    if (!writeGameCode(gameBase + RVA_NEW_UNIT_UNIQUE_COUNT_READ, &testFieldUniqueRead.game, 4)) return 0;
-    testFieldUniqueRead.on = 0;
+    testFieldUniqueRead.hook.handler = testFieldUniqueCountRead;
+    if (!putStepHookMac(RVA_NEW_UNIT_UNIQUE_COUNT_READ, &testFieldUniqueRead.hook, "new_unit_unique", 0)) return 0;
+    testFieldUniqueRead.put = 1;
     return 1;
 }
 #endif
@@ -254,8 +239,6 @@ static int testFieldNewUnitHook(int x, int y, int player, int commander, int mon
 static void turnOffTestFieldLifecycle(void) {
 #ifndef __APPLE__
     restoreTestFieldCall(&testFieldUniqueCall);
-#else
-    restoreTestFieldUniqueRead();
 #endif
     if (testFieldLife.pending || !testFieldLife.tracking) return;
     if (fanpatchHookEnable(gameBase + RVA_NEW_UNIT, 0)) testFieldLife.tracking = 0;

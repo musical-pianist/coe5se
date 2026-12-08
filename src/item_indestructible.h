@@ -59,9 +59,7 @@ static int putGroundItem(int x, int y, int item) {
 typedef int (*PlaneAtFn)(int x, int y);
 static PlaneAtFn indestructiblePlaneAt;
 
-static void noteClientGround(int holder, int x, int y);
-
-static int dropKeptItem(int x, int y, int item, int holder, const char *why) {
+static int placeKeptItem(int x, int y, int item, const char *why, int *px, int *py) {
     if (!squareOnMap(x, y)) {
         writeLogWarning("indestructible_item_lost", "item=%d x=%d y=%d why=%s reason=no_square", item, x, y, why);
         return 0;
@@ -75,7 +73,7 @@ static int dropKeptItem(int x, int y, int item, int holder, const char *why) {
                 if (!squareOnMap(sx, sy) || (r && indestructiblePlaneAt(sx, sy) != plane)) continue;
                 if (!putGroundItem(sx, sy, item)) continue;
                 writeLog("indestructible_item_grounded", "item=%d x=%d y=%d why=%s ring=%d", item, sx, sy, why, r);
-                noteClientGround(holder, sx, sy);
+                *px = sx, *py = sy;
                 return 1;
             }
         }
@@ -83,6 +81,13 @@ static int dropKeptItem(int x, int y, int item, int holder, const char *why) {
     writeLogWarning("indestructible_item_lost", "item=%d x=%d y=%d why=%s reason=no_room rings=%d", item, x, y, why, INDESTRUCTIBLE_RINGS);
     return 0;
 }
+
+static int dropKeptItem(int x, int y, int item, const char *why) {
+    int px, py;
+    return placeKeptItem(x, y, item, why, &px, &py);
+}
+
+static int holdBackClientKeptItem(int unit, int item, int x, int y, const char *why);
 
 #define ITEM_HELD_BY_BATTLE_X (-2)
 
@@ -95,7 +100,7 @@ static int unitGroundSquare(int unit, int *x, int *y) {
         *x = ux, *y = uy;
         return 1;
     }
-    if (ux <= ITEM_HELD_BY_BATTLE_X && (G32(RVA_IN_BATTLE) || battleAftermath)) {
+    if (ux <= ITEM_HELD_BY_BATTLE_X && (*(const unsigned char *)GAME_PTR(RVA_IN_BATTLE) || battleAftermath)) {
         *x = G32(RVA_BATTLE_X), *y = G32(RVA_BATTLE_Y);
         return 1;
     }
@@ -123,7 +128,7 @@ static int groundUnitKeptItemsAt(int unit, int x, int y, int have, const char *w
             writeLogWarning("indestructible_item_lost", "item=%d unit=%d why=%s reason=no_square", item, unit, why);
             continue;
         }
-        if (!dropKeptItem(x, y, item, unit, why)) continue;
+        if (!holdBackClientKeptItem(unit, item, x, y, why) && !dropKeptItem(x, y, item, why)) continue;
         setUnitItemAt(unit, p, -1);
         moved++;
     }
@@ -145,8 +150,9 @@ static void keptItemsAfter(int unit, const short kept[ITEM_POSITION_MAX]) {
     for (int p = 0; p < ITEM_POSITION_MAX; p++) {
         if (kept[p] < 0 || unitItemAt(unit, p) == kept[p]) continue;
         if (have < 0) have = unitGroundSquare(unit, &x, &y);
-        if (have) dropKeptItem(x, y, kept[p], unit, "no_longer_fits");
-        else writeLogWarning("indestructible_item_lost", "item=%d unit=%d why=no_longer_fits reason=no_square", kept[p], unit);
+        if (have) {
+            if (!holdBackClientKeptItem(unit, kept[p], x, y, "no_longer_fits")) dropKeptItem(x, y, kept[p], "no_longer_fits");
+        } else writeLogWarning("indestructible_item_lost", "item=%d unit=%d why=no_longer_fits reason=no_square", kept[p], unit);
     }
 }
 
@@ -157,7 +163,7 @@ static FoundItemFn gameFoundItemFn;
 
 static __attribute__((unused)) int indestructibleFoundItemHook(int x, int y, int item, int kind, int message) {
     int took = gameFoundItemFn(x, y, item, kind, message);
-    if (took <= 0 && itemKept(item)) dropKeptItem(x, y, item, -1, "no_taker");
+    if (took <= 0 && itemKept(item)) dropKeptItem(x, y, item, "no_taker");
     return took;
 }
 
@@ -173,8 +179,16 @@ static int groundLootKeptItems(int x, int y) {
 }
 
 typedef void (*RebuildArmyFn)(int x, int y);
+#ifdef __APPLE__
+static void *macRedirectedHook(unsigned int rva);
+#endif
 static __attribute__((unused)) void lootRebuildHook(int x, int y) {
-    GAME_FN(RebuildArmyFn, RVA_REBUILD_SQUARE_ARMY)(x, y);
+#ifdef __APPLE__
+    RebuildArmyFn recount = (RebuildArmyFn)macRedirectedHook(RVA_REBUILD_SQUARE_ARMY);
+    if (recount) recount(x, y);
+    else
+#endif
+        GAME_FN(RebuildArmyFn, RVA_REBUILD_SQUARE_ARMY)(x, y);
     groundLootKeptItems(x, y);
     battleAftermath = 0;
 }
@@ -200,7 +214,7 @@ static __attribute__((unused)) uint64_t indestructibleDamageHook(uint64_t unit, 
     uint64_t result = nextIndestructibleDamage(unit, damage);
     size_t at = (size_t)u * UNIT_SIZE;
     if (held <= ITEM_HELD_BY_BATTLE_X && (short)G16(RVA_UNIT_HP + at) <= 0 && G32(RVA_UNIT_X + at) == -1 &&
-        (G32(RVA_IN_BATTLE) || battleAftermath))
+        (*(const unsigned char *)GAME_PTR(RVA_IN_BATTLE) || battleAftermath))
         groundUnitKeptItemsAt(u, G32(RVA_BATTLE_X), G32(RVA_BATTLE_Y), 1, "died_held_by_battle");
     return result;
 }
@@ -213,17 +227,23 @@ static __attribute__((unused)) uint64_t indestructiblePromoteHook(uint64_t owner
     return result;
 }
 
-#ifndef __APPLE__
 static void indestructibleNewUnitBefore(const CallInfo *call) {
     int monster = (int)call->args[4];
     if (!keptItemsSize || monster < 0 || monster >= MONSTER_TABLE_MAX || monsterAbility(monster, MONSTER_ABILITY_UNIQUE) <= 0) return;
+#ifndef __APPLE__
     int preview = testFieldMonsterPreview.constructing && GetCurrentThreadId() == testFieldMonsterPreview.thread &&
                   monster == testFieldMonsterPreview.monster;
+#else
+    int preview = 0;
+#endif
     if (preview || testFieldAllowsSecondUnique()) return;
+#ifndef __APPLE__
     int unit = uniqueGroupUnitFirst(monster);
+#else
+    int unit = uniqueGroupSearch(monster, -1);
+#endif
     if (unit >= 0) groundUnitKeptItems(unit, "unique_remade");
 }
-#endif
 
 static int groundDeadKeptItems(void) {
     int last = G32(RVA_UNIT_COUNT), moved = 0;
@@ -245,73 +265,247 @@ static void clearRecordHook(int unit) {
     groundUnitKeptItems(unit, "record_cleared");
     GAME_FN(ClearUnitRecordFn, RVA_CLEAR_UNIT_RECORD)(unit);
 }
+#else
+// ---- Mac: the month and the inlined record clears ------------------------------------------------------------
+// @platform-split indestructible_clears: Windows redirects the RVA_CLEAR_UNIT_RECORD calls and wraps SITE_RECYCLE_UNITS, Mac step-hooks each inlined clear and the recycling copy's start
+
+static StepHook monthDeadHookMac;
+static void monthDeadStepMac(StepContext *ctx, const StepHook *hook) {
+    (void)ctx;
+    (void)hook;
+    groundDeadKeptItems();
+}
+
+static const struct { unsigned int rva; int unitReg; const char *name; } clearStepsMac[] = {
+    {RVA_RECYCLE_CLEAR_STEP, 19, "indestructible_recycle"},
+    {RVA_ELIMINATE_CLEAR_STEP, 25, "indestructible_eliminate"},
+    {RVA_OVERPOP_CLEAR_STEP_A, 20, "indestructible_overpop_a"},
+    {RVA_OVERPOP_CLEAR_STEP_B, 20, "indestructible_overpop_b"},
+};
+#define CLEAR_STEPS_MAC (int)(sizeof clearStepsMac / sizeof clearStepsMac[0])
+static StepHook clearStepHooksMac[CLEAR_STEPS_MAC];
+
+static void clearRecordStepMac(StepContext *ctx, const StepHook *hook) {
+    int i = (int)(hook - clearStepHooksMac);
+    groundUnitKeptItems((int)(uint32_t)ctx->x[clearStepsMac[i].unitReg], "record_cleared");
+}
+
+static int installClearRecordsMac(void) {
+    if (!gameCodeMatches) {
+        writeLogError("hook_skipped", "site=indestructible_clears reason=game_code_differs");
+        return 0;
+    }
+    monthDeadHookMac.handler = monthDeadStepMac;
+    int ok = putStepHookMac(RVA_RECYCLE_UNITS_COUNT_READ, &monthDeadHookMac, "indestructible_month", 0);
+    for (int i = 0; i < CLEAR_STEPS_MAC; i++) {
+        clearStepHooksMac[i].handler = clearRecordStepMac;
+        ok += putStepHookMac(clearStepsMac[i].rva, &clearStepHooksMac[i], clearStepsMac[i].name, 0);
+    }
+    return ok;
+}
+
+static unsigned char *macRedirectedTrampoline(unsigned int rva);
+
+static int redirectLootRebuildMac(void) {
+    unsigned char *at = gameBase + RVA_LOOT_REBUILD_ARMY_CALL, *now = blTarget(at);
+    unsigned char *recount = macRedirectedTrampoline(RVA_REBUILD_SQUARE_ARMY);
+    if (now != gameBase + RVA_REBUILD_SQUARE_ARMY && (!recount || now != recount)) {
+        writeLog("hook_skipped", "site=indestructible_loot reason=not_the_expected_call");
+        return 0;
+    }
+    unsigned char *trampoline = newTrampoline((void *)lootRebuildHook);
+    uint32_t word = trampoline ? blTo(at, trampoline) : 0;
+    if (trampoline && writeGameCode(at, &word, 4)) return 1;
+    writeLog("hook_skipped", "site=indestructible_loot reason=%s", trampoline ? "code_unwritable" : "no_padding");
+    return 0;
+}
 #endif
 
 // ---- A LAN client's ground -----------------------------------------------------------------------------------
 
-#define CLIENT_GROUND_MAX 512
+#define CLIENT_KEPT_MAX 512
 
-static struct { short x, y; int unit, turn, recordSent; } clientGround[CLIENT_GROUND_MAX];
-static int clientGroundCount;
+enum { CLIENT_KEPT_HELD, CLIENT_KEPT_RECORD_SENT, CLIENT_KEPT_RELEASED };
+static struct { short x, y, item; unsigned char state; int unit, turn; } clientKept[CLIENT_KEPT_MAX];
+static int clientKeptCount;
+static int clientKeptFromAlly;
+
+static void forgetClientKeptItems(void) {
+    if (clientKeptCount) writeLog("indestructible_held_items_reset", "count=%d reason=game_loaded", clientKeptCount);
+    clientKeptCount = 0;
+}
 
 typedef void (*SendSquareFn)(int player, int x, int y);
 static SendSquareFn indestructibleSendSquare;
 typedef int (*TwoHIncludesFn)(int player, int unit);
 static TwoHIncludesFn indestructibleTwoHIncludes;
+typedef void (*SendUnitFn)(int player, int unit);
+static SendUnitFn indestructibleSendUnit;
 
-static void noteClientGround(int holder, int x, int y) {
-    if (holder < 0 || !isNetworkClient()) return;
-    int turn = G32(RVA_TURN);
-    for (int i = 0; i < clientGroundCount; i++)
-        if (clientGround[i].unit == holder && clientGround[i].x == x && clientGround[i].y == y && clientGround[i].turn == turn) {
-            clientGround[i].recordSent = 0;
-            return;
-        }
-    if (clientGroundCount >= CLIENT_GROUND_MAX) {
-        writeLogWarning("indestructible_square_not_sent", "unit=%d x=%d y=%d reason=list_full max=%d", holder, x, y, CLIENT_GROUND_MAX);
-        return;
+static int holdBackClientKeptItem(int unit, int item, int x, int y, const char *why) {
+    if (unit < 0 || !isNetworkClient()) return 0;
+    if (clientKeptFromAlly) {
+        writeLog("indestructible_item_held_back", "item=%d unit=%d x=%d y=%d why=%s by=host", item, unit, x, y, why);
+        return 1;
     }
-    clientGround[clientGroundCount].x = (short)x, clientGround[clientGroundCount].y = (short)y;
-    clientGround[clientGroundCount].unit = holder, clientGround[clientGroundCount].turn = turn, clientGround[clientGroundCount].recordSent = 0;
-    clientGroundCount++;
+    if (clientKeptCount >= CLIENT_KEPT_MAX) {
+        writeLogWarning("indestructible_item_not_held_back", "item=%d unit=%d x=%d y=%d reason=list_full max=%d", item, unit, x, y, CLIENT_KEPT_MAX);
+        return 0;
+    }
+    clientKept[clientKeptCount].x = (short)x, clientKept[clientKeptCount].y = (short)y, clientKept[clientKeptCount].item = (short)item;
+    clientKept[clientKeptCount].state = CLIENT_KEPT_HELD, clientKept[clientKeptCount].unit = unit, clientKept[clientKeptCount].turn = G32(RVA_TURN);
+    clientKeptCount++;
+    writeLog("indestructible_item_held_back", "item=%d unit=%d x=%d y=%d why=%s", item, unit, x, y, why);
+    return 1;
 }
 
-static void clientGroundRecordSent(int unit) {
-    for (int i = 0; i < clientGroundCount; i++)
-        if (clientGround[i].unit == unit) clientGround[i].recordSent = 1;
-}
-
-static int sendClientGround(int player) {
-    int turn = G32(RVA_TURN), sent = 0;
-    for (int i = 0; i < clientGroundCount; i++) {
-        if (clientGround[i].turn != turn) continue;
-        int x = clientGround[i].x, y = clientGround[i].y, unit = clientGround[i].unit;
-        if (!clientGround[i].recordSent && indestructibleTwoHIncludes(player, unit) <= 0) {
-            writeLog("indestructible_square_not_sent", "unit=%d x=%d y=%d reason=host_keeps_holder", unit, x, y);
+static int releaseClientKept(int player, int state, int from, int owner, const char *by) {
+    int turn = G32(RVA_TURN), released = 0;
+    for (int i = from; i < clientKeptCount; i++) {
+        if (clientKept[i].state != state || clientKept[i].turn != turn) continue;
+        int u = clientKept[i].unit;
+        if (owner >= 0 && (short)G16(RVA_UNIT_PLAYER + (size_t)u * UNIT_SIZE) == owner) continue;
+        int px, py;
+        clientKept[i].state = CLIENT_KEPT_RELEASED;
+        if (!placeKeptItem(clientKept[i].x, clientKept[i].y, clientKept[i].item, "held_back", &px, &py)) {
+            clientKept[i].unit = -1;
             continue;
         }
-        const char *by = clientGround[i].recordSent ? "record" : "2h";
-        for (int j = i + 1; j < clientGroundCount; j++)
-            if (clientGround[j].x == x && clientGround[j].y == y) clientGround[j].turn = turn - 1;
+        clientKept[i].x = (short)px, clientKept[i].y = (short)py;
+        released++;
+    }
+    int sent = 0;
+    for (int i = from; i < clientKeptCount && released; i++) {
+        if (clientKept[i].state != CLIENT_KEPT_RELEASED || clientKept[i].unit < 0) continue;
+        int x = clientKept[i].x, y = clientKept[i].y;
+        for (int j = i; j < clientKeptCount; j++)
+            if (clientKept[j].state == CLIENT_KEPT_RELEASED && clientKept[j].x == x && clientKept[j].y == y) clientKept[j].unit = -1;
         indestructibleSendSquare(player, x, y);
         sent++;
-        writeLog("indestructible_square_sent", "player=%d x=%d y=%d unit=%d by=%s", player, x, y, unit, by);
+        writeLog("indestructible_square_sent", "player=%d x=%d y=%d by=%s", player, x, y, by);
     }
-    clientGroundCount = 0;
+    int n = 0;
+    for (int i = 0; i < clientKeptCount; i++)
+        if (clientKept[i].state != CLIENT_KEPT_RELEASED) clientKept[n++] = clientKept[i];
+    clientKeptCount = n;
     return sent;
 }
 
 static uint64_t (*gamePutFullUnitFn)(uint64_t unit);
 static __attribute__((unused)) uint64_t indestructiblePutFullUnitHook(uint64_t unit) {
-    if (isNetworkClient()) clientGroundRecordSent((int)unit);
+    if (isNetworkClient())
+        for (int i = 0; i < clientKeptCount; i++)
+            if (clientKept[i].unit == (int)unit && clientKept[i].state == CLIENT_KEPT_HELD) clientKept[i].state = CLIENT_KEPT_RECORD_SENT;
     return gamePutFullUnitFn(unit);
+}
+
+static uint64_t (*gameSendUnitFn)(uint64_t player, uint64_t unit);
+static __attribute__((unused)) uint64_t indestructibleSendUnitHook(uint64_t player, uint64_t unit) {
+    uint64_t result = gameSendUnitFn(player, unit);
+    if (isNetworkClient()) releaseClientKept((int)(short)player, CLIENT_KEPT_RECORD_SENT, 0, -1, "record");
+    return result;
+}
+
+static uint64_t (*gameSendUnitsFn)(uint64_t player, uint64_t count, uint64_t units);
+static __attribute__((unused)) uint64_t indestructibleSendUnitsHook(uint64_t player, uint64_t count, uint64_t units) {
+    uint64_t result = gameSendUnitsFn(player, count, units);
+    if (isNetworkClient()) releaseClientKept((int)(short)player, CLIENT_KEPT_RECORD_SENT, 0, -1, "record");
+    return result;
+}
+
+static int unitHasKeptItems(int unit) {
+    for (int p = 0; p < ITEM_POSITION_MAX; p++)
+        if (itemKept(unitItemAt(unit, p))) return 1;
+    for (int i = 0; i < clientKeptCount; i++)
+        if (clientKept[i].unit == unit && clientKept[i].state != CLIENT_KEPT_RELEASED) return 1;
+    return 0;
+}
+
+static uint64_t (*gameSendKillUnitFn)(uint64_t player, uint64_t unit);
+static __attribute__((unused)) uint64_t indestructibleSendKillUnitHook(uint64_t player, uint64_t unit) {
+    int u = (int)unit, p = (int)(short)player;
+    if (isNetworkClient() && u >= 0 && u < UNIT_TABLE_MAX && (short)G16(RVA_UNIT_PLAYER + (size_t)u * UNIT_SIZE) == p && unitHasKeptItems(u)) {
+        groundUnitKeptItems(u, "killed");
+        indestructibleSendUnit(p, u);
+    }
+    return gameSendKillUnitFn(player, unit);
+}
+
+static uint64_t (*gameItemTransferFn)(uint64_t unit, uint64_t position, uint64_t inFight);
+static __attribute__((unused)) uint64_t indestructibleItemTransferHook(uint64_t unit, uint64_t position, uint64_t inFight) {
+    int from = clientKeptCount, u = (int)unit;
+    uint64_t result = gameItemTransferFn(unit, position, inFight);
+    if (isNetworkClient() && u >= 0 && u < UNIT_TABLE_MAX && clientKeptCount > from) {
+        int owner = (short)G16(RVA_UNIT_PLAYER + (size_t)u * UNIT_SIZE);
+        releaseClientKept(owner, CLIENT_KEPT_HELD, from, owner, "ally_give");
+    }
+    return result;
+}
+
+static uint64_t (*gameRecvAllyItemFn)(void);
+static __attribute__((unused)) uint64_t indestructibleRecvAllyItemHook(void) {
+    clientKeptFromAlly++;
+    uint64_t result = gameRecvAllyItemFn();
+    clientKeptFromAlly--;
+    return result;
+}
+
+static int releaseClientKeptAt2h(int player) {
+    int turn = G32(RVA_TURN);
+    for (int i = 0; i < clientKeptCount; i++) {
+        if (clientKept[i].state == CLIENT_KEPT_RELEASED) continue;
+        if (clientKept[i].turn == turn && (clientKept[i].state == CLIENT_KEPT_RECORD_SENT || indestructibleTwoHIncludes(player, clientKept[i].unit) > 0)) {
+            clientKept[i].state = CLIENT_KEPT_RECORD_SENT;
+            continue;
+        }
+        writeLog("indestructible_item_not_grounded", "item=%d unit=%d x=%d y=%d reason=host_keeps_holder", clientKept[i].item, clientKept[i].unit, clientKept[i].x, clientKept[i].y);
+        clientKept[i].state = CLIENT_KEPT_RELEASED, clientKept[i].unit = -1;
+    }
+    int sent = releaseClientKept(player, CLIENT_KEPT_RECORD_SENT, 0, -1, "2h");
+    clientKeptCount = 0;
+    return sent;
 }
 
 static uint64_t (*gameSavePlayer2hFn)(uint64_t player, uint64_t path);
 static __attribute__((unused)) uint64_t indestructibleSave2hHook(uint64_t player, uint64_t path) {
-    if (isNetworkClient()) sendClientGround((int)player);
+    if (isNetworkClient()) releaseClientKeptAt2h((int)player);
     return gameSavePlayer2hFn(player, path);
 }
+
+#ifdef __APPLE__
+// ---- Mac: the client's 2h --------------------------------------------------------------------------------------
+
+static int twoHUnitIncludedMac(int player, int unit) {
+    if (unit < 0 || unit > G32(RVA_UNIT_COUNT) || unit >= UNIT_TABLE_MAX || player < 0) return 0;
+    size_t at = (size_t)unit * UNIT_SIZE;
+    if ((short)G16(RVA_UNIT_HP + at) <= 0) return 0;
+    if ((short)G16(RVA_UNIT_PLAYER + at) == player) return 1;
+    int x = G32(RVA_UNIT_X + at), y = G32(RVA_UNIT_X + 4 + at);
+    if (!squareOnMap(x, y)) return 0;
+    size_t square = (size_t)x * MAP_COLUMN_SQUARES + (size_t)y;
+    if ((short)G16(RVA_SQUARE_ARMY + square * 2) >= 0) return 0;
+    const unsigned char *record = gameBase + RVA_SQUARE_RECORDS + square * SQUARE_SIZE;
+    short owner, holder;
+    memcpy(&owner, record + SQUARE_ARMY_OWNER, 2);
+    memcpy(&holder, record + SQUARE_HOLDER, 2);
+    return owner == player || holder == player;
+}
+
+static StepHook save2hHookMac;
+static void save2hStepMac(StepContext *ctx, const StepHook *hook) {
+    (void)hook;
+    if (isNetworkClient()) releaseClientKeptAt2h((int)(int32_t)ctx->x[20]);
+}
+
+static int installSave2hMac(void) {
+    if (!gameCodeMatches) {
+        writeLogError("hook_skipped", "site=indestructible_save_2h reason=game_code_differs");
+        return 0;
+    }
+    save2hHookMac.handler = save2hStepMac;
+    return putStepHookMac(RVA_SAVE_2H_PLAYER_CHECK, &save2hHookMac, "indestructible_save_2h", 0);
+}
+#endif
 
 // ---- The square's info window --------------------------------------------------------------------------------
 
@@ -341,33 +535,50 @@ static __attribute__((unused)) uint64_t groundInfoRow(short style) {
 
 static int indestructiblePlaneAtGame(int x, int y) { return GAME_FN(PlaneAtFn, RVA_PLANE_AT)(x, y); }
 
-// @platform-split indestructible: Windows only for now; Mac inlines the record clears and hooks the rebuild through its callers
+// @platform-split indestructible: Mac step-hooks its inlined record clears and 2h save, mirrors RVA_2H_UNIT_INCLUDED, and runs the factions' recount in the loot's redirect
 static int installIndestructible(void) {
     if (indestructibleState) return indestructibleState > 0;
     if (!indestructiblePlaneAt) indestructiblePlaneAt = indestructiblePlaneAtGame;
-#ifdef __APPLE__
-    indestructibleState = -1;
-    writeLogWarning("indestructible_not_installed", "reason=windows_first");
-    return 0;
-#else
     char owner[64];
     moduleFileName((void *)groundInfoRow, owner, sizeof owner);
     void *found = gameBase + RVA_FOUND_ITEM;
     int entries = fanpatchHookCreate(found, (void *)indestructibleFoundItemHook, (void **)&gameFoundItemFn) && fanpatchHookEnable(found, 1);
     entries += installEnforceItemsHook();
     indestructibleSendSquare = GAME_FN(SendSquareFn, RVA_NET_SEND_SQUARE);
+#ifndef __APPLE__
     indestructibleTwoHIncludes = GAME_FN(TwoHIncludesFn, RVA_2H_UNIT_INCLUDED);
-    void *putUnit = gameBase + RVA_NET_PUT_FULL_UNIT, *save2h = gameBase + RVA_SAVE_PLAYER_2H;
-    entries += fanpatchHookCreate(putUnit, (void *)indestructiblePutFullUnitHook, (void **)&gamePutFullUnitFn) && fanpatchHookEnable(putUnit, 1);
-    entries += fanpatchHookCreate(save2h, (void *)indestructibleSave2hHook, (void **)&gameSavePlayer2hFn) && fanpatchHookEnable(save2h, 1);
+#else
+    indestructibleTwoHIncludes = twoHUnitIncludedMac;
+#endif
+    indestructibleSendUnit = GAME_FN(SendUnitFn, RVA_NET_SEND_UNIT);
+    static const struct { unsigned int rva; void *hook; void **game; } lan[] = {
+        {RVA_NET_PUT_FULL_UNIT, (void *)indestructiblePutFullUnitHook, (void **)&gamePutFullUnitFn},
+#ifndef __APPLE__
+        {RVA_SAVE_PLAYER_2H, (void *)indestructibleSave2hHook, (void **)&gameSavePlayer2hFn},
+#endif
+        {RVA_NET_SEND_UNIT, (void *)indestructibleSendUnitHook, (void **)&gameSendUnitFn},
+        {RVA_NET_SEND_UNITS, (void *)indestructibleSendUnitsHook, (void **)&gameSendUnitsFn},
+        {RVA_NET_SEND_KILL_UNIT, (void *)indestructibleSendKillUnitHook, (void **)&gameSendKillUnitFn},
+        {RVA_ITEM_TRANSFER, (void *)indestructibleItemTransferHook, (void **)&gameItemTransferFn},
+        {RVA_NET_RECV_ALLY_ITEM, (void *)indestructibleRecvAllyItemHook, (void **)&gameRecvAllyItemFn},
+    };
+    int lanCount = (int)(sizeof lan / sizeof lan[0]);
+    for (int i = 0; i < lanCount; i++) {
+        void *target = gameBase + lan[i].rva;
+        entries += fanpatchHookCreate(target, lan[i].hook, lan[i].game) && fanpatchHookEnable(target, 1);
+    }
     int sites = wrapSite(SITE_REMOVE_UNIT, (void *)indestructibleRemoveUnitHook, (void **)&nextIndestructibleRemoveUnit) +
                 wrapSite(SITE_PROMOTE_UNIT, (void *)indestructiblePromoteHook, (void **)&nextIndestructiblePromote) +
                 wrapSite(SITE_FIGHT_THE_FIGHT, (void *)indestructibleFightHook, (void **)&nextIndestructibleFight) +
                 wrapSite(SITE_DAMAGE_UNIT, (void *)indestructibleDamageHook, (void **)&nextIndestructibleDamage) +
+#ifndef __APPLE__
                 wrapSite(SITE_RECYCLE_UNITS, (void *)indestructibleRecycleHook, (void **)&nextIndestructibleRecycle) +
+#endif
                 apiObserve(SITE_NEW_UNIT, indestructibleNewUnitBefore, NULL) +
                 wrapSite(SITE_SQUARE_INFO_SCREEN, (void *)groundInfoScreen, (void **)&nextGroundInfoScreen) +
                 wrapSite(SITE_SQUARE_INFO_BUTTON_ROW, (void *)groundInfoRow, (void **)&nextGroundInfoRow);
+    int siteCount = 8;
+#ifndef __APPLE__
     static const struct { unsigned int rva, target; const char *label; } calls[] = {
         {RVA_LOOT_REBUILD_ARMY_CALL, RVA_REBUILD_SQUARE_ARMY, "indestructible_loot"},
         {RVA_RECYCLE_CLEAR_RECORD_CALL, RVA_CLEAR_UNIT_RECORD, "indestructible_recycle"},
@@ -379,11 +590,15 @@ static int installIndestructible(void) {
     int redirects = 0, callCount = (int)(sizeof calls / sizeof calls[0]);
     for (int i = 0; i < callCount; i++)
         redirects += redirectBattleCall(calls[i].rva, calls[i].target, i ? (void *)clearRecordHook : (void *)lootRebuildHook, calls[i].label);
-    int ok = entries + sites + redirects, parts = 4 + 8 + callCount;
+#else
+    int redirects = redirectLootRebuildMac() + installClearRecordsMac() + installSave2hMac();
+    int callCount = 1 + 1 + CLEAR_STEPS_MAC + 1;
+    siteCount--;
+#endif
+    int ok = entries + sites + redirects, parts = 2 + lanCount + siteCount + callCount;
     indestructibleState = ok == parts ? 1 : -1;
     writeInstallLogFields("indestructible_installed", ok, parts, "entries=%d sites=%d calls=%d owner=%s", entries, sites, redirects, owner);
     return indestructibleState > 0;
-#endif
 }
 
 static int indestructibleLine(int item, int on, int mod) {

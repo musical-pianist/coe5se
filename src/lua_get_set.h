@@ -775,9 +775,9 @@ static void pushRecordWord(lua_State *L, const char *name, int kind, const unsig
                                                                                                     : *(const long long *)at);
         return;
     }
-    if (row && row->kind == WORD_FLAG) {
+    if (row && (row->kind == WORD_FLAG || row->kind == WORD_FLAG_CLEAR)) {
         unsigned long long bits = row->size == 4 ? *(const unsigned int *)(record + row->offset) : *(const unsigned long long *)(record + row->offset);
-        lua_pushboolean(L, (bits & row->value) == row->value);
+        lua_pushboolean(L, row->kind == WORD_FLAG ? (bits & row->value) == row->value : !(bits & row->value));
         return;
     }
     switch (kind) {
@@ -847,6 +847,47 @@ static const char *setWeaponRuleTraits(int weapon, int rule, const char *traits,
 static int lastWeaponNumber(void) { return tableRecords(TABLE_WEAPON) - 1; }
 static int lastTerrainCode(void) { return TERRAIN_TABLE_MAX - 1; }
 
+static int hasKindPicture(int kind, long long sprite, int count) {
+    if (sprite < 0 || sprite >= SPRITES_PER_KIND) return 0;
+    if (sprite < count) return 1;
+    const int *list = ((int *const *)GAME_PTR(RVA_SPRITE_REPLACED))[kind];
+    return list && list[sprite] >= 0;
+}
+
+static int hasMonsterPicture(long long sprite) { return hasKindPicture(SPRITE_KIND_MONSTER, sprite, MONSTER_TRS_SPRITES); }
+
+static int isMonsterSprite(long long sprite) {
+    return hasMonsterPicture(sprite) && hasMonsterPicture(sprite + 1);
+}
+
+static int isTerrainDrawable(long long terrain) {
+    if (terrain < 0 || terrain >= TERRAIN_TABLE_MAX) return 0;
+    return G8(RVA_TERRAIN_SPR_SKIP + terrain) || hasKindPicture(SPRITE_KIND_TERRAIN, terrain, TERRAIN_TRS_SPRITES);
+}
+
+static int isTerrainFlagsWrite(long long terrain, unsigned long long old, unsigned long long bits) {
+    return !(old & TERRAIN_FLAG_INVISIBLE) || (bits & TERRAIN_FLAG_INVISIBLE) || isTerrainDrawable(terrain);
+}
+
+static int isFlyPair(long long mode, long long look) {
+    if (mode < 1) return 1;
+    if (mode == 1) return hasKindPicture(SPRITE_KIND_BLAST, look, BLAST_TRS_SPRITES);
+    return look < VISUAL_FX_ROWS;
+}
+
+static int monsterOffsetRange(long long ability, long long monster, lua_Integer *min, lua_Integer *max) {
+    int shape = ability == MONSTER_ABILITY_LANDSHAPE || ability == MONSTER_ABILITY_LANDSHAPE + 1;
+    *min = -monster, *max = G32(RVA_MONSTER_COUNT) - monster;
+    if (shape) *min = *min < -MONSTER_LANDSHAPE_MAX ? -MONSTER_LANDSHAPE_MAX : *min, *max = *max > MONSTER_LANDSHAPE_MAX ? MONSTER_LANDSHAPE_MAX : *max;
+    return shape || ability == MONSTER_ABILITY_LOOKSLIKE || ability == MONSTER_ABILITY_GROWOFFS || ability == MONSTER_ABILITY_SPAWNOFFS ||
+           (ability >= MONSTER_ABILITY_ELYSIUMSHAPE && ability < MONSTER_ABILITY_ELYSIUMSHAPE + MONSTER_PLANE_SHAPES);
+}
+
+static int isMonsterAbilityValue(long long ability, long long monster, long long value) {
+    lua_Integer min, max;
+    return !value || !monsterOffsetRange(ability, monster, &min, &max) || (value >= min && value <= max);
+}
+
 #define ITEM_TYPE_LAST 8
 static void recordWordRange(int kind, const RecordWord *row, lua_Integer *min, lua_Integer *max) {
     *min = row->size == 1 ? SCHAR_MIN : row->size == 2 ? SHRT_MIN : row->size == 4 ? INT_MIN : LUA_MININTEGER;
@@ -854,6 +895,7 @@ static void recordWordRange(int kind, const RecordWord *row, lua_Integer *min, l
     if (kind == RECORD_ITEM && !strcmp(row->word, "itemwep")) *min = -1, *max = lastWeaponNumber();
     else if (kind == RECORD_WEAPON && !strcmp(row->word, "nextalwayswep")) *min = -(lastWeaponNumber() + 1), *max = lastWeaponNumber() + 1;
     else if (kind == RECORD_ITEM && !strcmp(row->word, "type")) *min = 0, *max = ITEM_TYPE_LAST;
+    else if (kind == RECORD_WEAPON && !strcmp(row->word, "look")) *max = VISUAL_FX_ROWS - 1;
     else if ((kind == RECORD_CLASS && !strcmp(row->word, "hometerr")) || (kind == RECORD_RITUAL && !strcmp(row->word, "terr"))) *max = lastTerrainCode();
 }
 
@@ -950,10 +992,13 @@ static int setRecordWord(lua_State *L, const GameVar *v, int arg) {
     long long ability = row && row->kind == WORD_ABILITY ? (long long)row->value : -1;
     if (!row && (kind == RECORD_MONSTER || kind == RECORD_ITEM || kind == RECORD_RITUAL)) ability = abilityIdOfWord(word);
     if (!row && ability < 0) return luaL_error(L, "%s: unknown word '%s'", v->name, word);
-    if (row && row->kind == WORD_FLAG) {
+    if (row && (row->kind == WORD_FLAG || row->kind == WORD_FLAG_CLEAR)) {
         if (lua_type(L, arg + 1) != LUA_TBOOLEAN) return refuseRecordWrite(L, "needs_boolean", v->name, index, word);
-        unsigned long long bits = row->size == 4 ? *(const unsigned int *)(record + row->offset) : *(const unsigned long long *)(record + row->offset);
-        bits = lua_toboolean(L, arg + 1) ? bits | row->value : bits & ~row->value;
+        unsigned long long old = row->size == 4 ? *(const unsigned int *)(record + row->offset) : *(const unsigned long long *)(record + row->offset);
+        int on = lua_toboolean(L, arg + 1) == (row->kind == WORD_FLAG);
+        unsigned long long bits = on ? old | row->value : old & ~row->value;
+        if (kind == RECORD_TERRAIN && row->offset == TERRAIN_FLAGS && !isTerrainFlagsWrite(index, old, bits))
+            return refuseRecordWrite(L, "bad_sprite", v->name, index, word);
         unsigned int low = (unsigned int)bits;
         const char *reason = writeContent(kind, index, row->offset, row->size == 4 ? (const void *)&low : (const void *)&bits, row->size == 4 ? 4 : 8);
         return reason ? refuseRecordWrite(L, reason, v->name, index, word) : 0;
@@ -967,6 +1012,15 @@ static int setRecordWord(lua_State *L, const GameVar *v, int arg) {
                           (long long)value, (long long)min, (long long)max);
             return 0;
         }
+        if (kind == RECORD_WEAPON && (row->offset == WEAPON_FLYMODE || row->offset == WEAPON_FLYLOOK)) {
+            long long mode = row->offset == WEAPON_FLYMODE ? value : *(const int *)(record + WEAPON_FLYMODE);
+            long long look = row->offset == WEAPON_FLYLOOK ? value : *(const int *)(record + WEAPON_FLYLOOK);
+            if (!isFlyPair(mode, look)) {
+                LuaScript *s = luaScriptOf(L);
+                refuseLuaCall(s ? s->mod : "?", "coe5.set", "bad_flylook", "name=%s index=%d word=%s flymode=%lld flylook=%lld", v->name, index, word, mode, look);
+                return 0;
+            }
+        }
         unsigned char bytes[8];
         if (row->size == 1) bytes[0] = (unsigned char)value;
         else if (row->size == 2) *(short *)bytes = (short)value;
@@ -974,6 +1028,13 @@ static int setRecordWord(lua_State *L, const GameVar *v, int arg) {
         else *(long long *)bytes = value;
         const char *reason = writeContent(kind, index, row->offset, bytes, row->size);
         return reason ? refuseRecordWrite(L, reason, v->name, index, word) : 0;
+    }
+    if (kind == RECORD_MONSTER && !isMonsterAbilityValue(ability, index, value)) {
+        monsterOffsetRange(ability, index, &min, &max);
+        LuaScript *s = luaScriptOf(L);
+        refuseLuaCall(s ? s->mod : "?", "coe5.set", "out_of_range", "name=%s index=%d word=%s value=%lld min=%lld max=%lld", v->name, index, word,
+                      (long long)value, (long long)min, (long long)max);
+        return 0;
     }
     const char *reason = setRecordAbility(kind, index, ability, value);
     return reason ? refuseRecordWrite(L, reason, v->name, index, word) : 0;
@@ -1578,9 +1639,7 @@ static const char *writeAiAttackMargin(int margin) {
         {RVA_WAYTOGO_MARGIN_HUMAN - 8, MARGIN_IMM12, 10}, {RVA_WAYTOGO_MARGIN_HUMAN, MARGIN_IMM12, 10},
     };
     for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
-        uint32_t live;
-        memcpy(&live, GAME_PTR(words[i].at), sizeof live);
-        uint32_t word = patchedWord(live, words[i].mask, (uint32_t)margin << words[i].shift);
+        uint32_t word = patchedWord(gameWordMac(GAME_PTR(words[i].at)), words[i].mask, (uint32_t)margin << words[i].shift);
         if (!writeGameCode(GAME_PTR(words[i].at), &word, sizeof word)) return "code_unwritable";
     }
 #else
@@ -1747,6 +1806,7 @@ static int setContentValue(lua_State *L, const GameVar *v, unsigned char *p, int
         value = luaL_checkinteger(L, arg);
         contentValueRange(v, &min, &max);
         if (value < min || value > max) return refuseSetValue(L, "out_of_range", v, value, min, max);
+        if (!strcmp(v->name, "monsterSprite") && !isMonsterSprite(value)) return refuseContentWrite(L, "bad_sprite", v, index, value);
     }
     if (!p) return shape.list != LIST_NONE ? luaL_error(L, "%s: index %d past end of list", v->name, v->count2 > 1 ? at2 : index)
                                            : luaL_error(L, "%s: index %d out of range", v->name, index);
@@ -1794,6 +1854,14 @@ static int setContentValue(lua_State *L, const GameVar *v, unsigned char *p, int
     case T_CLASS_ABILITY:
     case T_MONSTER_ABILITY:
         if (at2 < 1) return refuseContentWrite(L, "bad_ability", v, index, value);
+        if (v->type == T_MONSTER_ABILITY && !isMonsterAbilityValue(at2, index, value)) {
+            lua_Integer min, max;
+            monsterOffsetRange(at2, index, &min, &max);
+            LuaScript *s = luaScriptOf(L);
+            refuseLuaCall(s ? s->mod : "?", "coe5.set", "out_of_range", "name=%s index=%d ability=%d value=%lld min=%lld max=%lld", v->name, index, at2,
+                          (long long)value, (long long)min, (long long)max);
+            return 0;
+        }
         reason = setRecordAbility(v->type == T_CLASS_ABILITY ? RECORD_CLASS : RECORD_MONSTER, index, at2, value);
         break;
     case T_RITUAL_CASTER_MAX_CAST: {
@@ -1815,6 +1883,8 @@ static int setContentValue(lua_State *L, const GameVar *v, unsigned char *p, int
     default: {
         int width = v->type == T_I64 ? 8 : v->type == T_I16 ? 2 : 4;
         long long wide = value;
+        if (!strcmp(v->name, "terrainFlags") && !isTerrainFlagsWrite(index, *(const unsigned long long *)p, (unsigned long long)value))
+            return refuseContentWrite(L, "bad_sprite", v, index, value);
         int endsBefore = shape.list == LIST_TO_BELOW_ZERO_I32 ? *(const int *)p < 0 : shape.list == LIST_TO_BELOW_ONE_I32 ? *(const int *)p < 1 : 0;
         int keyAppends = !shape.nameBack && endsBefore && (shape.list == LIST_TO_BELOW_ZERO_I32 ? value >= 0 : value >= 1) && at2 + 1 < v->count2;
         reason = writeContent(kind, index, offset, &wide, width);

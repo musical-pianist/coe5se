@@ -62,7 +62,7 @@ static int readCorpseAmount(const char **p, CorpseAmount *out) {
     skipSpaces(p);
     const char *s = *p;
     long long count, sides, plus = 0;
-    if (!readCorpseDigits(&s, &count) || *s != 'd') {
+    if (!readCorpseDigits(&s, &count) || *s != 'd' || (s[1] >= 'a' && s[1] <= 'z') || (s[1] >= 'A' && s[1] <= 'Z')) {
         long long n;
         if (!readSpellNumber(p, &n)) return 0;
         *out = (CorpseAmount){.plus = n};
@@ -495,9 +495,10 @@ static const char *corpseWordLineHook(const char *line, size_t len, int mod, int
     const char *p = line + len;
     skipSpaces(&p);
     if (type != CORPSE_RULE_PUT) {
-        if (isLineEnd(p)) return line;
         int mask = 0;
         long long cap = 0;
+        const char *kind = p;
+        if (isLineEnd(p) || (*p != '"' && !readCorpseKinds(&kind, &mask))) return line;
         if (!readRaiseKinds(word, line + len, p, mod, type, &mask, &cap)) return NULL;
         int ritual = currentCorpseRitual(word, mod);
         if (ritual < 0) return NULL;
@@ -517,8 +518,9 @@ static const char *corpseWordLineHook(const char *line, size_t len, int mod, int
     }
     n = amount.plus;
     skipSpaces(&p);
-    int kindless = isLineEnd(p);
-    if (kindless && !amount.count) return line;
+    int kindless = isLineEnd(p), kindMask = 0;
+    const char *kind = p;
+    if (!amount.count && (kindless || (*p != '"' && !readCorpseKinds(&kind, &kindMask)))) return line;
     int mask = kindless ? 1 << CORPSE_KIND_HUMAN : 0, custom = -1, read = kindless ? 1 : readCorpseKind(&p, &mask, &custom);
     if (read < 0) {
         refuseC5mLine(word, spellModName(mod), "unknown_corpse_kind", "line=%d name=%.63s", G32(RVA_MOD_LINE), unknownCorpseKindName);
@@ -862,7 +864,9 @@ static int corpseEventLine(const char *line, int level) {
     if (remove == 2) n = amount.plus;
     if (!number && remove != 2) return 0;
     skipSpaces(&p);
-    if (isLineEnd(p) && remove != 2) return 0;
+    const char *kind = p;
+    int kindMask = 0;
+    if (remove != 2 && (isLineEnd(p) || (*p != '"' && !readCorpseKinds(&kind, &kindMask)))) return 0;
     if (level != 3 || G32(RVA_EVENT_STATE) < 1) return 1;
     int mask = 1 << CORPSE_KIND_HUMAN, custom = -1, read = number && isLineEnd(p) ? 1 : number ? readCorpseKind(&p, &mask, &custom) : 0;
     if (remove == 2 && !number) {

@@ -277,9 +277,8 @@ static int declinedAfflictionLine(const char *line, size_t len, int mod, int lev
     if (mod != blockMod || level != blockLevel) inBlock = 0;
     blockMod = mod, blockLevel = level;
     if (spellWordIs(line, len, "newaffliction")) return inBlock = 1;
-    if (inBlock && (spellWordIs(line, len, "descr") || spellWordIs(line, len, "battleaff") || spellWordIs(line, len, "icon") ||
-                    spellWordIs(line, len, "end")))
-        return 1;
+    if (inBlock && spellWordIs(line, len, "end")) return inBlock = 0, 1;
+    if (inBlock && (spellWordIs(line, len, "descr") || spellWordIs(line, len, "battleaff") || spellWordIs(line, len, "icon"))) return 1;
     inBlock = 0;
     return namedAfflictionWord(line, len, "affres") || namedAfflictionWord(line, len, "afftarg") || namedAfflictionWord(line, len, "cureoneaff") ||
            namedAfflictionWord(line, len, "makeaff");

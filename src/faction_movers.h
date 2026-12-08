@@ -1139,10 +1139,10 @@ static int installFactionMovers(void) {
     gameWandererPickTarget = GAME_FN(WandererPickTargetFn, RVA_WANDERER_PICK_TARGET);
     gameRulershipCheck = GAME_FN(RulershipCheckFn, RVA_RULERSHIP_CHECK);
     refreshFactionWanderTables();
-    int hooked = (macRedirectCalls(RVA_MOVE_ALL_INDEPENDENTS, (void *)moveAllIndependentsHook, "move_all_independents") > 0) +
-                 (macRedirectCalls(RVA_TURN_UNIT_UPKEEP, (void *)turnUnitUpkeepHook, "turn_unit_upkeep") > 0) +
-                 (macRedirectCalls(RVA_WANDERER_PICK_TARGET, (void *)wandererPickTargetHook, "wanderer_pick_target") > 0) +
-                 (macRedirectCalls(RVA_RULERSHIP_CHECK, (void *)rulershipCheckHook, "rulership_check") > 0);
+    int hooked = (macHookCalls(RVA_MOVE_ALL_INDEPENDENTS, (void *)moveAllIndependentsHook, "move_all_independents") > 0) +
+                 (macHookCalls(RVA_TURN_UNIT_UPKEEP, (void *)turnUnitUpkeepHook, "turn_unit_upkeep") > 0) +
+                 (macHookCalls(RVA_WANDERER_PICK_TARGET, (void *)wandererPickTargetHook, "wanderer_pick_target") > 0) +
+                 (macHookCalls(RVA_RULERSHIP_CHECK, (void *)rulershipCheckHook, "rulership_check") > 0);
     int tests = installMacPresetTests();
     int horrors = installHorrorsSplit();
     int population = installPopulateAfterVoidHook();
@@ -1203,6 +1203,12 @@ static int factionPlaneArea(const char *name, int *x0, int *y0, int *x1, int *y1
     return 1;
 }
 
+static int monsterLeavesSquare(unsigned long long moves, int x, int y) {
+    int sx = planeField(PLANE_SKY, PLANE_X), sy = planeField(PLANE_SKY, PLANE_Y);
+    return x >= sx && x < sx + planeField(PLANE_SKY, PLANE_W) && y >= sy && y < sy + planeField(PLANE_SKY, PLANE_H) &&
+           (moves & UNIT_FLAG_FLY_OR_FLOAT) != UNIT_FLAG_FLY_OR_FLOAT && carrierSkyAt(x, y);
+}
+
 static void populateFactions(void) {
     int any = 0;
     for (int i = 0; i < factionCount; i++) any |= factions[i].unitCount || factions[i].takeCount;
@@ -1225,7 +1231,9 @@ static void populateFactions(void) {
             for (int x = x0; x < x1; x++)
                 for (int y = y0; y < y1; y++) {
                     size_t at = (size_t)x * MAP_COLUMN_SQUARES + (size_t)y;
-                    if (mark[at] || *(signed char *)(squareRecordAt(x, y) + SQUARE_OWNER) != PLANE_UNITS_PLAYER || ritualTerrainAt(take->terrain, x, y) <= 0) continue;
+                    if (mark[at] || planeHoldingSquare(x, y) < 0 || *(signed char *)(squareRecordAt(x, y) + SQUARE_OWNER) != PLANE_UNITS_PLAYER ||
+                        ritualTerrainAt(take->terrain, x, y) <= 0)
+                        continue;
                     mark[at] = (unsigned char)(i + 1), squares++;
                 }
             writeLog("faction_terrain_taken", "faction=%s terrain=%d plane=%s squares=%d", factions[i].name, take->terrain, take->plane[0] ? take->plane : "-", squares);
@@ -1248,10 +1256,12 @@ static void populateFactions(void) {
                     const unsigned char *square = squareRecordAt(x, y);
                     int owner = *(const signed char *)(square + SQUARE_OWNER), terrain = *(const short *)(square + SQUARE_TERRAIN_TYPE);
                     short apcost = terrain >= 0 && terrain < TERRAIN_TABLE_MAX ? (short)G16(RVA_TERRAIN_TABLE + (size_t)terrain * TERRAIN_SIZE + TERRAIN_APCOST) : 0;
-                    if (mark[at] || (owner >= 0 && owner != PLANE_UNITS_PLAYER) || G16(RVA_SQUARE_ARMY + at * 2) || apcost >= TERRAIN_APCOST_WALL) continue;
+                    if (mark[at] || planeHoldingSquare(x, y) < 0 || (owner >= 0 && owner != PLANE_UNITS_PLAYER) || G16(RVA_SQUARE_ARMY + at * 2) ||
+                        apcost >= TERRAIN_APCOST_WALL)
+                        continue;
                     if (u->terrain != -1 && ritualTerrainAt(u->terrain, x, y) <= 0) continue;
                     squares++;
-                    if (!monsterFitsSquare(moves, squareIsWater(x, y)) || t.random(100) >= u->chance) continue;
+                    if (!monsterFitsSquare(moves, squareIsWater(x, y)) || monsterLeavesSquare(moves, x, y) || t.random(100) >= u->chance) continue;
                     t.populate(x, y, u->monster, u->count * wilder, PLANE_UNITS_PLAYER, -1);
                     mark[at] = (unsigned char)(i + 1), groups++;
                 }

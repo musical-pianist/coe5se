@@ -45,6 +45,23 @@
 #define RVA_FPS_SCENE_PROJECTILES_CALL         ADDR(        0x23fd25,          MAC_NO_CALL)
 #define RVA_FPS_SCENE_PROJECTILES_DRAW         ADDR(        0x100ca0,          MAC_INLINED)
 #define RVA_FPS_TERRAIN_RECT_DRAW              ADDR(        0x02fe60,          0x1003413d0)
+#define RVA_GUI_PANEL_RECT_1                   ADDR(        0x02f7c4,          0x100345474)
+#define RVA_GUI_PANEL_RECT_2                   ADDR(        0x02f806,          0x1003454a0)
+#define RVA_GUI_PANEL_RECT_3                   ADDR(        0x02f83f,          0x1003454c8)
+#define RVA_GUI_PANEL_RECT_4                   ADDR(        0x02f878,          0x1003454f0)
+#define RVA_GUI_PANEL_RECT_5                   ADDR(        0x02f8ad,          0x100345518)
+#define RVA_GUI_PANEL_RECT_6                   ADDR(        0x02f8de,          0x10034553c)
+#define RVA_GUI_PANEL_RECT_7                   ADDR(        0x02f90f,          0x100345560)
+#define RVA_GUI_PANEL_RECT_8                   ADDR(        0x02f940,          0x100345584)
+#define RVA_GUI_PANEL_RECT_9                   ADDR_DIFFERS(0x02f971,          0x1003455bc)
+#define RVA_GUI_BORDER_RECT_1                  ADDR(        0x0347a5,          0x100341594)
+#define RVA_GUI_BORDER_RECT_2                  ADDR(        0x03480b,          0x1003415dc)
+#define RVA_GUI_BORDER_RECT_3                  ADDR(        0x034866,          0x100341624)
+#define RVA_GUI_BORDER_RECT_4                  ADDR(        0x0348c7,          0x100341664)
+#define RVA_GUI_BORDER_RECT_5                  ADDR(        0x03491f,          0x10034169c)
+#define RVA_GUI_BORDER_RECT_6                  ADDR(        0x034974,          0x1003416dc)
+#define RVA_GUI_BORDER_RECT_7                  ADDR(        0x0349cd,          0x100341708)
+#define RVA_GUI_BORDER_RECT_8                  ADDR(        0x034a21,          0x100341730)
 #define RVA_FPS_MAP_TERRAIN_RECT_CALL          ADDR(        0x0b31a0,          0x10049b5b4)
 #define RVA_FPS_SCENE_TERRAIN_RECT_CALL        ADDR(        0x0fbd86,          0x100581344)
 #define RVA_FPS_HIGH_DECOR_CALL                ADDR(        0x19d621,          MAC_NO_CALL)
@@ -222,6 +239,7 @@
 #define RVA_DRAW_SPRITE_40                     ADDR(        0x035b70,          MAC_INLINED)
 #define RVA_DRAW_SPRITE_30                     ADDR(        0x035b90,          MAC_INLINED)
 #define SPRITE_KIND_MONSTER                    0x21
+#define MONSTER_TRS_SPRITES                    4020
 #define SPRITE_KIND_TERRAIN                    0x20
 #define SPRITE_KIND_ITEM                       2
 #define SPRITE_KIND_RES                        0xa
@@ -244,6 +262,7 @@
 #define RVA_SPRITE_HEIGHTS                     ADDR(        0x5ea8550,         0x106504ff4)
 #define RVA_TOKEN_ITEM_ICON_CALL               ADDR(        0x0fe977,          0x10057ea00)
 #define RVA_BATTLE_TOKEN_DRAW                  ADDR(        0x0fd1c0,          0x10057d590)
+#define RVA_BATTLE_TOKEN_ATTACK_FRAME          ADDR(        0x0fd369,          0x10057d6ac)
 #define SPRITE_KIND_ICON                       0x1b
 #define SPRITE_KIND_ITEM                       2
 #define LAYOUT_TYPE_SPRITE_BUTTON              7
@@ -451,6 +470,7 @@
 #define MESSAGE_TO                             0x0
 #define ADD_MESSAGE_TEXT_SIZE                  0x800
 #define MESSAGE_BOX_TEXT_SIZE                  0x2710
+#define WARN_TEXT_SIZE                         0x1388
 #define MESSAGE_TITLE                          0x6
 #define MESSAGE_TEXT                           0x6a
 #define MESSAGE_KIND                           0x4
@@ -465,6 +485,7 @@
 #define RVA_MAP_SETTINGS_SCREEN                ADDR(        0x2a9f90,          0x1004b255c)
 #define RVA_PROGRESS_TEXT                      ADDR(        0x089740,          0x1004901c8)
 #define RVA_SHOW_NOTICE                        ADDR(        0x0893e0,          MAC_NOT_LOOKED_UP)
+#define RVA_PROGRESS_TEXT_BUFFER               ADDR(        0x58033c0,         0x106ceedf8)
 #define RVA_PROGRESS_LAST_DRAW                 ADDR(        0x58033b8,         0x106cf0180)
 #define RVA_FRAME_DELAY_MS                     ADDR(        0x1a5324c,         0x104904cac)
 #define RVA_RUN_ONE_MOD_PROGRESS_CALL          ADDR_DIFFERS(0x1bb2b1,          0x10052a1d4)
@@ -478,6 +499,12 @@
 #define RVA_MAP_SELECTED_MAY_ACT               ADDR(        0x1debd0,          0x100599aa4)
 #define RVA_MAP_FLY_PLANESHIFT                 ADDR(        0x119080,          0x1004847d4)
 #define RVA_MAP_CAN_FLY_PLANESHIFT             ADDR(        0x325530,          MAC_INLINED)
+#define RVA_FLY_UP_CALL                        ADDR(        0x09855b,          0x100387f74)
+#define RVA_FLY_DOWN_CALL                      ADDR(        0x0985f5,          0x100387fd8)
+#define RVA_FLY_UP_FLIGHT_KIND_CALL            ADDR(        0x09854e,          0x100387f60)
+#define RVA_FLY_UP_BUTTON_TEST_CALL            ADDR(        0x325578,          0x10037e23c)
+#define RVA_FLY_DOWN_BUTTON_TEST_CALL          ADDR(        0x099f53,          0x10037e418)
+#define RVA_FLY_FOLLOWER_TEST_CALL             ADDR(        0x1191a0,          0x100571a68)
 #define RVA_MAP_PASSWALL_PLANESHIFT            ADDR(        0x11e890,          0x100484540)
 #define RVA_MAP_CAN_PASSWALL_PLANESHIFT        ADDR(        0x3258b0,          0x10056b29c)
 #define RVA_MAP_CAN_TUNNEL                     ADDR_DIFFERS(0x325810,          0x10056b9bc)
@@ -538,7 +565,7 @@
 #define RVA_AI_FAR_EXPLORE_STEP_CALL           ADDR(        0x070cc0,          MAC_NOT_LOOKED_UP)
 #define RVA_AI_THREAT_NEAR                     ADDR(        0x076f30,          MAC_NOT_LOOKED_UP)
 #define RVA_COMMANDER_STRENGTH                 ADDR_DIFFERS(0x128c50,          0x10047f82c)
-#define RVA_AI_COMMANDER_CAN_MOVE              ADDR(        WIN_INLINED,       MAC_NOT_LOOKED_UP)
+#define RVA_AI_COMMANDER_CAN_MOVE              ADDR(        WIN_INLINED,       0x100599d08)
 #define RVA_MOVE_ORDER_ROUTE                   ADDR(        0x09e0a0,          0x100373b1c)
 #define RVA_PATH_FOG                           ADDR_DIFFERS(0x58355f8,         0x1121124dc)
 #define RVA_PATH_NO_TIE_RANDOM                 ADDR_DIFFERS(0x58355fc,         0x1121124e8)
@@ -621,6 +648,7 @@
 #define RVA_MOVE_REFUSED_TEXT_CALL             ADDR_DIFFERS(0x098c47,          0x1003883c8)
 #define RVA_STEP_PORTAL_TO_READ                ADDR(        0x1df6bb,          0x10059a568)
 #define RVA_STEP_PORTAL_FROM_READ              ADDR(        0x1df6f9,          0x10059a54c)
+#define RVA_STEP_NO_PLANE_RETURN               ADDR(        0x1df680,          0x10059a670)
 #define RVA_STEP_REFUSED_RETURN                ADDR_DIFFERS(0x1dfc92,          0x10059a674)
 #define RVA_SPREAD_PORTAL_READ                 ADDR(        0x1dbbef,          0x10059caf4)
 #define RVA_WAYTOGO_BACK_PORTAL_READ           ADDR(        0x1db410,          0x10059d260)
@@ -702,6 +730,9 @@
 #define ABILITY_AFFRES                         0x76
 #define ABILITY_WANDER                         0x4b9
 #define ABILITY_BANISH_PLANE                   0x5e
+#define ABILITY_HOMEPLANE                      0x5c
+#define ABILITY_HOMEPLANE_KEEP_OWNER           0x5d
+#define ABILITY_REFORMLOC                      0x51
 #define ABILITY_FARSIGHT                       0x92
 #define ABILITY_FARSIGHTSEA                    0x50b
 #define ABILITY_WANDERATTACK                   0x4c9
@@ -1010,6 +1041,44 @@
 #define RVA_BOLSTER_BLESSING                   ADDR(        0x2d5590,          0x100352938)
 #define RVA_NET_SEND_ORDER                     ADDR(        0x1f1de0,          0x10050ede4)
 #define RVA_NET_SEND_BLESSINGS                 ADDR(        0x1e6dd0,          0x10050eff8)
+#define RVA_BOLSTER_BLESSING_TRIES             ADDR_DIFFERS(0x2d5618,          0x1003529ac)
+#define RVA_BOLSTER_BLESSING_EL_SPLIT          ADDR_DIFFERS(0x2d5806,          0x100352c50)
+#define BLESS_KIND_EL                          0
+#define BLESS_KIND_DARK                        1
+#define BLESS_KIND_TATTOO_FIRST                2
+#define BLESS_KIND_TATTOO_LAST                 9
+#define RITUAL_FX_GAINBLESS                    0x39d
+#define RITUAL_FX_GAINDARKBLESS                0x410
+#define RITUAL_FX_BLESS_KIND                   0x428
+#define RVA_EXECUTE_RITUAL_BLESS_CALL          ADDR_DIFFERS(0x2c8624,          0x100560f44)
+#define RVA_NEW_WORLD_CELESTIAL_BLESSINGS      ADDR(        0x304d98,          0x10058c574)
+#define RVA_STR_BLESSED                        ADDR(        0x56989f0,         0x10075c2dc)
+#define RVA_STR_TATTOOED                       ADDR(        0x5698a28,         0x100609634)
+#define RVA_STR_BLESS_MESSAGE_FIRST            ADDR(        0x5698a38,         0x10060963d)
+#define RVA_STR_BLESS_MSG_MORALE               ADDR(        0x5698c18,         0x1006097ca)
+#define RVA_STR_BLESS_MSG_MR                   ADDR(        0x5698c48,         0x1006097f5)
+#define RVA_STR_BLESS_MSG_STRENGTH             ADDR(        0x5698c80,         0x10060982a)
+#define RVA_STR_BLESS_MSG_HIT_POINTS           ADDR(        0x5698be8,         0x1006097a0)
+#define RVA_STR_BLESS_MSG_ARMOR                ADDR(        0x5698cb0,         0x100609857)
+#define RVA_STR_BLESS_MSG_ARMOR_BONUS          ADDR(        0x5698cd0,         0x100609877)
+#define RVA_STR_BLESS_MSG_AWE                  ADDR(        0x5698d00,         0x1006098a0)
+#define RVA_STR_BLESS_MSG_FIRE_SHIELD          ADDR(        0x5698d20,         0x1006098bc)
+#define RVA_STR_BLESS_MSG_HOLY_VENGEANCE       ADDR(        0x5698d48,         0x1006098e4)
+#define RVA_STR_BLESS_MSG_PIERCE               ADDR(        0x5698d78,         0x10060990d)
+#define RVA_STR_BLESS_MSG_SLASH                ADDR(        0x5698da8,         0x100609939)
+#define RVA_STR_BLESS_MSG_DIVINE_PROT          ADDR(        0x5698dd8,         0x100609964)
+#define RVA_STR_BLESS_MSG_ACUTE_SENSES         ADDR(        0x5698e08,         0x100609990)
+#define RVA_STR_BLESS_MSG_FIRE_RES             ADDR(        0x5698e30,         0x1006099b7)
+#define RVA_STR_BLESS_MSG_COLD_RES             ADDR(        0x5698e60,         0x1006099e1)
+#define RVA_STR_BLESS_MSG_SHOCK_RES            ADDR(        0x5698e90,         0x100609a0b)
+#define RVA_STR_BLESS_MSG_POISON_RES           ADDR(        0x5698ec0,         0x100609a36)
+#define RVA_STR_BLESS_MSG_REGENERATION         ADDR(        0x5698ef0,         0x100609a62)
+#define RVA_STR_BLESS_MSG_FEAR                 ADDR(        0x5698f18,         0x100609a89)
+#define RVA_STR_BLESS_MSG_FAST                 ADDR(        0x5698b70,         0x100609761)
+#define RVA_SAVE_PLAYERS_BLESSINGS             ADDR(        0x187c3c,          0x1004f2d84)
+#define RES_ICON_BLESSED                       0x26
+#define RES_ICON_DARK_BLESSING                 0x28
+#define RES_ICON_MAGIC_TATTOO                  0xf9
 #define RVA_SEAL_BREAK_CEREMONY_CALL           ADDR(        0x2e21b2,          0x1003523a4)
 #define RVA_SEAL_BREAK_ITEM_CALL               ADDR(        0x184ab2,          0x1004e81e0)
 #define RVA_USE_SPECIAL_SITE                   ADDR(        0x0b1600,          0x100388804)
@@ -1090,7 +1159,7 @@
 #define RVA_SQUARE_TERRAIN_RECORD              ADDR(        0x3349a0,          MAC_NOT_LOOKED_UP)
 #define RVA_TERRAIN_BURNABLE_AT                ADDR(        0x106b60,          MAC_INLINED)
 #define RVA_DIG_TUNNEL_SQUARE                  ADDR_DIFFERS(0x1af550,          0x1004a9cac)
-#define RVA_PLAYER_BLESSING_VALUE              ADDR(        0x113840,          MAC_INLINED)
+#define RVA_PLAYER_BLESSING_VALUE              ADDR(        0x113840,          0x100467124)
 #define RVA_STEP_BURN_FOREST                   ADDR(        0x106af0,          MAC_INLINED)
 #define RVA_AI_SPLIT_LEADER_UNLINK             ADDR(        0x07bbcd,          MAC_NOT_LOOKED_UP)
 #define RVA_TRANSFER_UNIT_TO_COMMANDER         ADDR(        0x111140,          0x10046b5a8)
@@ -1191,6 +1260,7 @@
 #define RVA_COUNT_LAND_NEAR                    ADDR(        0x32cb20,          0x1004c9090)
 #define RVA_TERRAIN_RUIN_FORM                  ADDR(        0x32e1a0,          0x1004d0fe4)
 #define SQUARE_FLAG_HOLDIT                     0x10
+#define SQUARE_FLAG_PLAYER_CITADEL             0x40
 #define SQUARE_FLAG_PLENTY                     0x8000
 #define SQUARE_FLAG_CONVERTED                  0x4000
 #define SQUARE_FLAG_POISON_FOG                 0x10000
@@ -1498,6 +1568,7 @@
 #define RVA_WARN_WAIT_CALL                     ADDR(        0x043166,          0x1003483a4)
 #define RVA_WARN_TIMED_WAIT_CALL               ADDR(        0x043186,          0x100348348)
 #define RVA_WARN_CLOSE_MS                      ADDR(        0x57ef24c,         MAC_NOT_FOUND)
+#define FRAME_WARN_TEXT                        FRAME_OFFSET(0x000420,          0x1398)
 #define RVA_MODS_SCREEN                        ADDR(        0x1c9b40,          MAC_INLINED)
 #define RVA_KEYBOARD_SHORTCUTS                 ADDR(        0x12c5f0,          0x100512444)
 #define RVA_ROLL_CLASS                         ADDR(        0x0af7b0,          MAC_INLINED)
@@ -1517,8 +1588,8 @@
 #define AUTO_NAME_TYPES                        62
 #define AUTO_NAME_LIST_SIZE                    0x5dc
 #define RVA_PLACE_PLAYER                       ADDR(        0x0a8440,          0x10036ddb0)
-#define RVA_START_UNIT_PICK                    ADDR(        0x0a8b00,          MAC_NOT_LOOKED_UP)
-#define RVA_REPLACE_MONSTER_AT                 ADDR(        0x0a89f0,          MAC_NOT_LOOKED_UP)
+#define RVA_START_UNIT_PICK                    ADDR(        0x0a8b00,          0x10036d974)
+#define RVA_REPLACE_MONSTER_AT                 ADDR(        0x0a89f0,          0x10036dcbc)
 #define RVA_TEAM_START_SQUARE                  ADDR(        0x0a4730,          MAC_INLINED)
 #define RVA_NEAREST_HOME_DISTANCE              ADDR(        0x11e400,          MAC_NOT_LOOKED_UP)
 #define RVA_ROLL_SUB_SOCIETY                   ADDR(        0x2d0150,          0x100512820)
@@ -1588,6 +1659,8 @@
 #define RVA_PLANE_SCREEN                       ADDR(        0x1afb10,          0x1004a6880)
 #define RVA_UNIT_STATS_SCREEN                  ADDR(        0x1d4290,          0x100521160)
 #define RVA_BLESS_EFFECTS_WINDOW               ADDR(        0x1d0420,          MAC_INLINED)
+#define RVA_BLESS_WINDOW_PAIRS_START_CALL      ADDR(        0x1d07ee,          0x100524fc8)
+#define RVA_BLESS_WINDOW_PAIRS_END_CALL        ADDR(        0x1d0a81,          0x1005252c4)
 #define RVA_UNIT_RANK_TEXT                     ADDR(        0x1cfc80,          MAC_INLINED)
 #define RVA_ABILITY_LIST                       ADDR(        0x1d0dc0,          0x10051c884)
 #define RVA_ABILITY_LOOKUP                     ADDR(        0x0b6cc0,          0x1004ea560)
@@ -1894,7 +1967,7 @@
 #define RVA_WORLD_FIRE_COPY_START              ADDR(        WIN_NO_EQUIVALENT, 0x1003a077c)
 #define RVA_WORLD_FIRE_COPY_END                ADDR(        WIN_NO_EQUIVALENT, 0x1003a0cf0)
 #define RVA_CLEAN_SQUARE                       ADDR(        0x140790,          0x10039ff68)
-#define RVA_COMMANDER_GATHER_HERBS             ADDR(        0x08b300,          MAC_NOT_FOUND)
+#define RVA_COMMANDER_GATHER_HERBS             ADDR(        0x08b300,          MAC_INLINED)
 #define RVA_MOD_MAP_CHOOSER                    ADDR(        0x0883c0,          MAC_INLINED)
 #define RVA_SQUARE_IS_COAST                    ADDR(        0x1b0d60,          0x1004a8fc0)
 
@@ -1902,6 +1975,7 @@
 #define RVA_SANDSTORM_COPY_START               ADDR(        WIN_NO_EQUIVALENT, 0x1003a4a48)
 #define RVA_SANDSTORM_COPY_END                 RVA_MIST_SPREAD_COPY_START
 #define RVA_ADJUST_FOR_SNOW                    ADDR(        0x0b4040,          0x100552314)
+#define RVA_SNOW_TERRAIN_READ                  ADDR_DIFFERS(0x0b40d6,          0x1005523ec)
 #define RVA_SQUARE_EFFECTIVE_TEMP              ADDR(        0x330550,          0x1004c7324)
 #define RVA_GROVE_REVERSION                    ADDR(        0x2d9fc0,          MAC_INLINED)
 #define RVA_GROVE_REVERSION_COPY_START         ADDR(        WIN_NO_EQUIVALENT, 0x1003ac96c)
@@ -1985,6 +2059,8 @@
 #define RVA_MONKEY_CLOAK                       ADDR(        0x12caf0,                MAC_INLINED)
 #define RVA_RECYCLE_UNITS                      ADDR(        0x12d150,                MAC_INLINED)
 #define RVA_RECYCLE_UNITS_COPY_START           ADDR(        WIN_NO_EQUIVALENT, 0x1003b72c4)
+#define RVA_RECYCLE_UNITS_COUNT_READ           ADDR(        WIN_NO_EQUIVALENT, 0x1003b72c8)
+#define RVA_RECYCLE_CLEAR_STEP                 ADDR(        WIN_NO_EQUIVALENT, 0x1003b747c)
 #define RVA_RECYCLE_UNITS_COPY_END             RVA_MONTH_SQUARE_RESET_COPY_START
 #define RVA_RANDOM_TELEPORT                    ADDR_DIFFERS(0x17e2f0,          0x1004e6350)
 #define RVA_POP_HORRORS                        ADDR(        0x142410,          0x1003b8498)
@@ -2258,6 +2334,11 @@
 #define RVA_UNIT_PLANE_SHAPE_CALL              ADDR_DIFFERS(0x115807,          0x1004677bc)
 #define MONSTER_ABILITY_LANDSHAPE             0x9e
 #define MONSTER_ABILITY_ELYSIUMSHAPE           0x4d8
+#define MONSTER_PLANE_SHAPES                   10
+#define MONSTER_LANDSHAPE_MAX                  100
+#define MONSTER_ABILITY_LOOKSLIKE              0x1e
+#define MONSTER_ABILITY_GROWOFFS               0x84
+#define MONSTER_ABILITY_SPAWNOFFS              0xb6
 #define RITUAL_FX_SETPLANE                     938
 #define RITUAL_FX_PLANEREQ                     939
 #define RITUAL_FX_PLANELOC                     960
@@ -2696,6 +2777,7 @@
 #define RVA_LOAD_PLAYER_2H                     ADDR(        0x185460,          0x1004f4d60)
 #define RVA_SERVER_LOAD_2H_CALL                ADDR(        0x1f7316,          0x1004feed4)
 #define RVA_SAVE_PLAYER_2H                     ADDR(        0x185120,          MAC_INLINED)
+#define RVA_SAVE_2H_PLAYER_CHECK               ADDR(        0x18513a,          0x10050aac0)
 #define RVA_MAP_LINE                           ADDR(        0x1b5950,          0x100512b4c)
 #define RVA_MAP_FIXEDPLAYER_LOCKS              ADDR(        0x1b6431,          0x10051381c)
 #define RVA_RESET_MAP_LOCKS                    ADDR(        0x1ad4f0,          MAC_INLINED)
@@ -2731,6 +2813,7 @@
 #define RVA_COMMANDER_GATHERS_GEMS             ADDR(        0x08f000,          0x1003715b0)
 #define RVA_PLAYER_GATHERS_LIFEFORCE           ADDR(        0x0b0360,          0x1003722f8)
 #define RVA_COMMANDER_GATHERS_LIFEFORCE        ADDR(        0x08a720,          MAC_INLINED)
+#define RVA_PLAYER_GATHERER_COUNTS             ADDR(        0x08a4e0,          MAC_INLINED)
 #define RVA_SERVER_SET_CONTROLLER              ADDR(        0x1f3ada,          0x1004fa768)
 #define RVA_SERVER_SET_CONTROLLER_HUMAN        ADDR(        0x1f3af6,          0x1004fa79c)
 #define RVA_REPLACE_CONTROLLER                 ADDR(        0x1f02d0,          0x100501ff0)
@@ -2751,12 +2834,24 @@
 #define RVA_START_LIKES_FILTER                 ADDR(        0x0a59e0,          0x100370d90)
 #define RVA_START_PLACEMENT_SCORE              ADDR(        0x0a6660,          0x100370ed8)
 #define RVA_FIND_START_SQUARE                  ADDR(        0x0a7420,          0x100370384)
+#define RVA_START_HOME_DISTANCE                ADDR(        0x11e400,          0x100475464)
 #define RVA_PLAYER_INCOME_BY_TYPE              ADDR(        0x31e6b0,          0x100567bf4)
 #define RVA_IRON_BONUS_PERCENT                 ADDR(        0x32e5e0,          MAC_INLINED)
 #define RVA_GOLD_BONUS_PERCENT                 ADDR(        0x32ec20,          MAC_INLINED)
 #define RVA_PLAYER_RITUAL_FLAGS                ADDR(        0x2c13e0,          MAC_INLINED)
 #define RVA_ADD_PLAYER_BLESSING                ADDR(        0x2d3320,          0x1003542c0)
 #define RVA_MAP_FIXED_START                    ADDR(        0xf07af86,         MAC_NOT_FOUND)
+#define RVA_UNIT_RES_BLESS_PIERCE_READ         ADDR_DIFFERS(0x32a616,          0x100567780)
+#define RVA_UNIT_RES_BLESS_SLASH_READ          ADDR_DIFFERS(0x32a656,          0x100567798)
+#define RVA_UNIT_RES_BLESS_ACUTE_READ          ADDR_DIFFERS(0x32a69c,          0x1005677b0)
+#define RVA_UNIT_BEN_BLESS_WIND_GUIDE_READ     ADDR_DIFFERS(0x320e76,          0x100567b74)
+#define RVA_UNIT_FLAGS_BLESS_FAST_READ         ADDR_DIFFERS(0x328cfa,          0x100569fa4)
+#define RVA_UNIT_MAX_HP_BLESS_HP_READ          ADDR_DIFFERS(0x325d46,          0x10056a9e4)
+#define RVA_UNIT_MAX_HP_BLESS_FLAT_HP_READ     ADDR_DIFFERS(0x325ff8,          0x10056aa28)
+#define RVA_ABILITY_TOTAL_BLESSING_CALL        ADDR(        0x117743,          0x100466ef8)
+#define RVA_WEAPON_HIT_DIVINE_PROT_CALL        ADDR(        0x0dce03,          0x1003c264c)
+#define RVA_TRAIT_LIST_DIVINE_PROT_CALL        ADDR(        0x1d1d75,          0x10051d688)
+#define RVA_RESET_GAME_STATE_BLESSINGS         ADDR_DIFFERS(0x31c7fb,          0x100585e68)
 
 // ---- Mods ---------------------------------------------------------------------------------------
 #define RVA_MOD_NAMES                          ADDR(        0xeed0260,         0x11307d818)
@@ -2969,7 +3064,7 @@
 #define RVA_PARSER_RITUAL_SCHOOL               ADDR(        0x582ee10,         MAC_NOT_FOUND)
 #define RVA_PARSER_RITUAL_COSTS                ADDR(        0x582ede8,         MAC_NOT_FOUND)
 #define RVA_ITEM_SPRITE_NEXT                   ADDR(        0x1a8a6dc,         MAC_NOT_FOUND)
-#define RVA_MONSTER_SPRITE_NEXT                ADDR(        0x1a94f44,         MAC_NOT_FOUND)
+#define RVA_MONSTER_SPRITE_NEXT                ADDR(        0x1a94f44,         0x101cb6e4c)
 #define RVA_SAMPLE_KINDS                       ADDR(        0x1b30fc6,         0x105a0b8b6)
 #define RVA_STEAM_CONNECTED                    ADDR_DIFFERS(0x583602c,         0x1136f6158)
 #define RVA_RITUAL_DESCR_FALLBACK              ADDR(        0x43d7d4,          MAC_NOT_FOUND)
@@ -3244,6 +3339,7 @@
 #define RVA_FLY_SPRITE_DRAW_CALL               ADDR_DIFFERS(0x100f40,          0x10048a568)
 #define RVA_SPRITE_DRAW_ROTATED                ADDR(        0x066130,          0x10034f794)
 #define SPRITE_KIND_BLAST                      3
+#define BLAST_TRS_SPRITES                      36
 #define WEAPON_FLYMODE                         0x68
 #define WEAPON_FLYLOOK                         0x6c
 #define WEAPON_FLYSOUND                        0x70
@@ -3356,6 +3452,10 @@
 #define RECRUIT_FLAG_NONE_HELD                 0x100000
 #define CLASS_HERO_SIZE                        0x78
 #define CLASS_HERO_NAME                        0x30
+#define CLASS_HERO_TERRAIN                     0x60
+#define CLASS_HERO_TERRAIN_2                   0x64
+#define CLASS_HERO_FLAGS                       0x74
+#define CLASS_HEROES_MAX                       4
 #define RVA_CLASS_ADD_RECRUIT                  ADDR(        0x0b0070,          0x1003611f0)
 #define RVA_CLASS_ADD_START_UNIT               ADDR(        0x0aff60,          0x1003612ec)
 #define RVA_CLASS_ABILITY                      ADDR(        0x0afef0,          0x10036155c)
@@ -3365,6 +3465,7 @@
 #define RVA_RECRUIT_OFFER_TEXT                 ADDR(        0x0b5920,          0x1004c1940)
 #define RVA_CLASS_PRINT_RECRUITS               ADDR(        WIN_NOT_FOUND,     MAC_NOT_FOUND)
 #define RVA_HERO_ARRIVAL                       ADDR(        0x089d60,          MAC_INLINED)
+#define RVA_CLASS_HERO_PICK                    ADDR(        0x08a3e0,          MAC_NOT_FOUND)
 #define RVA_HERO_ARRIVAL_COPY_START            ADDR(        WIN_NO_EQUIVALENT, 0x100393920)
 #define RVA_HERO_ARRIVAL_COPY_END              RVA_PRIEST_FREESPAWN_COPY_START
 #define RVA_TERRAIN_TABLE                      ADDR(        0x56aead0,         0x1059bcc90)
@@ -3742,6 +3843,7 @@
 #define UNIT_FLAG_BATTLEFAST                   0x200000000
 #define UNIT_FLAG_TELEPORT                     0x8000000000
 #define UNIT_FLAG_FLY_OR_FLOAT                 0x81
+#define UNIT_FLAG_FLYING                       0x1
 #define UNIT_FLAG_WATER_MOVE                   0x40
 #define UNIT_FLAG_MT_NOLAND                    0x200
 #define UNIT_FLAG_PASSWALL                     0x100000000
@@ -3960,6 +4062,7 @@
 #define RVA_SHOP_OFFER_COUNTS                  ADDR(        0x11c1480c,        0x10cce4b00)
 #define RVA_SHOP_ADD                           ADDR(        0x0af410,          0x100362174)
 #define RVA_SHOP_BUILD                         ADDR(        0x0a8f40,          0x100364850)
+#define RVA_SHOP_ALL_OFFERS_FLAG               ADDR(        0x5827588,         MAC_NOT_FOUND)
 #define RVA_SHOP_BUILD_CALL                    ADDR(        0x167ad0,          0x100395018)
 #define RVA_SHOP_CLASS_OFFER_CALL              ADDR(        0x0a95d9,          0x1003657c0)
 #define RVA_SHOP_LOCATION_OFFER_CALL           ADDR(        0x0ad2f5,          0x10036a720)
@@ -4111,9 +4214,12 @@
 #define RVA_CLEAR_UNIT_RECORD                  ADDR(        0x0bae40,          MAC_INLINED)
 #define RVA_ELIMINATE_CLEAR_RECORD_A           ADDR(        0x1079b6,          MAC_INLINED)
 #define RVA_ELIMINATE_CLEAR_RECORD_B           ADDR(        0x1079f0,          MAC_INLINED)
+#define RVA_ELIMINATE_CLEAR_STEP               ADDR(        WIN_NO_EQUIVALENT, 0x100472ef4)
 #define RVA_RECYCLE_CLEAR_RECORD_CALL          ADDR(        0x12d5b3,          MAC_INLINED)
 #define RVA_OVERPOP_CLEAR_RECORD_A             ADDR(        0x12e86f,          MAC_INLINED)
 #define RVA_OVERPOP_CLEAR_RECORD_B             ADDR(        0x12e8d6,          MAC_INLINED)
+#define RVA_OVERPOP_CLEAR_STEP_A               ADDR(        WIN_NO_EQUIVALENT, 0x1003b6ce8)
+#define RVA_OVERPOP_CLEAR_STEP_B               ADDR(        WIN_NO_EQUIVALENT, 0x1003b6e44)
 #define RVA_RESET_ALL_UNITS                    ADDR(        0x0f1ae0,          MAC_INLINED)
 #define RVA_UNIT_LONGEST_RANGE                 ADDR(        0x3208e0,          MAC_NOT_FOUND)
 #define RVA_UNIT_ATTACK_ROW_COPY               ADDR(        0x321ef0,          MAC_INLINED)
@@ -5334,6 +5440,7 @@
 
 // ---- Map terrain drawing ------------------------------------------------------------------------
 #define RVA_TRS_DECODE                         ADDR(        0x06a070,          MAC_INLINED)
+#define RVA_TRS_DECODE_SPRNR_BOUND             ADDR(        0x06a0d2,          0x10034ed58)
 #define RVA_TRS_DECODE_RLE                     ADDR(        0x062f10,          0x100350104)
 #define RVA_TRS_DECODE_RLE_OLD                 ADDR(        0x0630d0,          0x10034ff20)
 #define RVA_TRS_DECODE_RAW                     ADDR(        0x063290,          MAC_INLINED)
@@ -5368,12 +5475,26 @@
 #define RVA_GROUND_EDGE_NOISE                  ADDR(        0x614f840,         0x10c640898)
 #define RVA_GROUND_WEIGHTS                     ADDR(        0x6128650,         0x10c6407b0)
 #define RVA_GROUND_COMPOSITE                   ADDR(        0x082cb0,          MAC_INLINED)
+#define RVA_GROUND_COMPOSITE_THREAD            ADDR(        0x082fc0,          0x10054b800)
 #define RVA_GROUND_COMPOSITE_ROWS              ADDR(        0x0830f0,          0x10054ad68)
 #define RVA_MAP_BG_GROUNDS                     ADDR(        0x12389000,        0x10c77c120)
 #define RVA_MAP_BG_FLOODED                     ADDR(        0x12339000,        0x10c7cc120)
 #define RVA_MAP_BG_W_SQUARES                   ADDR(        0x580338c,         0x10c77c118)
 #define RVA_MAP_BG_H_SQUARES                   ADDR(        0x5803388,         0x10c77c11c)
 #define RVA_MAP_BG_IMAGE                       ADDR(        0x5803398,         0x10c922c70)
+#define RVA_MAP_ARMY_BOUNDS_CALL               ADDR(        0x1a1e06,          0x100499eb4)
+#define RVA_EXTERNAL_IMAGE_PATHS               ADDR(        0x5e6daa0,         0x106763bc8)
+#define RVA_IMAGE_CACHE_SEMAPHORE              ADDR(        0x58426a0,         0x105aaa948)
+#define RVA_IMAGE_CACHE_LAST                   ADDR(        0x42ce3c,          0x100857604)
+#define RVA_IMAGE_CACHE_FIND                   ADDR(        0x027c80,          MAC_INLINED)
+#define RVA_IMAGE_CACHE_SAMPLE                 ADDR(        0x027190,          0x10033a074)
+#define RVA_IMAGE_CACHE_WIDTHS                 ADDR(        0x5842eb0,         0x105aab950)
+#define RVA_IMAGE_CACHE_HEIGHTS                ADDR(        0x58426b0,         0x105aac150)
+#define RVA_IMAGE_CACHE_PIXELS                 ADDR(        0x58feeb0,         0x105aaa950)
+#define RVA_MAP_TILE_CREATE_CALL               ADDR(        0x0b305e,          0x10049b580)
+#define RVA_MAP_MAX_TILE_TEXTURE               ADDR(        0x4396c4,          0x105aa4028)
+#define RVA_MAP_TILE_CROP_CALL                 ADDR(        0x0b3026,          MAC_NO_CALL)
+#define RVA_MAP_TILE_CROP                      ADDR(        0x0255d0,          MAC_INLINED)
 #define RVA_MAP_BG_TILE_DRAW                   ADDR(        0x0b2f10,          MAC_INLINED)
 #define RVA_MAP_BG_TILE_DRAW_CALL              ADDR(        0x19c7a4,          MAC_NO_CALL)
 #define SQUARE_FLAG_FLOODED                    0x2000
@@ -6107,6 +6228,9 @@ static const SiteInfo SITES[SITE_COUNT] = {
     [SITE_ATTACK_INIT] = SITE("attack_init", 0,
  (0),              0,
  (0),              0),
+    [SITE_TURN_RULE_PLAYER_NUMBER] = SITE("turn_rule_player_number", 0,
+ (0x1c586a),       0x1b6c30,
+ (M(0x10052cb9c)), M(0x100512a0c)),
     [SITE_RITUAL_COST_PERCENT] = SITE("ritual_cost_percent", 0,
  (0x2af03b, 0x2c289e, 0x2c3603), 0x2b5ea0,
  (M(0x10035fd18), M(0x100558a68), M(0x10055860c)), M(0x1005574e4)),

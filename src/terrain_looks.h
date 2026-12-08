@@ -9,6 +9,8 @@
 #define TERRAIN_FOREST             2
 #define TERRAIN_ENCHANTED_FOREST   8
 #define TERRAIN_DEAD_FOREST        36
+#define TERRAIN_RIVER              67
+#define TERRAIN_FROZEN_RIVER       75
 #define SPRITE_MODE_MAP            4
 #define TERRAIN_PICTURE_FITTED     2
 
@@ -41,6 +43,7 @@ static TerrainLooks *terrainLooks;
 static int terrainLooksCount, terrainLooksCapacity;
 
 static int terrainGroundAs[TERRAIN_TABLE_MAX];
+static int terrainSnowAs[TERRAIN_TABLE_MAX];
 static short terrainLooksAt[TERRAIN_TABLE_MAX];
 static int terrainGroundHook, terrainDecorHook;
 
@@ -83,13 +86,18 @@ static int addTerrainPictureAs(const char *path, int fit) {
     return terrainPictureCount++;
 }
 
+static const char *checkTerrainPicture(const char *folder, const char *spec, int ground, char *path, size_t size, int *w, int *h) {
+    const char *reason = strlen(spec) > PLANE_ICON_SPEC_MAX ? "bad_icon" : findModImage(folder, spec, path, size);
+    if (!reason && !readImageSize(path, w, h)) reason = "bad_picture";
+    if (!reason && ground == 1 && !endsWith(path, ".tga")) reason = "not_a_tga";
+    if (!reason && ground == 1 && (!isPowerOfTwo(*w) || !isPowerOfTwo(*h))) reason = "size_not_power_of_two";
+    return reason;
+}
+
 static const char *findTerrainPicture(const char *folder, const char *spec, int ground, int *picture) {
     char path[MAX_PATH];
-    const char *reason = strlen(spec) > PLANE_ICON_SPEC_MAX ? "bad_icon" : findModImage(folder, spec, path, sizeof path);
     int w = 0, h = 0;
-    if (!reason && !readImageSize(path, &w, &h)) reason = "bad_picture";
-    if (!reason && ground == 1 && !endsWith(path, ".tga")) reason = "not_a_tga";
-    if (!reason && ground == 1 && (!isPowerOfTwo(w) || !isPowerOfTwo(h))) reason = "size_not_power_of_two";
+    const char *reason = checkTerrainPicture(folder, spec, ground, path, sizeof path, &w, &h);
     if (!reason && (*picture = addTerrainPictureAs(path, ground == TERRAIN_PICTURE_FITTED)) < 0) reason = "too_many_pictures";
     if (!reason) terrainPictures[*picture].w = w, terrainPictures[*picture].h = h;
     return reason;
@@ -195,14 +203,20 @@ static const char *declareTerrainLooks(const char *mod, const TerrainLooksFields
     return NULL;
 }
 
+static int snowTerrainFor(int terrain, int ground) {
+    return ground == TERRAIN_RIVER || ground == TERRAIN_FROZEN_RIVER ? terrain : ground;
+}
+
 static void rebuildTerrainLooks(void) {
-    for (int t = 0; t < TERRAIN_TABLE_MAX; t++) terrainGroundAs[t] = t;
+    for (int t = 0; t < TERRAIN_TABLE_MAX; t++) terrainGroundAs[t] = terrainSnowAs[t] = t;
     memset(terrainLooksAt, 0, sizeof terrainLooksAt);
     for (int i = 0; i < terrainLooksCount; i++) {
         const TerrainLooks *t = &terrainLooks[i];
         if (t->from == TERRAIN_LOOKS_EARLIER_PASS) continue;
         terrainLooksAt[t->terrain] = (short)(i + 1);
-        if (t->ground >= 0) terrainGroundAs[t->terrain] = t->ground;
+        if (t->ground < 0) continue;
+        terrainGroundAs[t->terrain] = t->ground;
+        terrainSnowAs[t->terrain] = snowTerrainFor(t->terrain, t->ground);
     }
 }
 
@@ -467,12 +481,100 @@ static int patchTerrainGround(void) {
 }
 #endif
 
+// ---- The snow pass -----------------------------------------------------------------------------
+#ifndef __APPLE__
+#define SNOW_TERRAIN_SIZE 9
+
+static size_t writeSnowTerrainStubWin(unsigned char *stub, const unsigned char *at) {
+    unsigned char *p = stub;
+    memcpy(p, at, SNOW_TERRAIN_SIZE);
+    p += SNOW_TERRAIN_SIZE;
+    *p++ = 0x81; *p++ = 0xfe;
+    int max = TERRAIN_TABLE_MAX;
+    memcpy(p, &max, 4);
+    p += 4;
+    *p++ = 0x73; *p++ = 0x0d;
+    *p++ = 0x48; *p++ = 0xb8;
+    uintptr_t table = (uintptr_t)terrainSnowAs;
+    memcpy(p, &table, 8);
+    p += 8;
+    *p++ = 0x8b; *p++ = 0x34; *p++ = 0xb0;
+    *p++ = 0xe9;
+    int rel = (int)((at + SNOW_TERRAIN_SIZE) - (p + 4));
+    memcpy(p, &rel, 4);
+    p += 4;
+    return (size_t)(p - stub);
+}
+
+static int patchSnowTerrain(void) {
+    unsigned char *at = GAME_PTR(RVA_SNOW_TERRAIN_READ);
+    if (!gameCodeMatches) {
+        writeLog("hook_skipped", "site=snow_terrain reason=game_code_differs");
+        return 0;
+    }
+    unsigned char *stub = allocNear(at);
+    if (!stub) {
+        writeLog("hook_skipped", "site=snow_terrain reason=no_near_page");
+        return 0;
+    }
+    writeSnowTerrainStubWin(stub, at);
+    makePagesReadExecute(stub, 0x1000);
+    unsigned char code[SNOW_TERRAIN_SIZE];
+    memset(code, 0x90, sizeof code);
+    code[0] = 0xe9;
+    int rel = (int)(stub - (at + 5));
+    memcpy(code + 1, &rel, 4);
+    if (!writeGameCode(at, code, sizeof code)) {
+        writeLog("hook_skipped", "site=snow_terrain reason=code_unwritable");
+        return 0;
+    }
+    return 1;
+}
+#else
+#define SNOW_TERRAIN_STUB_WORDS 10
+
+static void writeSnowTerrainStubMac(uint32_t code[SNOW_TERRAIN_STUB_WORDS], const unsigned char *stub, const unsigned char *at, uint64_t table) {
+    memcpy(&code[0], at, 4);
+    code[1] = 0x37f800b9u;
+    code[2] = 0x7100001fu | ((uint32_t)TERRAIN_TABLE_MAX << 10) | (25u << 5);
+    code[3] = 0x54000062u;
+    code[4] = 0x5800008au;
+    code[5] = 0xb8795959u;
+    code[6] = 0x14000000u | ((uint32_t)(((at + 4) - (stub + 24)) >> 2) & 0x3ffffffu);
+    code[7] = 0xd503201fu;
+    memcpy(&code[8], &table, 8);
+}
+
+static int patchSnowTerrain(void) {
+    unsigned char *at = GAME_PTR(RVA_SNOW_TERRAIN_READ);
+    if (!gameCodeMatches) {
+        writeLog("hook_skipped", "site=snow_terrain reason=game_code_differs");
+        return 0;
+    }
+    unsigned char *stub = takePadding(sizeof(uint32_t) * SNOW_TERRAIN_STUB_WORDS);
+    if (!stub) {
+        writeLog("hook_skipped", "site=snow_terrain reason=no_padding");
+        return 0;
+    }
+    uint32_t code[SNOW_TERRAIN_STUB_WORDS];
+    writeSnowTerrainStubMac(code, stub, at, (uint64_t)(uintptr_t)terrainSnowAs);
+    uint32_t branch = 0x14000000u | ((uint32_t)((stub - at) >> 2) & 0x3ffffffu);
+    if (!writeGameCode(stub, code, sizeof code) || !writeGameCode(at, &branch, 4)) {
+        writeLog("hook_skipped", "site=snow_terrain reason=code_unwritable");
+        return 0;
+    }
+    return 1;
+}
+#endif
+
 // @platform-split terrain_ground: Windows jumps to a stub in a near page, Mac branches to one in the header padding
 static int installTerrainGroundHook(void) {
     if (terrainGroundHook) return terrainGroundHook > 0;
     rebuildTerrainLooks();
-    terrainGroundHook = patchTerrainGround() ? 1 : -1;
-    writeResultLog(terrainGroundHook > 0, "terrain_ground_hook_installed", "ok=%d of 1", terrainGroundHook > 0);
+    int ok = patchTerrainGround();
+    if (ok) ok += patchSnowTerrain();
+    terrainGroundHook = ok == 2 ? 1 : -1;
+    writeResultLog(terrainGroundHook > 0, "terrain_ground_hook_installed", "ok=%d of 2", ok);
     return terrainGroundHook > 0;
 }
 

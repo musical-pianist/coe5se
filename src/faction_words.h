@@ -212,16 +212,26 @@ static void setUpFactionSlots(void) {
 typedef void (*ResetGameStateFn)(void);
 static ResetGameStateFn gameResetGameState;
 
+static int factionResetHookState;
+
 static void resetGameStateHook(void) {
     gameResetGameState();
-    setUpFactionSlots();
+    if (factionResetHookState > 0) setUpFactionSlots();
+    if (blessResetHookState > 0) clearBlessListAtReset();
 }
 
-static int factionResetHookState;
+static int gameResetHookState;
+static int installGameResetHook(void) {
+    if (!gameResetHookState) {
+        void *target = gameBase + RVA_RESET_GAME_STATE;
+        gameResetHookState = fanpatchHookCreate(target, (void *)resetGameStateHook, (void **)&gameResetGameState) && fanpatchHookEnable(target, 1) ? 1 : -1;
+    }
+    return gameResetHookState > 0;
+}
+
 static int installFactionResetHook(void) {
     if (!factionResetHookState) {
-        void *target = gameBase + RVA_RESET_GAME_STATE;
-        factionResetHookState = fanpatchHookCreate(target, (void *)resetGameStateHook, (void **)&gameResetGameState) && fanpatchHookEnable(target, 1) ? 1 : -1;
+        factionResetHookState = installGameResetHook() ? 1 : -1;
         if (factionResetHookState < 0) writeLogError("faction_reset_hook_not_installed", "reason=entry_hook");
     }
     return factionResetHookState > 0;
@@ -346,6 +356,17 @@ static int factionSpawnTerrainDead(const Faction *d, const FactionSpawn *s) {
     return s->terrain != FACTION_TERRAIN_ANY && factionDraftSpawnSite(d) != FACTION_SITE_OWN_CITADEL;
 }
 
+static const char *factionSpawnSiteDead(const Faction *d, const FactionSpawn *s) {
+    int site = factionDraftSpawnSite(d);
+    if (site == FACTION_SITE_NONE) return s->terrain == FACTION_TERRAIN_ANY ? "no_spawn_site" : NULL;
+    if (site == FACTION_SITE_OWN_CITADEL) {
+        if (!(d->hasHome ? d->home : factionPresetHome(d->like))[0]) return "owncitadel_needs_home";
+        return (d->hasActive ? d->active : factionPresetActive(d->like)) == FACTION_ACTIVE_NEVER ? "never_active" : NULL;
+    }
+    if (s->terrain != FACTION_TERRAIN_ANY) return NULL;
+    return (d->hasMonument ? d->monument[0] != 0 : d->like == 27) ? NULL : "no_monument";
+}
+
 static void finishFactionBlock(void) {
     if (!factionBlock.open) return;
     factionBlock.open = 0;
@@ -362,6 +383,11 @@ static void finishFactionBlock(void) {
         if (factionSpawnTerrainDead(d, spawn)) {
             refuseC5mLine("factionspawn", mod, "terrain_needs_owncitadel", "line=%d faction=%s terrain=%s site=%s", spawn->line, d->name,
                           FACTION_TERRAIN_WORDS[spawn->terrain - FACTION_TERRAIN_MAGMA], FACTION_SITE_WORDS[factionDraftSpawnSite(d)]);
+            continue;
+        }
+        const char *dead = factionSpawnSiteDead(d, spawn);
+        if (dead) {
+            refuseC5mLine("factionspawn", mod, dead, "line=%d faction=%s site=%s", spawn->line, d->name, FACTION_SITE_WORDS[factionDraftSpawnSite(d)]);
             continue;
         }
         d->spawns[kept++] = *spawn;
@@ -1083,12 +1109,17 @@ static int lAddFaction(lua_State *L) {
         refuseLuaCall(addFactionMod, "coe5.addFaction", "game_plane", "field=populate faction=%s", name);
     }
     const Faction *d = &factionBlock.draft;
-    for (int i = 0; !factionBlock.refused && d->hasSpawns && i < d->spawnCount; i++)
+    for (int i = 0; !factionBlock.refused && d->hasSpawns && i < d->spawnCount; i++) {
+        const char *dead = factionSpawnSiteDead(d, &d->spawns[i]);
         if (factionSpawnTerrainDead(d, &d->spawns[i])) {
             factionBlock.refused = 1;
             refuseLuaCall(addFactionMod, "coe5.addFaction", "terrain_needs_owncitadel", "field=spawns faction=%s spawn=%d terrain=%s site=%s", name, i + 1,
                           FACTION_TERRAIN_WORDS[d->spawns[i].terrain - FACTION_TERRAIN_MAGMA], FACTION_SITE_WORDS[factionDraftSpawnSite(d)]);
+        } else if (dead) {
+            factionBlock.refused = 1;
+            refuseLuaCall(addFactionMod, "coe5.addFaction", dead, "field=spawns faction=%s spawn=%d site=%s", name, i + 1, FACTION_SITE_WORDS[factionDraftSpawnSite(d)]);
         }
+    }
     int refused = factionBlock.refused;
     factionBlock.open = 0, addFactionMod = NULL;
     if (!refused) {

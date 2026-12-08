@@ -1,6 +1,6 @@
 #pragma once
 enum { RECORD_MONSTER, RECORD_WEAPON, RECORD_ITEM, RECORD_CLASS, RECORD_TERRAIN, RECORD_RITUAL };
-enum { WORD_FIELD, WORD_FLAG, WORD_ABILITY };
+enum { WORD_FIELD, WORD_FLAG, WORD_ABILITY, WORD_FLAG_CLEAR };
 typedef struct { const char *word; unsigned char record, kind, size; unsigned short offset; unsigned long long value; } RecordWord;
 static const RecordWord RECORD_WORDS[] = {
     {"acutesenses", RECORD_MONSTER, WORD_FLAG, 8, 0x1d0, 0x10000ULL},
@@ -60,7 +60,7 @@ static const RecordWord RECORD_WORDS[] = {
     {"lucky", RECORD_MONSTER, WORD_FLAG, 8, 0x1d0, 0x1000000000000ULL},
     {"magicshield", RECORD_MONSTER, WORD_FLAG, 8, 0x1d0, 0x80000000ULL},
     {"mines1", RECORD_MONSTER, WORD_FLAG, 8, 0x1c8, 0x2000000000000ULL},
-    {"miscslots", RECORD_MONSTER, WORD_FLAG, 8, 0x1d0, 0x881800000000ULL},
+    {"miscslots", RECORD_MONSTER, WORD_FLAG_CLEAR, 8, 0x1d0, 0x881800000000ULL},
     {"money1", RECORD_MONSTER, WORD_FLAG, 8, 0x1c8, 0x100000ULL},
     {"money2", RECORD_MONSTER, WORD_FLAG, 8, 0x1c8, 0x200000ULL},
     {"mor", RECORD_MONSTER, WORD_FIELD, 2, 0x3a, 0x0ULL},
@@ -246,7 +246,7 @@ static const RecordWord RECORD_WORDS[] = {
     {"lucky", RECORD_ITEM, WORD_FLAG, 8, 0x40, 0x1000000000000ULL},
     {"magicshield", RECORD_ITEM, WORD_FLAG, 8, 0x40, 0x80000000ULL},
     {"mines1", RECORD_ITEM, WORD_FLAG, 8, 0x58, 0x2000000000000ULL},
-    {"miscslots", RECORD_ITEM, WORD_FLAG, 8, 0x40, 0x881800000000ULL},
+    {"miscslots", RECORD_ITEM, WORD_FLAG_CLEAR, 8, 0x40, 0x881800000000ULL},
     {"money1", RECORD_ITEM, WORD_FLAG, 8, 0x58, 0x100000ULL},
     {"money2", RECORD_ITEM, WORD_FLAG, 8, 0x58, 0x200000ULL},
     {"mountain", RECORD_ITEM, WORD_FLAG, 8, 0x58, 0x100ULL},
@@ -405,7 +405,7 @@ static const RecordWord RECORD_WORDS[] = {
     {"ug", RECORD_TERRAIN, WORD_FLAG, 8, 0x50, 0x20000000000000ULL},
     {"unique", RECORD_TERRAIN, WORD_FLAG, 8, 0x50, 0x10000000ULL},
     {"useable", RECORD_TERRAIN, WORD_FLAG, 8, 0x50, 0x200000ULL},
-    {"visible", RECORD_TERRAIN, WORD_FLAG, 8, 0x50, 0x1000ULL},
+    {"visible", RECORD_TERRAIN, WORD_FLAG_CLEAR, 8, 0x50, 0x1000ULL},
     {"void", RECORD_TERRAIN, WORD_FLAG, 8, 0x50, 0x8000000ULL},
     {"voidret", RECORD_TERRAIN, WORD_FLAG, 8, 0x50, 0x200000000ULL},
     {"walls", RECORD_TERRAIN, WORD_FLAG, 4, 0x48, 0x200ULL},

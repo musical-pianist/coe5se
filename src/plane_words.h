@@ -480,6 +480,7 @@ static int copyPlaneRefs(int source, int target) {
 }
 
 static void resolvePlaneNames(int planesKnown) {
+    resolveReformBanishPlanes(planesKnown);
     int resolved = 0, missing = 0;
     for (int i = 0; i < planeRefCount; i++) {
         const PlaneNameRef *r = &planeRefs[i];
@@ -746,6 +747,7 @@ static int declinedPlaneEventLine(const char *line) {
 
 static void planeWordsBeforePass(int level) {
     if (level != 2) return;
+    reformBanishBeforePass(level);
     finishPlaneBlock();
     for (int i = 0; i < customPlaneCount; i++)
         if (customPlanes[i].fromWords) customPlanes[i].fromWords = PLANE_FROM_EARLIER_PASS;
@@ -775,6 +777,7 @@ static void planeWordsAfterPass(int level) {
     for (int i = 0; i < customPlaneCount; i++)
         if (customPlanes[i].fromWords) notePlaneLayoutProblems(&customPlanes[i].layout, customPlanes[i].mod);
     findPlaneRefSlots();
+    findReformBanishSlots();
     int known = planeIndicesKnown();
     resolvePlaneNames(known);
     if (known) resolvePlaneShapes(), setPlaneGroundLikes();

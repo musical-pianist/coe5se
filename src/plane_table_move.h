@@ -211,14 +211,10 @@ static int planeMoveWriteCount;
 static void queuePlaneWord(unsigned int rva, uint32_t word) {
     planeMoveWrites[planeMoveWriteCount].at = gameBase + rva;
     planeMoveWrites[planeMoveWriteCount].word = word;
-    memcpy(&planeMoveWrites[planeMoveWriteCount++].old, gameBase + rva, 4);
+    planeMoveWrites[planeMoveWriteCount++].old = gameWordMac(gameBase + rva);
 }
 
-static uint32_t planeGameWord(unsigned int rva) {
-    uint32_t word;
-    memcpy(&word, gameBase + rva, 4);
-    return word;
-}
+static uint32_t planeGameWord(unsigned int rva) { return gameWordMac(gameBase + rva); }
 
 static int queuePlaneTableWrites(unsigned char *const arrays[PLANE_GROUP_COUNT]) {
     int matched = 0;
@@ -244,13 +240,16 @@ static int queuePlaneTableWrites(unsigned char *const arrays[PLANE_GROUP_COUNT])
 }
 
 static int writePlaneWords(void) {
+    for (int k = 0; k < planeMoveWriteCount; k++)
+        if (stepPointHolding(planeMoveWrites[k].at) && !writeGameWordMac(planeMoveWrites[k].at, planeMoveWrites[k].word)) return k;
     int i = 0;
     while (i < planeMoveWriteCount) {
         uintptr_t page = (uintptr_t)planeMoveWrites[i].at & ~(uintptr_t)MAC_PAGE_MASK;
         int end = i;
         while (end < planeMoveWriteCount && ((uintptr_t)planeMoveWrites[end].at & ~(uintptr_t)MAC_PAGE_MASK) == page) end++;
         if (mach_vm_protect(mach_task_self(), page, MAC_PAGE_MASK + 1, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY)) return i;
-        for (int k = i; k < end; k++) memcpy(planeMoveWrites[k].at, &planeMoveWrites[k].word, 4);
+        for (int k = i; k < end; k++)
+            if (!stepPointHolding(planeMoveWrites[k].at)) memcpy(planeMoveWrites[k].at, &planeMoveWrites[k].word, 4);
         if (mach_vm_protect(mach_task_self(), page, MAC_PAGE_MASK + 1, FALSE, VM_PROT_READ | VM_PROT_EXECUTE)) return i;
         sys_icache_invalidate((void *)page, MAC_PAGE_MASK + 1);
         i = end;

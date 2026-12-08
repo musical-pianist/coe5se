@@ -23,7 +23,7 @@
 ---@class coe5.CommanderLine
 ---@field label string cut to 63 characters (logged as api_cut)
 ---@field tooltip? string the hover text, cut to 255 characters
----@field icon? integer a small icon (the panel's icons: 0x75 Sentry to 0x85 Continue Moving), drawn left of the label as the game's lines have theirs; left out, none
+---@field icon? integer a small icon, 0 to 180 (the panel's icons: 0x75 Sentry to 0x85 Continue Moving), drawn left of the label as the game's lines have theirs; left out, none
 ---@field color? number[] the label's colour, {r, g, b} or {r, g, b, alpha}, each 0 to 1 (alpha 1 when left out); left out, the game's text colour (white). Any other count of parts, or a part outside 0 to 1, refuses the line (bad_color)
 ---@field visible? fun(): boolean Shows the line while it returns true, checked every frame with the commander selected (coe5.get("selectedCommander")). In Lua, 0 counts as true: return a boolean.
 ---@field onClick fun() runs when the line is clicked, with that commander still selected
@@ -83,7 +83,7 @@
 ---@field spawnSite? "owncitadel"|"monument"|"none" where its turn spawns
 ---@field spawnPlane? string with spawnSite "monument": the plane its monument stands on; Elysium when left out
 ---@field fuel? string the monster its spawns use up
----@field spawns? coe5.FactionSpawn[] its spawns, in order, replacing the preset's; {} or false for none
+---@field spawns? coe5.FactionSpawn[] its spawns, in order, replacing the preset's; {} or false for none; a spawn needs a spawnSite other than "none", set here or by its preset (lua_refused reason=no_spawn_site otherwise); on "owncitadel" a home and active other than "never" (owncitadel_needs_home, never_active), on "monument" a monument (no_monument)
 ---@field monument? string|false its monument monster, false for none
 ---@field monumentRule? boolean whether its monument counts toward the game's rulership check, as the Monument of Hades does
 ---@field monumentEvent? coe5.FactionMonumentEvent|false its monument's founding event, false for none
@@ -94,7 +94,7 @@
 ---@field caravan? coe5.FactionCaravan|false its caravan event, false for none
 ---@field horrors? boolean whether it takes a share of the Horrors' spawns
 ---@field avoid? coe5.FactionAvoid[]|false factions whose armies the faction's armies step onto only at a chance, replacing the preset's; false or {} for none
----@field units? coe5.FactionUnits[] its units, placed at each world build after the game's population on free squares (nobody's or the Independents', no army, no wall); the squares become owned by the faction
+---@field units? coe5.FactionUnits[] its units, placed at each world build after the game's population on free squares (nobody's or the Independents', no army, no wall) the monster can stand on (water squares need water, land squares forbid noland, Sky terrain on the Sky plane needs flying and float); the squares become owned by the faction
 ---@field populateTerrain? coe5.FactionTerrain[] terrains whose Independents' squares and units become owned by the faction at each world build, before its units are placed
 
 ---One spawn of coe5.Faction: with at least min fuel units (and the terrain), a draw below chance makes group, using use of them.
@@ -133,7 +133,7 @@
 ---@field group? string the caravan's group; the Merchants' crew when left out
 ---@field news? string the news, with %s for the commander's name; none when left out
 
----One monster of coe5.Faction's units: each free square of the terrain on the plane rolls chance percent for count of it, doubled with Wilder on as planeunits' are.
+---One monster of coe5.Faction's units: on the plane, each free square of the terrain that the monster can stand on rolls chance percent for count of it, doubled with Wilder on as planeunits' are.
 ---@class coe5.FactionUnits
 ---@field monster string
 ---@field count integer 1 to 1000
@@ -1034,7 +1034,7 @@ function coe5.addMapEditorLine(line) end
 ---Next; the game's lines show on every page, and selecting another commander goes back to the
 ---first. A click on the line runs onClick and nothing else: the map doesn't take the click.
 ---@param line coe5.CommanderLine
----@return integer|false id the line's id (2000 to 9997, in the order lines are added), or false when `label` is empty, `icon` is below 0 or past the sprite numbers (bad_icon), `color` isn't 3 or 4 parts from 0 to 1 (bad_color), all 7998 ids are taken, or the site isn't on this build (logged as api_refused or lua_refused)
+---@return integer|false id the line's id (2000 to 9997, in the order lines are added), or false when `label` is empty, `icon` isn't 0 to 180 (bad_icon), `color` isn't 3 or 4 parts from 0 to 1 (bad_color), all 7998 ids are taken, or the site isn't on this build (logged as api_refused or lua_refused)
 function coe5.addCommanderLine(line) end
 
 ---The map view now (the map screen's or the map editor's), in UI units: x from the left, y up from
@@ -1702,11 +1702,14 @@ function coe5.getStartRituals(commander) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.removeEnchant(caster, type, x, y) end
 
----Adds a random blessing effect to a player, as Bolster Devotion does.
+---Draws one blessing for a player, as Bolster Devotion draws El's. kind is the game's number (0 El's, 1 the dark
+---blessing, 2 to 9 the tattoo designs) or a blessing pool's name: "Blessed" and "Dark Blessing" are the game's two, any
+---other a pool a mod declared with newblesspool "<name>". A pool draws at once, with no percent. Every unit of the player
+---that takes blessings takes what was drawn.
 ---@param player integer a player slot
----@param kind integer integer
----@param show integer integer
----@return boolean|nil result nil when refused (lua_refused)
+---@param kind integer|string 0 to 9, or a pool's name, case ignored
+---@param show integer 1 shows the gain message, 0 none
+---@return boolean|nil result true, nil when refused (lua_refused): bad_player, bad_kind, unknown_pool, no_game
 function coe5.bolsterBlessing(player, kind, show) end
 
 ---Adds to a player's blessing of an ability, up to cap.
@@ -2932,7 +2935,7 @@ function coe5.factionPlayer(name) end
 ---has is logged then (lua_refused reason=unknown_plane field= the field) and shown in the main menu's "CoE5SE: Mod
 ---Error" pop-up, and the faction does without it. It stays for the session; up to 16 factions, all mods together.
 ---@param faction coe5.Faction
----@return boolean declared false when refused (lua_refused reason=not_at_load, no_name, name_too_long, unknown_field, bad_field, bad_number, bad_text, missing_value, too_long, bad_color, a block word's reason, game_plane, terrain_needs_owncitadel, name_taken, too_many_factions, faction_slots_not_ready, hooks_not_installed)
+---@return boolean declared false when refused (lua_refused reason=not_at_load, no_name, name_too_long, unknown_field, bad_field, bad_number, bad_text, missing_value, too_long, bad_color, a block word's reason, game_plane, terrain_needs_owncitadel, no_spawn_site, owncitadel_needs_home, never_active, no_monument, name_taken, too_many_factions, faction_slots_not_ready, hooks_not_installed)
 function coe5.addFaction(faction) end
 
 ---Lays a colour over the map while a plane is in view, as the game lays red at 0.15 over Elysium and
@@ -3002,8 +3005,10 @@ function coe5.queueGameEvent(name) end
 
 ---Draws a mod's terrain (a number past 355) on the world map with a game terrain's looks, at script
 ---load only, as a terrainlooks block does. `ground`: the game terrain whose ground it takes (its
----place in the blend order and its edges); `picture` ("./file.tga", sides powers of two) is drawn
----instead of that ground's picture on this terrain's squares only. `decor`: the game terrain whose
+---place in the blend order, its edges and its snow; a Sea's, Shallow Sea's or Lake's stays water all
+---year, a Frozen Sea's stays ice all year, and a River's or Frozen River's is river water when warm
+---and ice below freezing); `picture` ("./file.tga",
+---sides powers of two) is drawn instead of that ground's picture on this terrain's squares only. `decor`: the game terrain whose
 ---decorations it takes, exactly; `sprites` = {[40] = "./pool.tga"} draws tree.trs sprite 40 of them
 ---as the picture (a .tga or .png), on this terrain only. Terrains by number or name.
 ---@param looks {terrain: integer|string, ground: integer|string|nil, picture: string|nil, decor: integer|string|nil, sprites: table<integer, string>|nil}
@@ -3039,7 +3044,7 @@ function coe5.setSpritePack(name, pictures) end
 function coe5.setTerrainScatter(terrain, lines) end
 
 ---Gives a terrain (by number or name) what the game ties to Forest, at script load only, as a selectterr block's
----words do: every word or none. `heartclaim`: Heart of the Forest claims it as it claims Forest. `wildspawn`: Call
+---words do: every word or none. `heartclaim`: Heart of the Forest claims it as it claims Forest. `wildspawn`: Lord
 ---of the Wild's animals appear on it as on Forest. `hotconvert`: heat above 65 turns it into that terrain (by
 ---number or name), at Forest's chance, from turn 1 on. `fullforest`: the forest flag, heartclaim, wildspawn and
 ---hotconvert to Savanna; a `hotconvert` with it gives the terrain heat makes. A word left out, or false, is off;
@@ -3229,7 +3234,7 @@ function coe5.deleteIni(name) end
 ---@param count? integer 1 or more; 40 when left out
 ---@param standIn? integer a weapon your mod made
 ---@overload fun(field: {commander?: integer, spell?: integer, standIn?: integer, friends?: {[1]: integer, [2]?: integer}[], enemies?: {[1]: integer, [2]?: integer}[], terrain?: integer, allowMultipleUnique?: boolean, emptyEditor?: boolean}): boolean, string|nil
----@return boolean shown false when refused (lua_refused): in_game, bad_monster, bad_enemy, bad_count, bad_spell, no_spell_weapon, bad_weapon, no_free_slot; with a table, also coe5.openTestField's table reasons
+---@return boolean shown false when refused (lua_refused): in_game, bad_monster, bad_enemy, bad_count, bad_spell, no_spell_weapon, bad_weapon, no_free_slot, game_watch_unavailable; with a table, also coe5.openTestField's table reasons
 ---@return string|nil reason with an editor field's table, the reason when the fight was refused
 function coe5.testBattle(monster, spell, enemy, count, standIn) end
 
@@ -3377,7 +3382,7 @@ function coe5.loadedContentOrigin(kind, id) end
 ---@param enemy integer
 ---@param count? integer
 ---@param standIn? integer a weapon your mod made
----@return boolean opened false when refused (lua_refused): coe5.testBattle's reasons, or already_open; with a table, also bad_friend, bad_list (a side or a group that isn't a table), no_enemies; on an editor field also game_code_differs, bad_terrain, unsupported_terrain, bad_allow_multiple_unique, bad_empty_editor, empty_editor_commander, empty_editor_primary_attack, cleanup_unverified, temporary_square_busy, bad_unit_table, unique_count, unique_exists, lifecycle_unavailable, terrain_init_failed, context_changed
+---@return boolean opened false when refused (lua_refused): coe5.testBattle's reasons, or already_open, game_watch_unavailable; with a table, also bad_friend, bad_list (a side or a group that isn't a table), no_enemies; on an editor field also game_code_differs, bad_terrain, unsupported_terrain, bad_allow_multiple_unique, bad_empty_editor, empty_editor_commander, empty_editor_primary_attack, cleanup_unverified, temporary_square_busy, bad_unit_table, unique_count, unique_exists, lifecycle_unavailable, terrain_init_failed, context_changed
 ---@return {emptyEditor: boolean|nil, commander: integer, friends: integer[], enemies: integer[]}|string|nil unitsOrReason the units made in group order; on an editor field, the reason when refused
 function coe5.openTestField(monster, spell, enemy, count, standIn) end
 
@@ -3423,7 +3428,9 @@ function coe5.stopTestFight() end
 
 ---Closes the test field: its units gone, and everything it borrowed put back.
 ---On an editor field only the units it made go, wherever they stand, and it returns true, or false and a reason.
----@return boolean|nil closed on an editor field: true, or false when refused (lua_refused): not_owner, cleanup_unverified (a unit of the field's still lives; the next editor field is refused until a close succeeds)
+---A game started, loaded or joined while the field was open takes the field away: nothing it borrowed goes back into
+---that game, and the next close of either kind is false and game_started.
+---@return boolean|nil closed on an editor field: true, or false when refused (lua_refused): not_owner, cleanup_unverified (a unit of the field's still lives; the next editor field is refused until a close succeeds); on either kind, game_started
 ---@return string|nil reason the reason, with that false
 function coe5.closeTestField() end
 

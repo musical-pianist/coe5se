@@ -115,20 +115,24 @@ static int installItemSpellPathHooks(void) {
 // ---- The line -------------------------------------------------------------------------------------------------
 static int itemSpellPathLine(const char *line, size_t len, int mod, int level) {
     int word = level == 2 ? itemBlockWord(line, len) : 0;
-    if (word < ITEM_WORD_NEWSPELL1 || word > ITEM_WORD_NEWSPELL3 || !strchr(line + len, '"')) return 0;
+    if (word < ITEM_WORD_NEWSPELL1 || word > ITEM_WORD_NEWSPELL3) return 0;
     int item = G32(RVA_ITEM_CURRENT);
     if (G32(RVA_MONSTER_CURRENT) >= 0 || item < 0 || item >= tableRecords(TABLE_ITEM)) return 0;
     const char *wordName = itemBlockWords[word - 1], *p = line + len;
     int spellLevel = word - ITEM_WORD_NEWSPELL1 + 1;
     long long count = 1;
     skipSpaces(&p);
-    if (*p != '"' && !readSpellNumber(&p, &count)) {
+    if (isLineEnd(p)) return 0;
+    int counted = *p != '"' && readSpellNumber(&p, &count);
+    skipSpaces(&p);
+    if (counted && isLineEnd(p)) return 0;
+    char name[SPELL_PATH_NAME_MAX + 2] = "";
+    int quoted = *p == '"', nameLen = quoted ? readSpellQuoted(&p, name, sizeof name) : 0;
+    if (!quoted || (nameLen >= 0 && (skipSpaces(&p), !isLineEnd(p)))) {
         refuseC5mLine(wordName, spellModName(mod), "bad_value", "line=%d item=%d text=%.40s", G32(RVA_MOD_LINE), item, line + len);
         noteSpellProblem(mod, G32(RVA_MOD_LINE), "%s needs a number of spells, then a path's name", wordName);
         return 1;
     }
-    char name[SPELL_PATH_NAME_MAX + 2] = "";
-    int nameLen = readSpellQuoted(&p, name, sizeof name);
     int path = nameLen > 0 && nameLen <= SPELL_PATH_NAME_MAX ? spellPathByName(name) : -1;
     if (path < 0) {
         refuseC5mLine(wordName, spellModName(mod), "unknown_path", "line=%d item=%d text=%.60s", G32(RVA_MOD_LINE), item, line + len);

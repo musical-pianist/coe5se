@@ -13,6 +13,7 @@ typedef struct {
     int w, h;
     int placement, count, x, y;
     int line;
+    int firstOfFile;
 } PlanePiece;
 
 typedef struct {

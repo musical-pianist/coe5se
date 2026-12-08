@@ -440,6 +440,7 @@ static int boundUnitListWait(int a, int b) {
 }
 
 static int dispatchCommanderLineClick(int id);
+static void keepCommanderLinePress(int clicked);
 static void showLanNotices(void);
 static int (*nextMapScreenWait)(int, int);
 static int boundMapScreenWait(int a, int b) {
@@ -450,9 +451,12 @@ static int boundMapScreenWait(int a, int b) {
     const char *mod = siteResultMod[SITE_MAP_SCREEN_WAIT];
     if (commanderIdPast(id, last)) {
         refuseLuaCall(mod ? mod : "?", "MAP_SCREEN_WAIT", "commander_past_table", "id=%d last=%d", id, last);
+        keepCommanderLinePress(0);
         return 0;
     }
-    if (dispatchCommanderLineClick(id)) return 0;
+    int line = dispatchCommanderLineClick(id);
+    keepCommanderLinePress(line);
+    if (line) return 0;
     if (!id) showLuaNotices();
     if (!id) showLanNotices();
     return id;

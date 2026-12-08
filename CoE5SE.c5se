@@ -10,11 +10,12 @@ default 0
 label "Enable copious logs"
 tip "Mods' lines in coe5mod.log too. For a mod author's bug report."
 
-newsetting lan_rehearsal
+newsetting cache_player_arguments
 onoff
 default 0
-label "Rehearse LAN games in single player"
-tip "For mod authors. Content mods' scripts restart at each human turn's start and end, keeping only coe5.gameData and coe5.playerData. Writes a LAN client can't make are refused during the turn."
+restart
+label "Faster Turn Starts"
+tip "Windows only. For mods with many +player triggers. Restart required."
 
 newsettingheader "Mac only"
 
@@ -31,29 +32,37 @@ newsetting graphics_changes
 onoff
 default 1
 restart
-label "Use CoE5SE graphics changes"
-tip "Off uses native graphics and frame controls for all settings below. Takes effect next launch. CoE5 5.43 only."
+label "CoE5SE Graphics"
+tip "Vanilla graphics when off. Restart required."
 
 newsetting smoother_map_rendering
 onoff
 default 1
 restart
 parent graphics_changes
-label "Use texture array batching on the world map"
-tip "Batches map decorations at every quality, plus compatible terrain and army sprites on Windows. Preserves original detail and order. Off by default on NVIDIA. Takes effect next launch."
+label "Map Batching"
+tip "Faster world map drawing. Off by default on NVIDIA. Restart required."
 
 newsetting scene_sprite_batching
 onoff
 default 0
 restart
 parent graphics_changes
-label "Use texture array batching in battles"
-tip "Windows CoE5 5.43. Batches compatible terrain, unit sprites, spell particles and projectiles with original detail and order. Unsupported draws stay native. Takes effect next launch."
+label "Battle Batching"
+tip "Windows only. Faster battle drawing. Restart required."
+
+newsetting gui_frame_batching
+onoff
+default 0
+restart
+parent graphics_changes
+label "Menu Batching"
+tip "Windows only. Faster scrollbars and tooltips. Restart required."
 
 newsetting frame_controls
 onoff
 default 1
 restart
 parent graphics_changes
-label "Frame Rate Limiting"
-tip "Adds high-refresh FPS choices, GPU wait and optional precise pacing. Off installs no frame-control hooks or menu choices. Takes effect next launch."
+label "Frame Rate Options"
+tip "Higher frame rates, GPU wait and precise pacing in Preferences. Restart required."

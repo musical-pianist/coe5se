@@ -193,6 +193,7 @@ static void resolveFactionNames(int level);
 static void clearLuaPlaneTints(int level);
 static const char *terrainLooksLineHook(const char *line, size_t len, int mod, int level);
 static const char *spritePackLineHook(const char *line, size_t len, int mod, int level);
+static int declinedSpritePackLine(const char *line, size_t len, int mod, int level);
 static int declinedTerrainLooksLine(const char *line, size_t len, int mod, int level);
 static void terrainLooksBeforePass(int level);
 static void terrainLooksAfterPass(int level);
@@ -222,6 +223,12 @@ static void carryCopiedMonsterWords(int source, int mod);
 static int copystatsItemCarrySource(const char *line, int level);
 static void carryCopiedItemWords(int source, int mod);
 static int copyMonsterFactionRefs(int source, int target);
+static int copyMonsterReformBanishRefs(int source, int target);
+static int copyItemReformBanishRefs(int source, int target);
+static void reformBanishBeforePass(int level);
+static void findReformBanishSlots(void);
+static void resolveReformBanishPlanes(int planesKnown);
+static unsigned reformPlaneCardLine(int unit);
 static const char *growthLineHook(const char *line, size_t len, int mod, int level);
 static void growthWordsBeforePass(int level);
 static void clearMonsterGrowth(int monster);
@@ -250,6 +257,10 @@ static void afflictionWordsBeforePass(int level);
 static int declinedAfflictionLine(const char *line, size_t len, int mod, int level);
 static int isNamedAfflictionEventLine(const char *line);
 static void copyAffresRules(int item, int source, int target);
+static const char *blessPoolLineHook(const char *line, size_t len, int mod, int level);
+static int declinedBlessPoolLine(const char *line, size_t len);
+static void blessPoolsBeforePass(int level);
+static void blessPoolsAfterPass(int level);
 static void clearAffresRules(int item, int record);
 static void copyMonsterUniqueGroup(int source, int target);
 static void clearMonsterUniqueGroup(int monster);
@@ -275,6 +286,8 @@ static void noExplodeLineHook(const char *line, size_t len, int mod, int level);
 static void aiClassLineHook(const char *line, size_t len, int mod, int level);
 static void aiClassBeforePass(int level);
 static void aiClassAfterPass(int level);
+static void classWordsBeforePass(int level);
+static void classWordsAfterPass(int level);
 static void aiClassInit(void);
 static const char *classNameLineHook(const char *line, size_t len, int mod, int level);
 static void noExplodeAfterPass(int level);
@@ -780,7 +793,7 @@ static unsigned char *siteCallTarget(CallSite site) {
     if (site == SITE_RITUAL_CAN_CAST) return (unsigned char *)ritualCanCastAsGame;
     if (!SITES[site].targetRva) return NULL;
     unsigned char *target = gameBase + SITES[site].targetRva;
-    return siteThroughSlot[site] ? *(unsigned char **)target : target;
+    return siteThroughSlot[site] && target ? *(unsigned char **)target : target;
 }
 
 static int isSiteCall(const unsigned char *call, const unsigned char *target, const unsigned char *slot) {
@@ -929,6 +942,7 @@ static void pluginLoadingDone(const char *path);
 
 __declspec(dllexport) void coe5sePluginLoading(const char *path) {
     if (path) {
+        coe5seGraphicsNativePluginLoading();
         snprintf(loadingPlugin, sizeof loadingPlugin, "%s", path);
         return;
     }
@@ -1007,7 +1021,7 @@ static int isInternalSite(CallSite site) {
            site == SITE_UNIT_LIST_SHEET || site == SITE_POLL_EVENT || site == SITE_KEY_TEXT_BAR ||
            site == SITE_KEY_HELP_TEXT || site == SITE_KEY_TEXT_BUTTON || site == SITE_RUN_ONE_MOD ||
            site == SITE_RUN_ONE_MOD_PATH || site == SITE_GAME_MENU_SETTINGS_SECTION_END || site == SITE_ELIMINATED_WARN ||
-           site == SITE_TURN_MESSAGES ||
+           site == SITE_TURN_MESSAGES || site == SITE_TURN_RULE_PLAYER_NUMBER ||
            site == SITE_MAP_EDITOR_TOOLBOX_LINE || site == SITE_RUN_ONE_MOD_LINE_READ || site == SITE_TOP_BAR ||
            site == SITE_TOP_BAR_INCOME_DRAW || site == SITE_SETUP_SERVER || site == SITE_SQUARE_PANEL_ICON || site == SITE_SQUARE_PANEL_LAYOUT ||
            site == SITE_ELIMINATED_TEXT || site == SITE_STORED_FORMAT;
@@ -1593,6 +1607,8 @@ static void checkGameCode(void) {
     else writeLogError("game_code_check", "match=0 reason=%s bytes=%zu sha256=%s", gameCodeReason(), size, hex);
 }
 
+int coe5seGameCodeMatches(void) { return gameCodeMatches; }
+
 static void identifyGameBuild(void) {
 #ifdef __APPLE__
     const struct mach_header_64 *header = (const struct mach_header_64 *)gameBase;
@@ -1972,6 +1988,7 @@ static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u6
 #include "name_lists.h"
 #include "monster_flags.h"
 #include "monster_hates.h"
+#include "monster_ability_words.h"
 #include "ritual_words.h"
 #include "game_save.h"
 #include "save_tail.h"
@@ -2043,6 +2060,7 @@ static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u6
 #include "rec_bonus.h"
 #include "rec_flags.h"
 #include "terrain_recruits.h"
+#include "class_shop_heroes.h"
 #include "lua_units.h"
 #include "lua_content_origin.h"
 #include "lua_data_files.h"
@@ -2120,6 +2138,9 @@ static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u6
 #include "item_spell_paths.h"
 #include "item_scry.h"
 #include "affliction_effects.h"
+#include "bless_effects.h"
+#include "bless_pools.h"
+#include "bless_draws.h"
 #include "lan_join_notice.h"
 #include "faction_words.h"
 #include "faction_movers.h"
@@ -2127,6 +2148,7 @@ static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u6
 #include "faction_names.h"
 #include "ritual_menus.h"
 #include "copied_ritual.h"
+#include "reform_banish_planes.h"
 
 static void logHeaderEnd(void) {
     static char order[16384];
@@ -2243,6 +2265,8 @@ static void startCoe5se(const char *via) {
     if (featureOn(FEATURE_BATTLE_MAPS)) battleMapWordsInit();
     if (featureOn(FEATURE_MONSTER_FLAGS)) monsterFlagWordsInit();
     if (featureOn(FEATURE_HATES)) hatesWordsInit();
+    if (featureOn(FEATURE_ABILITY_WORDS)) abilityWordsInit();
+    if (featureOn(FEATURE_PLANE_WORDS)) reformBanishWordsInit();
     if (featureOn(FEATURE_UNIQUE_GROUPS)) uniqueGroupsInit();
     if (featureOn(FEATURE_RITUAL_WORDS)) ritualWordsInit();
     if (featureOn(FEATURE_RITUAL_WORDS)) itemScryInit();
@@ -2254,6 +2278,7 @@ static void startCoe5se(const char *via) {
     carrierWordsInit();
     transportWordsInit();
     if (featureOn(FEATURE_CUSTOM_AFFLICTIONS)) customAfflictionsInit();
+    if (featureOn(FEATURE_BLESS_POOLS)) blessPoolsInit();
     if (featureOn(FEATURE_WEAPON_TRAITS)) weaponTraitsInit();
     if (featureOn(FEATURE_SPELL_WORDS)) healArmyInit();
     if (featureOn(FEATURE_GROWTH)) growthInit();
@@ -2265,6 +2290,7 @@ static void startCoe5se(const char *via) {
     if (featureOn(FEATURE_RANDOM_EVENTS)) randomEventsInit();
     if (featureOn(FEATURE_NAME_LISTS)) nameListsInit();
     if (featureOn(FEATURE_AI_CLASS)) aiClassInit();
+    if (featureOn(FEATURE_AI_CLASS)) classWordsInit();
     if (featureOn(FEATURE_MAXDATA)) maxdataWordInit();
     if (featureOn(FEATURE_PERSONALMOD)) modKindWordsInit();
     if (featureOn(FEATURE_LAN_SCRIPTS)) lanScriptsInit();
@@ -2272,6 +2298,9 @@ static void startCoe5se(const char *via) {
     if (featureOn(FEATURE_SIDECAR)) sidecarInit();
     if (featureOn(FEATURE_PLUGIN_CHECKS)) pluginStartInit();
     if (featureOn(FEATURE_MOD_SETTINGS)) modSettingsInit();
+#ifdef _WIN32
+    if (featureOn(FEATURE_MOD_SETTINGS)) initPlayerNumberCache(nextModsRun != NULL);
+#endif
     if (featureOn(FEATURE_LOAD_ORDER)) loadOrderInit();
 #ifdef __APPLE__
     static const GraphicsMacHost graphicsHost = {.pointCall = pointCustomPlaneCall, .makeDataWritable = makeGameDataWritable};

@@ -72,7 +72,7 @@ static void combatcasterLine(const char *args, int mod, int level) {
 }
 
 static int clearRecordFlagWord(unsigned char *base, int record, const char *line, size_t len) {
-    if (!base || (len == sizeof "miscslots" - 1 && !strncmp(line, "miscslots", len))) return 0;
+    if (!base) return 0;
     for (size_t i = 0; i < sizeof RECORD_WORDS / sizeof RECORD_WORDS[0]; i++) {
         const RecordWord *row = &RECORD_WORDS[i];
         if (row->record != record || strlen(row->word) != len || strncmp(row->word, line, len)) continue;

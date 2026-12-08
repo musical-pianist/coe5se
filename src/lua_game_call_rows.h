@@ -110,7 +110,6 @@
     X(learnLevelRituals, BOTH_BUILDS_CALL(RVA_LEARN_LEVEL_RITUALS), "cii", 'v') \
     X(getStartRituals, BOTH_BUILDS_CALL(RVA_GET_START_RITUALS), "c", PER_BUILD('i', 'v')) \
     X(removeEnchant, BOTH_BUILDS_CALL(RVA_REMOVE_ENCHANT), "iixy", 'i') \
-    X(bolsterBlessing, BOTH_BUILDS_CALL(RVA_BOLSTER_BLESSING), "pii", 'v') \
     X(addPlayerBlessing, BOTH_BUILDS_CALL(RVA_ADD_PLAYER_BLESSING), "paii", 'v') \
  \
     X(worldNews, BOTH_BUILDS_CALL(RVA_WORLD_NEWS), "s", 'v') \
@@ -269,7 +268,7 @@
     X(soullessForm, BOTH_BUILDS_CALL(RVA_SOULLESS_FORM), "u", 'i') \
  \
     X(addBenefit, MAC_COPY_CALL(RVA_ADD_BENEFIT, addBenefitCopy), "uU", 'v') \
-    X(heroArrival, MAC_COPY_CALL(RVA_HERO_ARRIVAL, heroArrivalCopy), "p", 'v') \
+    X(heroArrival, BOTH_COPY_CALL(RVA_HERO_ARRIVAL, classHeroArrival), "p", 'v') \
     X(cleanSquare, BOTH_BUILDS_CALL(RVA_CLEAN_SQUARE), "xyi", 'v') \
     X(initSquareGems, BOTH_BUILDS_CALL(RVA_INIT_SQUARE_GEMS), "xy", 'v') \
     X(initSquareCorpses, BOTH_BUILDS_CALL(RVA_INIT_SQUARE_CORPSES), "xy", 'v') \

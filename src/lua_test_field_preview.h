@@ -13,8 +13,7 @@ static int isMonsterSpriteValid(int monster) {
     uint64_t flags;
     memcpy(&flags, record + (RVA_MONSTER_FLAGS - RVA_MONSTER_TABLE), sizeof flags);
     if (flags & (MONSTER_FLAG_SIZE1X1 | MONSTER_FLAG_SIZE2X2)) return 1;
-    int sprite = *(const int *)(record + (RVA_MONSTER_SPRITES - RVA_MONSTER_TABLE));
-    return sprite >= 0 && sprite < SPRITES_PER_KIND;
+    return hasMonsterPicture(*(const int *)(record + (RVA_MONSTER_SPRITES - RVA_MONSTER_TABLE)));
 }
 
 static int refuseTestFieldPreview(lua_State *L, const char *call, const char *reason) {

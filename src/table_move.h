@@ -289,6 +289,36 @@ static int tableHolding(unsigned int rva, int stride) {
     return -1;
 }
 
+// ---- A block's layout --------------------------------------------------------------------------
+static size_t tableRoom(const TableMove *first) { return (size_t)first->recordSize; }
+
+#define TABLE_BLOCK_SLACK 64
+
+static size_t layoutTableBlock(const TableMove *first, int count, size_t at[]) {
+#ifndef __APPLE__
+    size_t total = (tableRoom(first) + 0xfff) & ~(size_t)0xfff;
+    for (int k = 0; k < count; k++) {
+        at[k] = total;
+        total += (size_t)first[k].movedRecords * (size_t)first[k].recordSize;
+    }
+    return total + TABLE_BLOCK_SLACK;
+#else
+    size_t total = tableRoom(first);
+    for (int k = 0; k < count; k++) {
+        at[k] = ((total + ADRP_PAGE_MASK) & ~(size_t)ADRP_PAGE_MASK) + ((uintptr_t)(gameBase + first[k].rva) & ADRP_PAGE_MASK);
+        total = at[k] + (size_t)first[k].movedRecords * (size_t)first[k].recordSize;
+    }
+    return (total + TABLE_BLOCK_SLACK + MAC_PAGE_MASK) & ~(size_t)MAC_PAGE_MASK;
+#endif
+}
+
+static void fillTableBlock(unsigned char *block, const size_t at[], const TableMove *first, int count) {
+    size_t room = tableRoom(first);
+    memcpy(block + at[0] - room, gameBase + first->rva - room, room);
+    for (int k = 0; k < count; k++)
+        memcpy(block + at[k], gameBase + first[k].rva, (size_t)first[k].gameRecords * (size_t)first[k].recordSize);
+}
+
 // ---- The refusal of an entry past a table's last slot ------------------------------------------
 static struct { int active, table, mod, line, skipped; char name[64]; } refusedTableEntry;
 static char tableEntryLineName[64];
@@ -591,14 +621,12 @@ static void protectOldTable(TableMove *t) {
 }
 
 #define TABLE_GROUP_MAX 8
-#define TABLE_BLOCK_SLACK 64
 static int installTableGroup(TableMove *first, int count, unsigned char *stubs) {
-    size_t at[TABLE_GROUP_MAX], total = 0;
+    size_t at[TABLE_GROUP_MAX], total;
     int sites[TABLE_GROUP_MAX], matched[TABLE_GROUP_MAX], needStub = 0;
     if (count > TABLE_GROUP_MAX) return 0;
+    total = layoutTableBlock(first, count, at);
     for (int k = 0; k < count; k++) {
-        at[k] = total;
-        total += (size_t)first[k].movedRecords * (size_t)first[k].recordSize;
         sites[k] = tableMoveSiteCount(&first[k]);
         needStub |= first[k].overflowCall != 0;
     }
@@ -606,7 +634,6 @@ static int installTableGroup(TableMove *first, int count, unsigned char *stubs) 
         for (int k = 0; k < count; k++) writeLogError("table_not_moved", "table=%s reason=game_code_differs sites=0 of %d", first[k].name, sites[k]);
         return 0;
     }
-    total += TABLE_BLOCK_SLACK;
     unsigned char *block = allocNearImage(total);
     if (!block || (needStub && !stubs)) {
         for (int k = 0; k < count; k++)
@@ -628,8 +655,7 @@ static int installTableGroup(TableMove *first, int count, unsigned char *stubs) 
         VirtualFree(block, 0, MEM_RELEASE);
         return 0;
     }
-    for (int k = 0; k < count; k++)
-        memcpy(block + at[k], gameBase + first[k].rva, (size_t)first[k].gameRecords * (size_t)first[k].recordSize);
+    fillTableBlock(block, at, first, count);
     for (int i = 0; i < tableMoveWriteCount; i++) {
         if (writeTableMoveBytes(tableMoveWrites[i].at, tableMoveWrites[i].bytes, (size_t)tableMoveWrites[i].size)) continue;
         for (int j = i; j >= 0; j--) writeTableMoveBytes(tableMoveWrites[j].at, tableMoveWrites[j].old, (size_t)tableMoveWrites[j].size);
@@ -647,7 +673,6 @@ static int installTableGroup(TableMove *first, int count, unsigned char *stubs) 
         writeLog("table_moved", "table=%s from=%p to=%p rva=0x%llx records=%d mod_slots=%d-%d refusal=%d sites=%d of %d", t->name,
                  (void *)(gameBase + t->rva), (void *)t->moved, (unsigned long long)(t->moved - gameBase), t->movedRecords, t->firstModSlot,
                  t->lastModSlot, hooked, matched[k], sites[k]);
-        protectOldTable(t);
     }
     return count;
 }
@@ -800,19 +825,15 @@ static void protectOldTable(TableMove *t) {
 
 #define TABLE_GROUP_MAX 8
 static int installTableGroup(TableMove *first, int count) {
-    size_t at[TABLE_GROUP_MAX], total = 0;
+    size_t at[TABLE_GROUP_MAX], total;
     int sites[TABLE_GROUP_MAX], matched[TABLE_GROUP_MAX];
     if (count > TABLE_GROUP_MAX) return 0;
-    for (int k = 0; k < count; k++) {
-        at[k] = ((total + ADRP_PAGE_MASK) & ~(size_t)ADRP_PAGE_MASK) + ((uintptr_t)(gameBase + first[k].rva) & ADRP_PAGE_MASK);
-        total = at[k] + (size_t)first[k].movedRecords * (size_t)first[k].recordSize;
-        sites[k] = tableMoveSiteCount(&first[k]);
-    }
+    total = layoutTableBlock(first, count, at);
+    for (int k = 0; k < count; k++) sites[k] = tableMoveSiteCount(&first[k]);
     if (!gameCodeMatches) {
         for (int k = 0; k < count; k++) writeLogError("table_not_moved", "table=%s reason=game_code_differs sites=0 of %d", first[k].name, sites[k]);
         return 0;
     }
-    total = (total + 64 + MAC_PAGE_MASK) & ~(size_t)MAC_PAGE_MASK;
     unsigned char *block = allocAfterImage(total);
     if (!block) {
         for (int k = 0; k < count; k++)
@@ -831,8 +852,7 @@ static int installTableGroup(TableMove *first, int count) {
         mach_vm_deallocate(mach_task_self(), (mach_vm_address_t)block, total);
         return 0;
     }
-    for (int k = 0; k < count; k++)
-        memcpy(block + at[k], gameBase + first[k].rva, (size_t)first[k].gameRecords * (size_t)first[k].recordSize);
+    fillTableBlock(block, at, first, count);
     for (int i = 0; i < tableMoveWriteCount; i++) {
         if (writeGameCode(tableMoveWrites[i].at, &tableMoveWrites[i].word, 4)) continue;
         for (int j = i; j >= 0; j--) writeGameCode(tableMoveWrites[j].at, &tableMoveWrites[j].old, 4);
@@ -848,7 +868,6 @@ static int installTableGroup(TableMove *first, int count) {
         writeLog("table_moved", "table=%s from=%p to=%p va=0x%llx records=%d mod_slots=%d-%d refusal=1 sites=%d of %d", t->name,
                  (void *)(gameBase + t->rva), (void *)t->moved, (unsigned long long)(t->moved - gameBase) + 0x100000000ULL, t->movedRecords,
                  t->firstModSlot, t->lastModSlot, matched[k], sites[k]);
-        protectOldTable(t);
     }
     return count;
 }
@@ -887,5 +906,7 @@ static void tableMovesInit(void) {
         sigaction(SIGBUS, &action, &previousTableBus);
     }
 #endif
+    for (int i = 0; i < TABLE_MOVE_COUNT; i++)
+        if (tableMoves[i].moved) protectOldTable(&tableMoves[i]);
     writeResultLog(moved == TABLE_MOVE_COUNT, "table_moves_installed", "moved=%d of %d", moved, TABLE_MOVE_COUNT);
 }

@@ -70,6 +70,9 @@ static void runModCommandLineBody(const char *line, int mod, int level) {
     if (!line) return;
     if (featureOn(FEATURE_CUSTOM_AFFLICTIONS)) line = afflictionWordLineHook(line, len, mod, level);
     if (!line) return;
+    if (featureOn(FEATURE_BLESS_POOLS)) line = blessPoolLineHook(line, len, mod, level);
+    if (!line) return;
+    len = strcspn(line, " \t");
     if (featureOn(FEATURE_MOD_SETTINGS) && settingLineHook(line, len, mod, level)) return;
     if (featureOn(FEATURE_MONSTER_FLAGS) && flagOffLineHook(line, len, mod, level)) return;
     if (featureOn(FEATURE_MONSTER_FLAGS) && itemWordLineHook(line, len, mod, level)) return;
@@ -145,8 +148,9 @@ static void declinedModCommandHook(const char *line, int mod, int level) {
     size_t len = strcspn(line, " \t");
     snprintf(word, sizeof word, "%.*s", (int)(len < sizeof word ? len : sizeof word - 1), line);
     int pathName = declinedSpellPathLine(word, mod, level);
-    int planeLine = declinedPlaneLine(line, len, mod, level) | declinedTerrainLooksLine(line, len, mod, level) | declinedBattleMapLine(line, len, mod, level);
-    if (word[0] && (!isGameWord(word) || declinedSpellLine(word, mod, level) || pathName || planeLine || declinedOffsetNameLine(line, len, level) || declinedNameListLine(line, len, level) || declinedFlagOffLine(line) || declinedItemWordLine(line, len, mod, level) || declinedTerrainRecruitLine(line, len, mod, level) || declinedAfflictionLine(line, len, mod, level) || declinedFactionNameLine(line, len))) {
+    int blockLine = declinedSpellLine(word, mod, level) | declinedPlaneLine(line, len, mod, level) | declinedTerrainLooksLine(line, len, mod, level) |
+                    declinedBattleMapLine(line, len, mod, level) | declinedSpritePackLine(line, len, mod, level) | declinedAfflictionLine(line, len, mod, level);
+    if (word[0] && (!isGameWord(word) || pathName || blockLine || declinedOffsetNameLine(line, len, level) || declinedNameListLine(line, len, level) || declinedFlagOffLine(line) || declinedItemWordLine(line, len, mod, level) || declinedTerrainRecruitLine(line, len, mod, level) || declinedBlessPoolLine(line, len) || declinedFactionNameLine(line, len))) {
         writeLog("mod_command_skipped", "word=%s mod=%d level=%d reason=plugins_declined", word, mod, level);
         return;
     }

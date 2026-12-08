@@ -1,6 +1,6 @@
 #pragma once
 
-#define ENTRY_HOOK_COUNT 85
+#define ENTRY_HOOK_COUNT 95
 #ifndef __APPLE__
 static const EntryHookSite ENTRY_HOOK_SITES[ENTRY_HOOK_COUNT] = {
     {"find_all_mods", 0x1c9640, 5, 0, {{0, 0}}},
@@ -88,6 +88,16 @@ static const EntryHookSite ENTRY_HOOK_SITES[ENTRY_HOOK_COUNT] = {
     {"found_item", 0x0f0990, 5, 0, {{0, 0}}},
     {"net_put_full_unit", 0x1e71d0, 6, 0, {{0, 0}}},
     {"save_player_2h", 0x185120, 5, 0, {{0, 0}}},
+    {"net_send_unit", 0x1f22a0, 5, 0, {{0, 0}}},
+    {"net_send_units", 0x1f26b0, 5, 0, {{0, 0}}},
+    {"net_send_kill_unit", 0x1e6fb0, 5, 0, {{0, 0}}},
+    {"item_transfer", 0x1cfe10, 8, 0, {{0, 0}}},
+    {"net_recv_ally_item", 0x1ea9d0, 6, 0, {{0, 0}}},
+    {"progress_text", 0x089740, 7, 0, {{0, 0}}},
+    {"message_box", 0x041f50, 5, 0, {{0, 0}}},
+    {"confirm", 0x042b30, 5, 0, {{0, 0}}},
+    {"text_entry_box", 0x042340, 5, 0, {{0, 0}}},
+    {"wait_for_click", 0x23ec30, 5, 0, {{0, 0}}},
 };
 #else
 static const EntryHookSite ENTRY_HOOK_SITES[ENTRY_HOOK_COUNT] = {
@@ -174,7 +184,17 @@ static const EntryHookSite ENTRY_HOOK_SITES[ENTRY_HOOK_COUNT] = {
     {"test_field_unit_name", 0x000000, 0, 0, {{0, 0}}},
     {"test_field_commander_name", 0x000000, 0, 0, {{0, 0}}},
     {"found_item", 0x3ce484, 16, 0, {{0, 0}}},
-    {"net_put_full_unit", 0x000000, 0, 0, {{0, 0}}},
+    {"net_put_full_unit", 0x500494, 16, 0, {{0, 0}}},
     {"save_player_2h", 0x000000, 0, 0, {{0, 0}}},
+    {"net_send_unit", 0x50e540, 16, 0, {{0, 0}}},
+    {"net_send_units", 0x50e114, 16, 0, {{0, 0}}},
+    {"net_send_kill_unit", 0x50e384, 16, 0, {{0, 0}}},
+    {"item_transfer", 0x520340, 16, 0, {{0, 0}}},
+    {"net_recv_ally_item", 0x506fb4, 16, 0, {{0, 0}}},
+    {"progress_text", 0x4901c8, 16, 0, {{0, 0}}},
+    {"message_box", 0x34940c, 16, 0, {{0, 0}}},
+    {"confirm", 0x3483ec, 16, 0, {{0, 0}}},
+    {"text_entry_box", 0x348ec0, 16, 0, {{0, 0}}},
+    {"wait_for_click", 0x485000, 16, 0, {{0, 0}}},
 };
 #endif

@@ -218,7 +218,6 @@ static int lChooseLocation(lua_State *L) {
 #define RITUALS_PRIEST_TEST_WORD 0x7100041fu
 static struct {
     StepHook test;
-    uint32_t gameWord, branchWord;
     int state;
     int armed;
 } macCeremonies;
@@ -235,25 +234,19 @@ static int putMacCeremonies(void) {
         writeLogError("hook_skipped", "site=ceremonies_mac reason=game_code_differs");
         return 0;
     }
-    memcpy(&macCeremonies.gameWord, gameBase + RVA_RITUALS_PRIEST_TEST, 4);
-    if (macCeremonies.gameWord != RITUALS_PRIEST_TEST_WORD) {
+    if (gameWordMac(gameBase + RVA_RITUALS_PRIEST_TEST) != RITUALS_PRIEST_TEST_WORD) {
         writeLogError("hook_skipped", "site=ceremonies_mac reason=not_the_expected_code");
         return 0;
     }
     macCeremonies.test.handler = macCeremoniesTest;
     int ok = putStepHookMac(RVA_RITUALS_PRIEST_TEST, &macCeremonies.test, "ceremonies_mac_test", 0);
-    if (ok) {
-        memcpy(&macCeremonies.branchWord, gameBase + RVA_RITUALS_PRIEST_TEST, 4);
-        ok = writeGameCode(gameBase + RVA_RITUALS_PRIEST_TEST, &macCeremonies.gameWord, 4);
-    }
     macCeremonies.state = ok ? 1 : -1;
     writeResultLog(ok, "ceremonies_mac_installed", "padding_left=%ld", paddingLeft());
     return ok;
 }
 static long long macCeremonyScreen(long long commander, long long b, long long c, long long d, long long e, long long f, long long g, long long h) {
     (void)b, (void)c, (void)d, (void)e, (void)f, (void)g, (void)h;
-    unsigned char *at = gameBase + RVA_RITUALS_PRIEST_TEST;
-    if (!putMacCeremonies() || !writeGameCode(at, &macCeremonies.branchWord, 4)) {
+    if (!putMacCeremonies()) {
         writeLogError("ceremonies_mac_failed", "commander=%lld reason=hook", commander);
         return 0;
     }
@@ -261,7 +254,6 @@ static long long macCeremonyScreen(long long commander, long long b, long long c
     GAME_FN(void (*)(int), RVA_RITUALS_OR_CEREMONIES)((int)commander);
     if (macCeremonies.armed) writeLogError("ceremonies_mac_failed", "commander=%lld reason=not_reached", commander);
     macCeremonies.armed = 0;
-    writeGameCode(at, &macCeremonies.gameWord, 4);
     return 0;
 }
 #endif

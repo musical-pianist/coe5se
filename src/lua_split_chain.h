@@ -470,8 +470,10 @@ static int splitNoneRow(StepContext *ctx, int i) {
 }
 
 static void splitRunPoint(StepContext *ctx, unsigned rva) {
+    unsigned first = rva, at = rva;
     for (int hops = 0; rva && hops <= SPLIT_STEP_COUNT; hops++) {
         unsigned next = 0;
+        at = rva;
         for (int ended = 1; ended && !next;) {
             ended = 0;
             for (int j = 0; j < SPLIT_STEP_COUNT && !ended && !next; j++) {
@@ -489,6 +491,7 @@ static void splitRunPoint(StepContext *ctx, unsigned rva) {
             if (SPLIT_STEPS_MAC[j].startRva == rva && splitStartRow(ctx, j)) next = SPLIT_STEPS_MAC[j].endRva;
         rva = next;
     }
+    if (at != first) runOwnStepHooksMac(ctx, at);
 }
 static void splitStepStart(StepContext *ctx, const StepHook *hook) {
     int i = splitRowOfHook(hook, splitStartHooksMac, sizeof(StepHook));
@@ -532,22 +535,23 @@ static int putSplitPointMac(unsigned rva, StepHook *hook, const char *name) {
     const StepHook *there = splitHookAt(rva);
     if (there) {
         hook->resume = there->resume;
+        hook->point = there->point;
         return 1;
     }
-    return putStepHookMac(rva, hook, name, 0);
+    return putStepPointMac(rva, hook, name, STEP_SITE);
 }
 
 static int installSplitRowMac(int i) {
     const SplitStepMac *m = &SPLIT_STEPS_MAC[i];
     CallSite site = m->site;
     const char *name = SITES[site].name;
-    splitStartHooksMac[i] = (StepHook){0, splitStepStart, site};
-    splitEndHooksMac[i] = (StepHook){0, splitStepEnd, site};
-    splitNoneHooksMac[i] = (StepHook){0, splitStepNone, site};
+    splitStartHooksMac[i] = (StepHook){0, splitStepStart, site, NULL};
+    splitEndHooksMac[i] = (StepHook){0, splitStepEnd, site, NULL};
+    splitNoneHooksMac[i] = (StepHook){0, splitStepNone, site, NULL};
     if (!putSplitPointMac(m->endRva, &splitEndHooksMac[i], name)) return 0;
     if (m->noneRva && !putSplitPointMac(m->noneRva, &splitNoneHooksMac[i], name)) return 0;
     for (int k = 0; k < SPLIT_VALUES_MAX && m->values[k].rva; k++) {
-        splitValueHooksMac[i][k] = (StepHook){0, splitStepValue, site};
+        splitValueHooksMac[i][k] = (StepHook){0, splitStepValue, site, NULL};
         if (!putStepHookMac(m->values[k].rva, &splitValueHooksMac[i][k], name, 1)) return 0;
     }
     return putSplitPointMac(m->startRva, &splitStartHooksMac[i], name);
@@ -565,13 +569,15 @@ static int installSplitSiteMac(CallSite site) {
     for (int i = 0; i < SPLIT_STEP_COUNT; i++) {
         const SplitStepMac *m = &SPLIT_STEPS_MAC[i];
         if (m->site != site) continue;
-        unsigned rvas[3] = {m->startRva, m->endRva, m->noneRva};
-        for (int k = 0; k < 3; k++) {
-            uint32_t insn;
-            if (!rvas[k] || splitHookAt(rvas[k])) continue;
-            memcpy(&insn, gameBase + rvas[k], 4);
-            if (!stepInstructionMovable(insn)) {
-                writeLog("site_skipped", "site=%s reason=not_the_expected_code address=%p", SITES[site].name, (void *)(gameBase + rvas[k]));
+        unsigned rvas[3 + SPLIT_VALUES_MAX] = {m->startRva, m->endRva, m->noneRva};
+        for (int k = 0; k < SPLIT_VALUES_MAX; k++) rvas[3 + k] = m->values[k].rva;
+        for (int k = 0; k < 3 + SPLIT_VALUES_MAX; k++) {
+            const StepPoint *p = rvas[k] ? stepPointAt(rvas[k]) : NULL;
+            int taken = p && (k >= 3 || p->replace);
+            if (!rvas[k] || (p && !taken)) continue;
+            if (taken || !stepInstructionMovable(gameWordMac(gameBase + rvas[k]))) {
+                writeLog("site_skipped", "site=%s reason=%s address=%p", SITES[site].name, taken ? "point_taken" : "not_the_expected_code",
+                         (void *)(gameBase + rvas[k]));
                 return 0;
             }
         }

@@ -68,7 +68,7 @@ static void battleBanishObserved(const CallInfo *call) {
 }
 
 // ---- BANISH_DESTINATION ---------------------------------------------------------------------------
-static struct { int plane, x, y; } banishGameChoice;
+static struct { int plane, x, y, named; } banishGameChoice;
 
 static void drawBanishSquare(int plane, int *x, int *y) {
     GAME_FN(int (*)(int, int, int, int, int, int, int *, int *), RVA_RANDOM_RITUAL_SQUARE)(plane, 1, 0, 0, -1, -1, x, y);
@@ -85,6 +85,7 @@ static void runBanishDestination(int unit, int gamePlane, int *x, int *y) {
     BanishRecord *r = banishRecordOf(unit);
     int weapon = r ? r->weapon : -1, attacker = r ? r->attacker : -1, named = r && r->plane >= 0;
     banishGameChoice.plane = named ? r->plane : gamePlane;
+    banishGameChoice.named = named;
     banishGameChoice.x = named ? r->x : -1;
     banishGameChoice.y = named ? r->y : -1;
     if (r) r->used = 1;

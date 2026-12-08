@@ -292,6 +292,64 @@ static int closeTestFieldNow(void) {
     return cleaned && restored;
 }
 
+// ---- A game begun under an open field ----
+static const char *testFieldDroppedFor;
+static char testFieldDroppedOwner[MOD_NAME_MAX];
+
+static void dropTestFieldForGame(const char *road) {
+    if (!testField.open && !testFieldLife.pending) return;
+    int wasOpen = testField.open;
+#ifndef __APPLE__
+    testFieldInitialDeploymentReset();
+#endif
+    resetTestFieldText();
+    resetTestFieldFinal();
+    turnOffTestFieldTraining();
+    turnOffTestFieldFinal();
+    if (wasOpen) {
+        if (testField.spellWeaponRecord) memcpy(testField.spellWeaponRecord, testField.spellWeaponSaved, WEAPON_SIZE);
+#ifndef __APPLE__
+        if (testField.editor) {
+            testFieldNameClose();
+            restoreTestFieldLog();
+            restoreTestFieldZoom();
+        }
+        testField.planar = NULL;
+        testField.environmentBorrowed = 0;
+#endif
+        testField.spellWeaponRecord = NULL;
+        testField.planeBorrowed = 0;
+        testField.open = testField.fighting = testField.sizing = 0;
+        testFieldDroppedFor = road;
+        snprintf(testFieldDroppedOwner, sizeof testFieldDroppedOwner, "%s", testField.owner);
+    }
+    if (testFieldLife.actors) memset(testFieldLife.actors, 0, UNIT_TABLE_MAX * sizeof *testFieldLife.actors);
+    testFieldLife.active = testFieldLife.pending = 0;
+    testFieldLife.depth = testFieldLife.overrideDepth = 0;
+    turnOffTestFieldLifecycle();
+    writeLogWarning("test_field_dropped", "reason=game_started road=%s mod=%s open=%d editor=%d session=%llu", road, wasOpen ? testField.owner : "-", wasOpen,
+                    testField.editor, testFieldLife.session);
+}
+
+static u64 (*nextTestFieldNewWorld)(u64);
+static u64 testFieldNewWorldHook(u64 mode) {
+    dropTestFieldForGame("new_world");
+    return nextTestFieldNewWorld(mode);
+}
+
+static int watchTestFieldGameStart(void) {
+    static int watch;
+    if (!watch) {
+        char owner[64];
+        moduleFileName((void *)testFieldNewWorldHook, owner, sizeof owner);
+        const char *why = NULL;
+        const WrapPlace outermost = {.priority = WRAP_PRIORITY_DEFAULT, .layer = WRAP_LAYER_OUTERMOST};
+        watch = insertWrap(SITE_PLAY_GAME_NEW_WORLD, (void *)testFieldNewWorldHook, (void **)&nextTestFieldNewWorld, outermost, owner, &why) ? 1 : -1;
+        if (watch < 0) writeLogError("test_field_game_watch", "installed=0 reason=%s", why ? why : "-");
+    }
+    return watch > 0;
+}
+
 typedef struct {
     int monster;
     long long count;
@@ -616,6 +674,7 @@ static int openTestFieldFrom(lua_State *L, const char *call, int editor) {
         if (!installBattleMapHooks()) reason = "minimum_width_unavailable";
 #endif
     }
+    if (!reason && !watchTestFieldGameStart()) reason = "game_watch_unavailable";
     if (reason)
         return refuseTestFieldOpen(s, call, spec, reason, "monster=%lld spell=%lld friends=%d enemies=%d unique_monster=%d existing_unit=%d requested=%lld",
                                    (long long)monster, (long long)spell, spec->friends.groupCount, spec->enemies.groupCount, uniqueMonster, existingUnique,
@@ -713,6 +772,7 @@ static int openTestFieldFrom(lua_State *L, const char *call, int editor) {
     freeTestFieldSide(&spec->enemies);
     free(spec);
     testField.open = 1;
+    testFieldDroppedFor = NULL;
     testField.editor = editor;
     snprintf(testField.owner, sizeof testField.owner, "%s", s->mod);
     testField.fighting = 0;
@@ -983,6 +1043,11 @@ static int lStopTestFight(lua_State *L) {
 }
 
 static int lCloseTestField(lua_State *L) {
+    if (testFieldDroppedFor && !_stricmp(checkLuaScript(L)->mod, testFieldDroppedOwner)) {
+        const char *road = testFieldDroppedFor;
+        testFieldDroppedFor = NULL;
+        return refuseTestFieldCall(L, "coe5.closeTestField", "game_started", 0, "road=%s", road);
+    }
     if (!testFieldCallIsEditor(L)) {
         closeTestFieldNow();
         return 0;

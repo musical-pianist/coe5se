@@ -38,6 +38,7 @@ static int readCopyAbilitySum(int u, int ability, int add) {
         if (!value) continue;
         total = add ? total + value : total && value < total ? total : value;
     }
+    total = itemStatScriptFold(u, ability, total, add != 0);
     int owner = (short)G16(RVA_UNIT_PLAYER + at);
     if (owner >= 0) {
         unsigned long long resistances = GAME_FN(ReadCopyFlagsFn, RVA_UNIT_RESISTANCES)(u), benefits = GAME_FN(ReadCopyFlagsFn, RVA_UNIT_BENEFITS)(u);

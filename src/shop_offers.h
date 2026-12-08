@@ -255,6 +255,9 @@ typedef struct {
 static ShopRow **shopRows;
 static int shopRowCount, shopRowRoom;
 static int shopHooksInstalled;
+static int noMercsFor(int player);
+static int noMercsTakesLine(const BuiltinOffer *o);
+static void drawClassHero(int player);
 
 static int shopRowLive(const ShopRow *r) { return r->owner && !r->owner->dead && luaGameLogicOpenNow(r->owner); }
 static int builtinOfferReplaced(int line) {
@@ -415,25 +418,28 @@ static void mergeShopMessages(int player) {
     }
 }
 
-static void emptyReplacedOffers(int player) {
-    int last = PSLOT32(RVA_SHOP_LAST, player, PLAYER_BLOCK_SIZE), line = 0;
+static void emptyBuiltinOffers(int player, int rows, int cut) {
+    int last = PSLOT32(RVA_SHOP_LAST, player, PLAYER_BLOCK_SIZE), line = 0, removed = 0;
     for (int e = 0; e <= last && e < SHOP_OFFERS_MAX; e++) {
         if (shopBuild.entryFromRecords[e]) continue;
         int l = line;
         while (l < BUILTIN_OFFER_COUNT && !entryIsBuiltinLine(player, e, &BUILTIN_OFFERS[l])) l++;
         if (l == BUILTIN_OFFER_COUNT) {
             writeLog("shop_offer_unmatched", "player=%d entry=%d", player, e);
-            return;
+            break;
         }
         line = l + 1;
         const BuiltinOffer *o = &BUILTIN_OFFERS[l];
-        if (!builtinOfferReplaced(l)) continue;
+        int replaced = rows && builtinOfferReplaced(l), taken = cut && noMercsTakesLine(o);
+        if (!replaced && !taken) continue;
         char text[160];
         const char *title = shopOfferLine(player, e, text, sizeof text);
         int dropped = o->message && dropShopOfferLine(player, title, text);
         PSLOT32(RVA_SHOP_OFFER_COUNTS + (size_t)e * 4, player, PLAYER_BLOCK_SIZE) = 0;
-        writeLog("shop_offer_replaced", "player=%d offer=%s entry=%d message_line=%d", player, o->name, e, dropped);
+        if (replaced) writeLog("shop_offer_replaced", "player=%d offer=%s entry=%d message_line=%d", player, o->name, e, dropped);
+        else removed++;
     }
+    if (removed) writeLog("nomercs_offers_removed", "player=%d offers=%d", player, removed);
 }
 
 // ---- The hooks --------------------------------------------------------------------------------
@@ -467,21 +473,24 @@ static void carriedSitesShopBuild(int player, int begin);
 static void shopBuildHook(int player) {
     int any = 0;
     for (int i = 0; i < shopRowCount && !any; i++) any = shopRowLive(shopRows[i]);
+    int rows = any && !netShutsGameCalls(), cut = noMercsFor(player);
     carriedSitesShopBuild(player, 1);
-    if (!any || netShutsGameCalls() || player < 0 || player >= PLAYER_SLOTS) {
+    if ((!rows && !cut) || player < 0 || player >= PLAYER_SLOTS) {
         GAME_FN(void (*)(int), RVA_SHOP_BUILD)(player);
         carriedSitesShopBuild(player, 0);
+        drawClassHero(player);
         return;
     }
     memset(shopBuild.entryFromRecords, 0, sizeof shopBuild.entryFromRecords);
     shopBuild.active = 1, shopBuild.player = player;
     GAME_FN(void (*)(int), RVA_SHOP_BUILD)(player);
     shopBuild.active = 0;
-    emptyReplacedOffers(player);
-    for (int i = 0; i < shopRowCount; i++)
+    emptyBuiltinOffers(player, rows, cut);
+    for (int i = 0; rows && i < shopRowCount; i++)
         if (shopRowLive(shopRows[i])) rollShopRow(shopRows[i], player);
     mergeShopMessages(player);
     carriedSitesShopBuild(player, 0);
+    drawClassHero(player);
 }
 
 static int installShopBuildCall(void) {

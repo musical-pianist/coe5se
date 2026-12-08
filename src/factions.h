@@ -83,6 +83,7 @@ static int installFactionSlotHooks(void);
 static int installMacFactionSites(void);
 static int installFactionMovers(void);
 static int macRedirectCalls(unsigned int rva, void *hook, const char *name);
+static int macHookCalls(unsigned int rva, void *hook, const char *name);
 #endif
 int fanpatchHookEnable(void *target, int enable);
 static unsigned char *monsterRecord(int monster);
@@ -205,9 +206,9 @@ static int installFactionPaths(void) {
     if (!allocFactionSquareArrays()) return 0;
     gameRebuildSquareArmy = GAME_FN(RebuildSquareArmyFn, RVA_REBUILD_SQUARE_ARMY);
     gameSquareStrongestOwner = GAME_FN(SquareStrongestOwnerFn, RVA_SQUARE_STRONGEST_OWNER);
-    int ok = (macRedirectCalls(RVA_AI_REVEAL_PORTAL_EXITS, (void *)revealPortalExitsHook, "ai_reveal_portal_exits") > 0) +
-             (macRedirectCalls(RVA_REBUILD_SQUARE_ARMY, (void *)rebuildSquareArmyHook, "rebuild_square_army") > 0) +
-             (macRedirectCalls(RVA_SQUARE_STRONGEST_OWNER, (void *)squareStrongestOwnerHook, "square_strongest_owner") > 0);
+    int ok = (macHookCalls(RVA_AI_REVEAL_PORTAL_EXITS, (void *)revealPortalExitsHook, "ai_reveal_portal_exits") > 0) +
+             (macHookCalls(RVA_REBUILD_SQUARE_ARMY, (void *)rebuildSquareArmyHook, "rebuild_square_army") > 0) +
+             (macHookCalls(RVA_SQUARE_STRONGEST_OWNER, (void *)squareStrongestOwnerHook, "square_strongest_owner") > 0);
     ok += installFactionSightHooks();
     ok += installFactionSlotHooks();
     ok += installMacFactionSites();

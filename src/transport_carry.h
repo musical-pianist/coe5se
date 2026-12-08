@@ -8,6 +8,7 @@
 #define CARRIER_AP_MIN               (-90)
 #define CARRIER_AP_MAX               90
 #define CARRIER_CRASH_CALLS          5
+#define CARRIER_FLY_CALLS            6
 #define SLOT_CONTROLLER_AI_LAST      4
 
 typedef struct {
@@ -106,10 +107,11 @@ static void carrierWordsInit(void) {
     writeLog("carrier_words_ready", "transportland=%d transportair=%d", land, air);
 }
 
-static int carrierMediumAt(int x, int y) {
-    int sky = carrierSkyForTests ? carrierSkyForTests(x, y) : GAME_FN(int (*)(int, int), RVA_SQUARE_IS_SKY)(x, y);
-    return sky > 0 || squareIsWater(x, y) ? CARRY_AIR : CARRY_LAND;
+static int carrierSkyAt(int x, int y) {
+    return (carrierSkyForTests ? carrierSkyForTests(x, y) : GAME_FN(int (*)(int, int), RVA_SQUARE_IS_SKY)(x, y)) > 0;
 }
+
+static int carrierMediumAt(int x, int y) { return carrierSkyAt(x, y) || squareIsWater(x, y) ? CARRY_AIR : CARRY_LAND; }
 
 static unsigned long long carrierUnitFlags(int unit) { return GAME_FN(unsigned long long (*)(int), RVA_UNIT_FLAGS)(unit); }
 
@@ -197,7 +199,7 @@ static int addCarriedUnit(CarriedArmy *a, int unit, int isCommander, int *anyNol
     return 1;
 }
 
-static int carriedArmy(int commander, CarriedArmy *a) {
+static int carriedArmyOn(int commander, int need, CarriedArmy *a) {
     memset(a, 0, sizeof *a);
     if (!carriersDeclared() || commander < 0 || commander >= COMMANDER_TABLE_MAX || commander > G32(RVA_LAST_COMMANDER)) return 0;
     int unit = G32(RVA_COMMANDERS + (size_t)commander * COMMANDER_SIZE), last = G32(RVA_UNIT_COUNT);
@@ -205,7 +207,7 @@ static int carriedArmy(int commander, CarriedArmy *a) {
     size_t at = (size_t)unit * UNIT_SIZE;
     if ((short)G16(RVA_UNIT_MONSTER + at) < 0 || (short)G16(RVA_UNIT_HP + at) <= 0) return 0;
     if (!carrierRulesFor((short)G16(RVA_UNIT_PLAYER + at))) return 0;
-    a->need = carrierMediumAt((int)G32(RVA_UNIT_X + at), (int)G32(RVA_UNIT_X + 4 + at));
+    a->need = need ? need : carrierMediumAt((int)G32(RVA_UNIT_X + at), (int)G32(RVA_UNIT_X + 4 + at));
     int anyNoland = 0, anySlow = 0, anyShip = 0, fits = addCarriedUnit(a, unit, 1, &anyNoland, &anySlow, &anyShip);
     for (int u = 0; fits && u <= last && u < UNIT_TABLE_MAX; u++) {
         at = (size_t)u * UNIT_SIZE;
@@ -220,6 +222,8 @@ static int carriedArmy(int commander, CarriedArmy *a) {
     a->ap = a->ap < CARRIER_AP_MIN ? CARRIER_AP_MIN : a->ap > CARRIER_AP_MAX ? CARRIER_AP_MAX : a->ap;
     return 1;
 }
+
+static int carriedArmy(int commander, CarriedArmy *a) { return carriedArmyOn(commander, 0, a); }
 
 // ---- The hooks ------------------------------------------------------------------------------------
 static unsigned long long carrierMoveFlags(int commander) {
@@ -239,26 +243,32 @@ static int carrierCommanderApLeft(int commander) {
     return carriedArmy(commander, &a) && !a.commanderCarries ? a.ap : game;
 }
 
-static void carriedArmyCharge(void (*game)(int, int, int), int commander, int wholeArmy, int n) {
-    CarriedArmy a;
-    if (!wholeArmy || !carriedArmy(commander, &a)) {
-        game(commander, wholeArmy, n);
-        return;
-    }
-    int last = G32(RVA_UNIT_COUNT), unit = G32(RVA_COMMANDERS + (size_t)commander * COMMANDER_SIZE), count = 0;
-    struct { int unit; short before; } *riders = malloc((size_t)a.riders * sizeof *riders);
+typedef struct {
+    int unit;
+    short before;
+} RiderBefore;
+
+static int carriedRiderIs(int commander, int unit, int u, int need) {
+    size_t at = (size_t)u * UNIT_SIZE;
+    if (u != unit && ((int)G32(RVA_UNIT_LEADER + at) != commander || (short)G16(RVA_UNIT_HP + at) < 1)) return 0;
+    return (short)G16(RVA_UNIT_MONSTER + at) >= 0 && !carrierPlaces(u, need);
+}
+
+static int carriedRidersBefore(int commander, int need, RiderBefore **out) {
+    int last = G32(RVA_UNIT_COUNT), unit = G32(RVA_COMMANDERS + (size_t)commander * COMMANDER_SIZE), most = 0, count = 0;
+    for (int u = 0; u <= last && u < UNIT_TABLE_MAX; u++) most += carriedRiderIs(commander, unit, u, need);
+    RiderBefore *riders = malloc((size_t)(most ? most : 1) * sizeof *riders);
     if (!riders) {
         writeLogError("rider_spent_refused", "reason=out_of_memory commander=%d", commander);
-        game(commander, wholeArmy, n);
-        return;
+        return -1;
     }
-    for (int u = 0; u <= last && u < UNIT_TABLE_MAX && count < a.riders; u++) {
-        size_t at = (size_t)u * UNIT_SIZE;
-        if (u != unit && ((int)G32(RVA_UNIT_LEADER + at) != commander || (short)G16(RVA_UNIT_HP + at) < 1)) continue;
-        if ((short)G16(RVA_UNIT_MONSTER + at) < 0 || carrierPlaces(u, a.need)) continue;
-        riders[count].unit = u, riders[count++].before = (short)G16(RVA_UNITS + at + UNIT_AP_USED);
-    }
-    game(commander, wholeArmy, n);
+    for (int u = 0; u <= last && u < UNIT_TABLE_MAX && count < most; u++)
+        if (carriedRiderIs(commander, unit, u, need)) riders[count].unit = u, riders[count++].before = (short)G16(RVA_UNITS + (size_t)u * UNIT_SIZE + UNIT_AP_USED);
+    *out = riders;
+    return count;
+}
+
+static void carriedRidersAfter(RiderBefore *riders, int count) {
     for (int i = 0; i < count; i++) {
         int u = riders[i].unit;
         size_t at = (size_t)u * UNIT_SIZE;
@@ -273,6 +283,18 @@ static void carriedArmyCharge(void (*game)(int, int, int), int commander, int wh
     }
     free(riders);
 }
+
+static void carriedArmyCharge(void (*game)(int, int, int), int commander, int wholeArmy, int n) {
+    CarriedArmy a;
+    RiderBefore *riders;
+    int count;
+    if (!wholeArmy || !carriedArmy(commander, &a) || (count = carriedRidersBefore(commander, a.need, &riders)) < 0) {
+        game(commander, wholeArmy, n);
+        return;
+    }
+    game(commander, wholeArmy, n);
+    carriedRidersAfter(riders, count);
+}
 static void carrierAddApUsed(int commander, int wholeArmy, int n) { carriedArmyCharge(gameCarrierAddApUsed, commander, wholeArmy, n); }
 static void carrierShipmoveSpendAp(int commander, int wholeArmy, int n) { carriedArmyCharge(gameCarrierShipmoveSpendAp, commander, wholeArmy, n); }
 
@@ -283,13 +305,89 @@ static int carrierCommanderOf(int unit) {
     return -1;
 }
 
-static unsigned long long carrierCrashUnitFlags(int unit) {
-    unsigned long long f = carrierUnitFlags(unit);
-    if (!carriersDeclared() || unit < 0 || unit >= UNIT_TABLE_MAX) return f;
+static unsigned long long carrierRiderLift(int unit, int need) {
+    if (!carriersDeclared() || unit < 0 || unit >= UNIT_TABLE_MAX) return 0;
     int leader = G32(RVA_UNIT_LEADER + (size_t)unit * UNIT_SIZE), commander = leader >= 0 ? leader : carrierCommanderOf(unit);
     CarriedArmy a;
-    if (commander < 0 || !carriedArmy(commander, &a) || carrierPlaces(unit, a.need)) return f;
-    return f | (a.flags & UNIT_FLAG_FLY_OR_FLOAT);
+    if (commander < 0 || !carriedArmyOn(commander, need, &a) || carrierPlaces(unit, a.need)) return 0;
+    return a.flags & UNIT_FLAG_FLY_OR_FLOAT;
+}
+
+#define CARRIER_CRASH_NOT_TAKEN 0xff
+static int carrierCrashCount = -1;
+static unsigned char carrierCrashArmyLift[COMMANDER_TABLE_MAX], carrierCrashLift[UNIT_TABLE_MAX];
+
+static void recordCarrierCrashArmies(int count) {
+    int last = G32(RVA_LAST_COMMANDER), units = G32(RVA_UNIT_COUNT);
+    carrierCrashCount = count;
+    memset(carrierCrashLift, CARRIER_CRASH_NOT_TAKEN, sizeof carrierCrashLift);
+    for (int c = COMMANDER_TABLE_MAX - 1; c >= 0; c--) {
+        carrierCrashArmyLift[c] = CARRIER_CRASH_NOT_TAKEN;
+        int unit = c <= last ? G32(RVA_COMMANDERS + (size_t)c * COMMANDER_SIZE) : -1;
+        if (unit < 0 || unit > units || unit >= UNIT_TABLE_MAX) continue;
+        size_t at = (size_t)unit * UNIT_SIZE;
+        if ((short)G16(RVA_UNIT_HP + at) >= 1 && (short)G16(RVA_UNIT_MONSTER + at) >= 0 &&
+            carrierSkyAt((int)G32(RVA_UNIT_X + at), (int)G32(RVA_UNIT_X + 4 + at))) {
+            CarriedArmy a;
+            carrierCrashArmyLift[c] = carriedArmyOn(c, 0, &a) ? (unsigned char)(a.flags & UNIT_FLAG_FLY_OR_FLOAT) : 0;
+        }
+        if ((int)G32(RVA_UNIT_LEADER + at) < 0) carrierCrashLift[unit] = carrierCrashArmyLift[c];
+    }
+    for (int u = 0; u <= units && u < UNIT_TABLE_MAX; u++) {
+        int leader = G32(RVA_UNIT_LEADER + (size_t)u * UNIT_SIZE);
+        if (leader >= 0) carrierCrashLift[u] = leader < COMMANDER_TABLE_MAX ? carrierCrashArmyLift[leader] : CARRIER_CRASH_NOT_TAKEN;
+        if (carrierCrashLift[u] != CARRIER_CRASH_NOT_TAKEN && carrierPlaces(u, CARRY_AIR)) carrierCrashLift[u] = 0;
+    }
+}
+
+static unsigned long long carrierCrashUnitFlags(int unit) {
+    unsigned long long own = carrierUnitFlags(unit);
+    if (!carriersDeclared() || unit < 0 || unit >= UNIT_TABLE_MAX) return own;
+    int count = G32(RVA_CRASH_LANDING_COUNT);
+    if (count != carrierCrashCount) recordCarrierCrashArmies(count);
+    if (carrierCrashLift[unit] == CARRIER_CRASH_NOT_TAKEN) return own | carrierRiderLift(unit, 0);
+    return own | carrierCrashLift[unit];
+}
+
+// ---- Fly Upwards and Fly Downwards -----------------------------------------------------------------
+static unsigned long long carrierFlyUnitFlags(int unit) { return carrierUnitFlags(unit) | carrierRiderLift(unit, CARRY_AIR); }
+
+static struct {
+    int commander;
+    unsigned long long lift;
+} carrierFlying = {-1, 0};
+
+static unsigned long long carrierFlyFollowerFlags(int unit) {
+    unsigned long long own = carrierUnitFlags(unit);
+    if (carrierFlying.commander < 0 || !carrierFlying.lift || unit < 0 || unit >= UNIT_TABLE_MAX) return own;
+    if ((int)G32(RVA_UNIT_LEADER + (size_t)unit * UNIT_SIZE) != carrierFlying.commander || carrierPlaces(unit, CARRY_AIR)) return own;
+    return own | carrierFlying.lift;
+}
+
+static int carrierFlyFlightKind(int unit) {
+    unsigned long long lift = carrierRiderLift(unit, CARRY_AIR);
+    if (!lift) return GAME_FN(int (*)(int), RVA_UNIT_FLIGHT_KIND)(unit);
+    unsigned long long f = carrierUnitFlags(unit) | lift;
+    return (f & UNIT_FLAG_FLY_OR_FLOAT) == UNIT_FLAG_FLY_OR_FLOAT ? 2 : (int)(f & UNIT_FLAG_FLYING);
+}
+
+// @platform-split fly_up_charge: Mac charges Fly Upwards' points inside RVA_MAP_FLY_PLANESHIFT with no call, so here the riders' records are kept before the fly and put back after it when the army that went is carried (Windows: its RVA_COMMANDER_ADD_AP_USED call, whose hook does it)
+static int carrierFlyPlaneshift(int commander, int direction) {
+    int (*game)(int, int) = GAME_FN(int (*)(int, int), RVA_MAP_FLY_PLANESHIFT);
+    CarriedArmy a;
+    carrierFlying.lift = carriedArmyOn(commander, CARRY_AIR, &a) ? a.flags & UNIT_FLAG_FLY_OR_FLOAT : 0;
+    carrierFlying.commander = commander;
+#ifdef __APPLE__
+    RiderBefore *riders = NULL;
+    int count = carriersDeclared() && commander >= 0 && commander < COMMANDER_TABLE_MAX ? carriedRidersBefore(commander, CARRY_AIR, &riders) : -1;
+#endif
+    int done = game(commander, direction);
+    carrierFlying.commander = -1, carrierFlying.lift = 0;
+#ifdef __APPLE__
+    if (count >= 0 && carriedArmy(commander, &a)) carriedRidersAfter(riders, count);
+    else free(riders);
+#endif
+    return done;
 }
 
 // ---- Install --------------------------------------------------------------------------------------
@@ -328,6 +426,24 @@ static int pointCarrierCrashCalls(void) {
     return ok;
 }
 
+static int pointCarrierFlyCalls(void) {
+    static const struct {
+        unsigned int rva, target;
+        void *hook;
+        const char *name;
+    } CALLS[CARRIER_FLY_CALLS] = {
+        {RVA_FLY_UP_BUTTON_TEST_CALL, RVA_UNIT_FLAGS, (void *)carrierFlyUnitFlags, "fly_up_button_test"},
+        {RVA_FLY_DOWN_BUTTON_TEST_CALL, RVA_UNIT_FLAGS, (void *)carrierFlyUnitFlags, "fly_down_button_test"},
+        {RVA_FLY_UP_FLIGHT_KIND_CALL, RVA_UNIT_FLIGHT_KIND, (void *)carrierFlyFlightKind, "fly_up_flight_kind"},
+        {RVA_FLY_FOLLOWER_TEST_CALL, RVA_UNIT_FLAGS, (void *)carrierFlyFollowerFlags, "fly_follower_test"},
+        {RVA_FLY_UP_CALL, RVA_MAP_FLY_PLANESHIFT, (void *)carrierFlyPlaneshift, "fly_up_call"},
+        {RVA_FLY_DOWN_CALL, RVA_MAP_FLY_PLANESHIFT, (void *)carrierFlyPlaneshift, "fly_down_call"},
+    };
+    int ok = 0;
+    for (int i = 0; i < CARRIER_FLY_CALLS; i++) ok += pointCustomPlaneCall(CALLS[i].rva, CALLS[i].target, CALLS[i].hook, CALLS[i].name);
+    return ok;
+}
+
 static void carriersOnTransportAdded(void) {
     if (carriersInstalled) return;
     carriersInstalled = -1;
@@ -342,12 +458,13 @@ static void carriersOnTransportAdded(void) {
     int charge = fanpatchHookCreate(addAp, (void *)carrierAddApUsed, (void **)&gameCarrierAddApUsed) && fanpatchHookEnable(addAp, 1) &&
                  fanpatchHookCreate(shipAp, (void *)carrierShipmoveSpendAp, (void **)&gameCarrierShipmoveSpendAp) && fanpatchHookEnable(shipAp, 1);
     int crash = pointCarrierCrashCalls();
+    int fly = army && own && charge && crash == CARRIER_CRASH_CALLS ? pointCarrierFlyCalls() : 0;
     int flags = army && own && charge && crash == CARRIER_CRASH_CALLS &&
                 insertWrap(SITE_ARMY_MOVE_FLAGS, (void *)carrierMoveFlags, (void **)&nextCarrierMoveFlags, (WrapPlace){.priority = INT_MIN}, "coe5se", NULL);
-    int ok = flags;
+    int ok = flags && fly == CARRIER_FLY_CALLS;
     carriersInstalled = ok ? 1 : -1;
-    writeResultLog(ok, "carriers_installed", "flags=%d army_ap=%d commander_ap=%d charge=%d crash=%d of %d", flags, army, own, charge, crash,
-                   CARRIER_CRASH_CALLS);
+    writeResultLog(ok, "carriers_installed", "flags=%d army_ap=%d commander_ap=%d charge=%d crash=%d of %d fly=%d of %d", flags, army, own, charge,
+                   crash, CARRIER_CRASH_CALLS, fly, CARRIER_FLY_CALLS);
 }
 
 // ---- In saves: VHCL -------------------------------------------------------------------------------

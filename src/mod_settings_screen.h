@@ -776,6 +776,9 @@ static void modDescriptionsAfterPass(int level);
 #ifndef __APPLE__
 static void captureTestFieldSceneryTemplates(int level);
 #endif
+#ifdef _WIN32
+#include "player_rule_cache.h"
+#endif
 static void modsRunHook(int level) {
     if (level == 2) beginContentPass();
 #ifndef __APPLE__
@@ -805,12 +808,14 @@ static void modsRunHook(int level) {
     itemScryBeforePass(level);
     itemSlotsBeforePass(level);
     afflictionWordsBeforePass(level);
+    blessPoolsBeforePass(level);
     keepWeaponsBeforePass(level);
     carryWordsBeforePass(level);
     transportWordsBeforePass(level);
     killWordsBeforePass(level);
     growthWordsBeforePass(level);
     aiClassBeforePass(level);
+    classWordsBeforePass(level);
     modEventsBeforePass(level);
     contentWritesBeforePass(level);
     contentOriginsBeforePass(level);
@@ -818,7 +823,16 @@ static void modsRunHook(int level) {
     drawnTextAroundPass(level);
     fallbackFontsBeforePass(level);
     translatorsBeforePass(level);
+#ifdef _WIN32
+    int outerPlayerPass = playerNumberActive;
+    playerNumberActive = level == 3 && nextPlayerNumber != NULL;
+    playerNumberKey[0] = 0;
+#endif
     nextModsRun(level);
+#ifdef _WIN32
+    playerNumberActive = outerPlayerPass;
+    playerNumberKey[0] = 0;
+#endif
     finishReading();
     spellsAfterPass(level, spellPasses);
     syncLuaScriptsBeforeSaveApplied(level);
@@ -828,10 +842,12 @@ static void modsRunHook(int level) {
     applyLoadedSaveFactions(level);
     resolveFactionNames(level);
     ritualWordsAfterPass(level);
+    blessPoolsAfterPass(level);
     itemScryAfterPass(level);
     corpseWordsAfterPass(level);
     killWordsAfterPass(level);
     aiClassAfterPass(level);
+    classWordsAfterPass(level);
     noExplodeAfterPass(level);
     terrainLooksAfterPass(level);
     forestWordsAfterPass(level);

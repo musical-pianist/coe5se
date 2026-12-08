@@ -164,6 +164,9 @@ static void useContentWritesChunk(const SaveChunk *chunk, SaveFile kind);
 #define SAVE_AFFS_CHUNKS_MAX 32
 static void addCustomAfflictionsChunks(SaveList *list);
 static void useCustomAfflictionsChunks(const SaveChunk *const *chunks, int count, SaveFile kind);
+#define SAVE_TAG_BLSS SAVE_TAG('B', 'L', 'S', 'S')
+static void addBlessPoolsChunk(SaveList *list);
+static void useBlessPoolsChunk(const SaveChunk *chunk, SaveFile kind);
 #define SAVE_TAG_UKIL SAVE_TAG('U', 'K', 'I', 'L')
 static void addUnitKillsChunk(SaveList *list);
 static void useUnitKillsChunk(const SaveChunk *chunk, SaveFile kind);
@@ -193,6 +196,7 @@ static void buildSaveList(SaveList *list, SaveNamesWritten *written) {
     addRandomEventsChunk(list);
     addCommanderCastsChunk(list);
     addItemSlotsChunk(list);
+    addBlessPoolsChunk(list);
     addCustomAfflictionsChunks(list);
     addUnitKillsChunk(list);
     addVehiclesChunk(list);
@@ -290,16 +294,22 @@ static void writeSaveTail(void *file, int onlyPlayer, SaveFile kind) {
     saveListFree(&list);
 }
 
+static void forgetClientKeptItems(void);
+static void dropTestFieldForGame(const char *road);
+
 static void readSaveTail(void *file, int onlyPlayer, SaveFile kind) {
     SaveListRead *read = &lastSaveListRead;
     *read = (SaveListRead){.result = "no_block", .reason = "-", .writtenOn = -1};
+    dropTestFieldForGame(kind == SAVE_FILE_SAVE ? "save_load" : "turn_file");
     if (kind == SAVE_FILE_SAVE) clearChangedSpells(), setCustomPlaneCameras();
+    if (kind == SAVE_FILE_SAVE) forgetClientKeptItems();
     int castCounts = readExtraCastCounts(file, onlyPlayer, SAVE_FILE_NAMES[kind]);
     SaveList list = {0};
     const char *versionResult = "none";
     char version[SAVE_STRING_MAX + 1] = "";
     const SaveChunk *modc = NULL, *modh = NULL, *vers = NULL, *gameData = NULL, *customCorpses = NULL, *randomEvents = NULL,
-                    *commanderCasts = NULL, *itemSlots = NULL, *contentWritten = NULL, *unitKills = NULL, *vehicles = NULL, *afflictions[SAVE_CHUNKS_MAX];
+                    *commanderCasts = NULL, *itemSlots = NULL, *contentWritten = NULL, *unitKills = NULL, *vehicles = NULL, *blessings = NULL,
+                    *afflictions[SAVE_CHUNKS_MAX];
     int afflictionChunks = 0;
     if (castCounts < 0) read->result = "bad_block", read->reason = "cast_counts_block";
     else if (castCounts > 0) {
@@ -317,6 +327,7 @@ static void readSaveTail(void *file, int onlyPlayer, SaveFile kind) {
                 else if (list.chunks[i].tag == SAVE_TAG_EVOF) randomEvents = &list.chunks[i];
                 else if (list.chunks[i].tag == SAVE_TAG_CMXC) commanderCasts = &list.chunks[i];
                 else if (list.chunks[i].tag == SAVE_TAG_ITMS) itemSlots = &list.chunks[i];
+                else if (list.chunks[i].tag == SAVE_TAG_BLSS) blessings = &list.chunks[i];
                 else if (list.chunks[i].tag == SAVE_TAG_CWRT) contentWritten = &list.chunks[i];
                 else if (list.chunks[i].tag == SAVE_TAG_AFFS) afflictions[afflictionChunks++] = &list.chunks[i];
                 else if (list.chunks[i].tag == SAVE_TAG_UKIL) unitKills = &list.chunks[i];
@@ -335,6 +346,7 @@ static void readSaveTail(void *file, int onlyPlayer, SaveFile kind) {
     useRandomEventsChunk(randomEvents, kind);
     useCommanderCastsChunk(commanderCasts, kind);
     useItemSlotsChunk(itemSlots, kind);
+    useBlessPoolsChunk(blessings, kind);
     useCustomAfflictionsChunks(afflictions, afflictionChunks, kind);
     useUnitKillsChunk(unitKills, kind);
     useVehiclesChunk(vehicles, kind);

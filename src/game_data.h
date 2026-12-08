@@ -824,78 +824,6 @@ static u64 gameDataNewWorldHook(u64 mode) {
     return nextGameDataNewWorld(mode);
 }
 
-// ---- The single player rehearsal ------------------------------------------------------------------
-#define LAN_REHEARSAL_SETTING "lan_rehearsal"
-#define LAN_REHEARSAL_DEFAULT 0
-static int lanRehearsalOn(void) {
-    finishReading();
-    const ModSetting *set = findDeclaredSetting(COE5SE_MOD, LAN_REHEARSAL_SETTING);
-    return set ? settingValueNow(set) != 0 : LAN_REHEARSAL_DEFAULT;
-}
-
-static int restartContentScriptsForRehearsal(const char *when, int player) {
-    int restarted = 0;
-    for (int i = 0, count = luaScriptCount; i < count; i++) {
-        LuaScript *s = luaScripts[i];
-        if (s->retired || s->dead || modClassNow(s->mod) != LUA_CLASS_CONTENT) continue;
-        if (s->depth) {
-            writeLog("lan_rehearsal_skipped", "mod=%s reason=call_open when=%s", s->mod, when);
-            continue;
-        }
-        restartLuaScript(s, "lan_rehearsal");
-        restarted++;
-    }
-    writeLog("lan_rehearsal_restarted", "when=%s player=%d scripts=%d", when, player, restarted);
-    return restarted;
-}
-
-static void holdContentGameData(int player) {
-    GameDataEntryRead *e = malloc(sizeof *e);
-    if (!e) {
-        writeLogError("game_data_dropped", "reason=out_of_memory when=rehearsal");
-        return;
-    }
-    for (int i = 0; i < luaScriptCount; i++) {
-        LuaScript *s = luaScripts[i];
-        if (s->retired || !gameDataStateLive(s) || modClassNow(s->mod) != LUA_CLASS_CONTENT) continue;
-        if (player >= 0 && gameDataSharedChanged(s)) writeLogWarning("game_data_not_sent", "mod=%s reason=client_change part=gameData player=%d rehearsal=1", s->mod, player);
-        SaveBuffer entry = {0};
-        GameDataJob job = {.kind = GAME_DATA_WRITE, .s = s, .player = player, .entry = &entry};
-        SaveCursor c = {0};
-        GameDataHeld *h = NULL;
-        if (callLuaProtected(s, pushGameDataJob, &job, 0) && !entry.failed) {
-            memset(e, 0, sizeof *e);
-            c = (SaveCursor){entry.bytes, entry.bytes + entry.size, 0};
-            if (readGameDataEntryBody(&c, e)) h = heldGameDataFor(s->mod);
-        }
-        if (h && player < 0) {
-            setGameDataPart(&h->shared, e->shared.bytes, e->shared.size, s->mod);
-            for (int slot = 0; slot < GAME_DATA_PLAYERS; slot++) freeGameDataPart(&h->players[slot]);
-        }
-        for (int k = 0; h && k < e->parts; k++) setGameDataPart(&h->players[e->at[k].slot], e->at[k].part.bytes, e->at[k].part.size, s->mod);
-        free(entry.bytes);
-    }
-    free(e);
-}
-
-static u64 (*nextRehearsalHumanTurn)(u64);
-static u64 rehearsalHumanTurnHook(u64 player) {
-    int on = netRoleNow() == NET_ROLE_SINGLE && lanRehearsalOn();
-    if (on) {
-        holdContentGameData(-1);
-        restartContentScriptsForRehearsal("turn_start", (int)player);
-    }
-    int wasInTurn = lanRehearsalInTurn;
-    lanRehearsalInTurn = on;
-    u64 result = nextRehearsalHumanTurn(player);
-    lanRehearsalInTurn = wasInTurn;
-    if (on && netRoleNow() == NET_ROLE_SINGLE) {
-        holdContentGameData((int)player);
-        restartContentScriptsForRehearsal("turn_end", (int)player);
-    }
-    return result;
-}
-
 // ---- A battle's replay: the store as the fight had it ------------------------------------------------
 typedef struct { LuaScript *s; SaveBuffer live; unsigned long long hash; int hashKnown; } ReplayStoreSwap;
 static ReplayStoreSwap *replayStoreSwaps;
@@ -1006,7 +934,6 @@ static void gameDataInit(void) {
     moduleFileName((void *)gameDataNewWorldHook, owner, sizeof owner);
     WrapPlace outermost = {.layer = WRAP_LAYER_OUTERMOST};
     int ok = installServerLoad2hHook() +
-             insertWrap(SITE_PLAY_GAME_NEW_WORLD, (void *)gameDataNewWorldHook, (void **)&nextGameDataNewWorld, outermost, owner, NULL) +
-             insertWrap(SITE_HUMAN_TURN, (void *)rehearsalHumanTurnHook, (void **)&nextRehearsalHumanTurn, outermost, owner, NULL);
-    writeInstallLog("game_data_hooks_installed", ok, 3);
+             insertWrap(SITE_PLAY_GAME_NEW_WORLD, (void *)gameDataNewWorldHook, (void **)&nextGameDataNewWorld, outermost, owner, NULL);
+    writeInstallLog("game_data_hooks_installed", ok, 2);
 }

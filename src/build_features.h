@@ -16,7 +16,7 @@
     X(PLUGIN_CHECKS, "plugin_checks") X(MOD_SETTINGS, "mod_settings") X(LOAD_ORDER, "load_order") X(ITEM_SLOTS, "item_slots") X(CUSTOM_AFFLICTIONS, "custom_afflictions") \
     X(ITEM_SLOT_STATS, "item_slot_stats") X(MAP_RENDERING, "map_rendering") X(FONT_FALLBACK, "font_fallback") \
     X(STEAM_RELAY, "steam_relay") X(TEXT_WRAP, "text_wrap") X(DRAWN_TEXT, "drawn_text") X(GROWTH, "growth") X(BATTLE_TOKENS, "battle_tokens") \
-    X(FOREST_WORDS, "forest_words")
+    X(FOREST_WORDS, "forest_words") X(ABILITY_WORDS, "ability_words") X(BLESS_POOLS, "bless_pools")
 
 typedef enum {
 #define FEATURE_ENUM(id, name) FEATURE_##id,

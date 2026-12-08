@@ -88,11 +88,12 @@ static const char *killWordLineHook(const char *line, size_t len, int mod, int l
     if (word < 0) return line;
     const char *p = line + len, *text = p;
     skipSpaces(&p);
-    if (!isalpha((unsigned char)*p) && *p != '"') return line;
+    const char *kind = p;
     int mask = 0, custom = -1, read = 1;
-    char name[MONSTER_NAME_SIZE] = "";
+    if (*p != '"' && !readCorpseKinds(&kind, &mask)) return line;
+    char name[MONSTER_NAME_SIZE] = "", first[CUSTOM_CORPSE_NAME_SIZE] = "";
     const char *start = p;
-    if (*p != '"' || (readKillQuoted(&p, name, sizeof name) && (skipSpaces(&p), *p == '"'))) {
+    if (*p != '"' || (readKillQuoted(&p, first, sizeof first) && (skipSpaces(&p), *p == '"'))) {
         p = start;
         read = readCorpseKind(&p, &mask, &custom);
         if (read < 0) {
@@ -105,7 +106,11 @@ static const char *killWordLineHook(const char *line, size_t len, int mod, int l
             return NULL;
         }
         read = readKillQuoted(&p, name, sizeof name);
-    } else read = name[0] != '\0';
+    } else {
+        size_t n = strlen(first);
+        read = n && n < sizeof name;
+        if (read) memcpy(name, first, n + 1);
+    }
     skipSpaces(&p);
     if (!read || !isLineEnd(p)) {
         refuseC5mLine(KILL_WORDS[word], spellModName(mod), "bad_value", "line=%d text=%.60s", G32(RVA_MOD_LINE), text);

@@ -60,7 +60,7 @@ static int installComputedHook(CallSite site) {
     // @platform-split banish: Mac points RVA_UNIT_BANISHABLE's five calls at the hook; Windows hooks its entry
     if (site == SITE_UNIT_BANISHABLE) {
         gameUnitBanishable = (UnitIntFn)(void *)GAME_PTR(RVA_UNIT_BANISHABLE);
-        int ok = macRedirectCalls(RVA_UNIT_BANISHABLE, (void *)unitBanishableHook, "unit_banishable") == 5;
+        int ok = macHookCalls(RVA_UNIT_BANISHABLE, (void *)unitBanishableHook, "unit_banishable") == 5;
         done[site] = ok ? 1 : -1;
         writeInstallLogFields("computed_hook_installed", ok, 1, "site=%s", SITES[site].name);
         return ok;

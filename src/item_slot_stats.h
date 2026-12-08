@@ -84,13 +84,18 @@ static unsigned long long itemStatFlags(int unit, int field) {
 // ---- Abilities a script gives a unit: coe5.afflictionEffect's UNIT_ABILITY ------------------------------------
 static int (*scriptAbilityHolder)(int unit);
 static int (*scriptAbilityAmount)(int unit, int ability);
+static int (*blessFoldHolder)(int unit);
+static int (*blessFoldAmount)(int unit, int ability);
 
-static int unitHasScriptAbility(int unit) { return scriptAbilityHolder && scriptAbilityHolder(unit); }
+static int unitHasScriptAbility(int unit) {
+    return (scriptAbilityHolder && scriptAbilityHolder(unit)) || (blessFoldHolder && blessFoldHolder(unit));
+}
 
 static int itemStatScriptFold(int unit, int ability, int total, int sum) {
     if (!unitHasScriptAbility(unit)) return total;
-    int value = scriptAbilityAmount(unit, ability);
-    return value ? itemStatCombine(total, value, sum) : total;
+    int value = scriptAbilityHolder && scriptAbilityHolder(unit) ? scriptAbilityAmount(unit, ability) : 0;
+    if (value) total = itemStatCombine(total, value, sum);
+    return blessFoldHolder ? total + blessFoldAmount(unit, ability) : total;
 }
 
 // ---- RVA_UNIT_ABILITY_TOTAL: the game's, or the copy for a unit holding items past position 7 ---------------
@@ -110,7 +115,7 @@ static int itemStatBlessing(int player, int ability) {
 #ifndef __APPLE__
     return GAME_FN(int (*)(int, int), RVA_PLAYER_BLESSING_VALUE)(player, ability);
 #else
-    // @platform-split item_stat_blessing: Mac inlines RVA_PLAYER_BLESSING_VALUE, so CoE5SE reads the 24 pairs itself
+    // @platform-split item_stat_blessing: Mac reads the 24 pairs itself, where Windows calls RVA_PLAYER_BLESSING_VALUE
     if (player < 0 || ability <= 0) return 0;
     for (int i = 0; i < 24; i++) {
         int id = PSLOT32(RVA_PLAYER_BLESSINGS + (size_t)i * 8, player, PLAYER_BLOCK_SIZE);

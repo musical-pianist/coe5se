@@ -620,8 +620,7 @@ static int setBattleTargetReach(int reach) {
         unsigned char byte = (unsigned char)reach;
         ok += writeGameCode(at, &byte, 1);
 #else
-        uint32_t word;
-        memcpy(&word, at, 4);
+        uint32_t word = gameWordMac(at);
         word = (word & 0xff800000u) == 0x52800000u ? (word & ~(0xffffu << 5)) | (uint32_t)reach << 5
                                                    : (word & ~(0xfffu << 10)) | (uint32_t)reach << 10;
         ok += writeGameCode(at, &word, 4);

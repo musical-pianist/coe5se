@@ -247,6 +247,7 @@ static void carryCopiedMonsterWords(int source, int mod) {
     if (target < monsterTags.resSize) monsterTags.res[target] = (unsigned char)bits;
     if (!copyMonsterCorpseKind(source, target)) ok = 0;
     if (!copyMonsterFactionRefs(source, target)) ok = 0;
+    if (!copyMonsterReformBanishRefs(source, target)) ok = 0;
     copyMonsterItemSlots(source, target);
     copyMonsterKeepsWeapons(source, target);
     copyMonsterCarryWords(source, target);
@@ -277,6 +278,7 @@ static void carryCopiedItemWords(int source, int mod) {
     int marks = monsterTags.itemMarkCount;
     for (int i = 0; i < marks && ok; i++)
         if (monsterTags.itemMarks[i].monster == source) ok = addItemTagMark(target, monsterTags.itemMarks[i].tag);
+    if (!copyItemReformBanishRefs(source, target)) ok = 0;
     if ((bits && !growItemRes()) || !ok) refuseC5mLine("copystats", spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
     if (target < monsterTags.itemResSize) monsterTags.itemRes[target] = (unsigned char)bits;
     copyAffresRules(1, source, target);

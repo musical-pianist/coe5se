@@ -95,6 +95,9 @@ static const char *addPlanePiece(PlaneLayout *layout, const char *folder, const 
     if (reason) return reason;
     piece->placement = placement, piece->count = placement == PIECE_RANDOM ? (int)count : 1;
     piece->x = placement == PIECE_AT ? (int)x : 0, piece->y = placement == PIECE_AT ? (int)y : 0, piece->line = line;
+    piece->firstOfFile = layout->pieceCount;
+    for (int i = 0; i < layout->pieceCount && piece->firstOfFile == layout->pieceCount; i++)
+        if (!strcmp(layout->pieces[i].file, piece->file)) piece->firstOfFile = i;
     layout->pieceCount++;
     return NULL;
 }
@@ -151,19 +154,19 @@ static PRINTF_FORMAT(5, 6) void refuseLayoutLine(const PlaneLayout *layout, cons
 }
 
 static void finishPlaneLayout(PlaneLayout *layout, int w, int h, const char *mod) {
-    int *map = malloc((size_t)(layout->pieceCount ? layout->pieceCount : 1) * 2 * sizeof *map), kept = 0;
-    if (!map) {
+    int *fileKept = malloc((size_t)(layout->pieceCount ? layout->pieceCount : 1) * 2 * sizeof *fileKept), kept = 0;
+    if (!fileKept) {
         writeLogError("plane_layout_unchecked", "reason=out_of_memory pieces=%d", layout->pieceCount);
         return;
     }
-    int *pieceLines = map + (layout->pieceCount ? layout->pieceCount : 1);
+    int *pieceLines = fileKept + (layout->pieceCount ? layout->pieceCount : 1);
+    for (int i = 0; i < layout->pieceCount; i++) fileKept[i] = -1;
     for (int i = 0; i < layout->pieceCount; i++) {
         const PlanePiece *piece = &layout->pieces[i];
         pieceLines[i] = piece->line;
         const char *reason = piece->w > w || piece->h > h                                                        ? "piece_too_large"
                            : piece->placement == PIECE_AT && (piece->x + piece->w > w || piece->y + piece->h > h) ? "off_plane"
                            : NULL;
-        map[i] = reason ? -1 : kept;
         if (reason && previewLinesReading()) {
             previewNoteLayoutRefused(piece->line, reason, 0);
             continue;
@@ -173,26 +176,28 @@ static void finishPlaneLayout(PlaneLayout *layout, int w, int h, const char *mod
                              piece->h, w, h, piece->x, piece->y);
             continue;
         }
+        int first = piece->firstOfFile;
+        if (fileKept[first] < 0) fileKept[first] = kept;
         if (kept != i) layout->pieces[kept] = layout->pieces[i];
-        kept++;
+        layout->pieces[kept++].firstOfFile = fileKept[first];
     }
     layout->pieceCount = kept;
     kept = 0;
     for (int z = 0; z < layout->zoneCount; z++) {
         PlaneZone *zone = &layout->zones[z];
-        if (map[zone->piece] < 0) {
+        if (fileKept[zone->piece] < 0) {
             if (previewLinesReading()) previewNoteLayoutRefused(zone->line, "no_such_piece", pieceLines[zone->piece]);
             else refuseLayoutLine(layout, "planezone", mod, "no_such_piece", "line=%d zone=%s", zone->line, zone->name);
             free(zone->units.units);
             zone->units = (PlaneUnitList){0};
             continue;
         }
-        zone->piece = map[zone->piece];
+        zone->piece = fileKept[zone->piece];
         if (kept != z) layout->zones[kept] = *zone;
         kept++;
     }
     layout->zoneCount = kept;
-    free(map);
+    free(fileKept);
 }
 
 static void notePlaneLayoutProblems(const PlaneLayout *layout, const char *mod) {
@@ -430,10 +435,15 @@ static int onPlacedPiece(const PlaneLayout *layout, int x, int y) {
     return 0;
 }
 
+static int placedInZone(const PlaneLayout *layout, int i, int z) {
+    int piece = layout->placed[i].piece;
+    return piece >= 0 && layout->pieces[piece].firstOfFile == layout->zones[z].piece;
+}
+
 static int planeZoneAt(const PlaneLayout *layout, int x, int y) {
     for (int z = 0; z < layout->zoneCount; z++)
         for (int i = 0; i < layout->placedCount; i++)
-            if (layout->placed[i].piece == layout->zones[z].piece && squareDistanceToRect(x, y, &layout->placed[i]) <= layout->zones[z].radius) return z;
+            if (placedInZone(layout, i, z) && squareDistanceToRect(x, y, &layout->placed[i]) <= layout->zones[z].radius) return z;
     return -1;
 }
 

@@ -11,6 +11,7 @@
 #define DECK_FRONT_GAP        3
 #define DECK_SWIMS            0xc0ULL
 #define DECK_UNIT_PLAYER_MAX  31
+#define DECK_FIGHT_END_FRAME  999
 
 typedef struct {
     short dx, dy;
@@ -363,7 +364,7 @@ static void boardTransportDecks(int side) {
         writeLogError("transport_deck_not_boarded", "reason=out_of_memory side=%d", side);
         return;
     }
-    int count = 0;
+    int count = 0, onDeck = 0;
     for (int y = 0; y < BATTLE_ROWS; y++)
         for (int x = 0; x < width; x++) {
             int unit;
@@ -371,7 +372,10 @@ static void boardTransportDecks(int side) {
             if (unit < 0 || unit >= UNIT_TABLE_MAX || seen[unit]) continue;
             seen[unit] = 1;
             if (deckUnitHp(unit) <= 0 || deckUnitPlayer(unit) == DECK_UNIT_PLAYER_MAX || !playerSameTeam(player, deckUnitPlayer(unit))) continue;
-            if (deckPartValue(deckObjectAt(x, y)) > 0) continue;
+            if (deckPartValue(deckObjectAt(x, y)) > 0) {
+                onDeck++;
+                continue;
+            }
             unsigned long long flags = deckUnitFlagsForTests ? deckUnitFlagsForTests(unit) : GAME_FN(unsigned long long (*)(int), RVA_UNIT_FLAGS)(unit);
             if (sea && (flags & DECK_SWIMS)) continue;
             riders[count][0] = unit, riders[count][1] = x, riders[count][2] = y;
@@ -397,7 +401,7 @@ static void boardTransportDecks(int side) {
             boarded++;
         }
     free(riders);
-    writeLog("transport_deck_boarded", "side=%d units=%d boarded=%d sea=%d", side, count, boarded, sea);
+    writeLog("transport_deck_boarded", "side=%d on_deck=%d units=%d boarded=%d sea=%d", side, onDeck, count, boarded, sea);
 }
 
 // ---- Losing parts ---------------------------------------------------------------------------------
@@ -461,10 +465,14 @@ static struct {
     LootedVehicle *list;
 } deckLoot;
 
-static void removeDeckVehicle(int v) {
+static void removeDeckVehicle(int v, int replay) {
     int x = G32(RVA_UNIT_X + (size_t)v * UNIT_SIZE), y = G32(RVA_UNIT_X + 4 + (size_t)v * UNIT_SIZE);
     if (deckRemoveForTests) deckRemoveForTests(v);
     else GAME_FN(void (*)(int), RVA_REMOVE_UNIT)(v);
+    if (replay) {
+        G32(RVA_UNIT_X + (size_t)v * UNIT_SIZE) = x, G32(RVA_UNIT_X + 4 + (size_t)v * UNIT_SIZE) = y;
+        return;
+    }
     if (!growList((void **)&deckLoot.list, &deckLoot.capacity, deckLoot.count + 1, sizeof *deckLoot.list)) {
         writeLogError("transport_vehicle_not_looted", "reason=out_of_memory vehicle=%d", v);
         return;
@@ -504,7 +512,7 @@ static int deckHeartLives(const PlacedDeck *p) {
     return 0;
 }
 
-static void judgeTransportDecks(void) {
+static void judgeTransportDecks(int replay) {
     int width = G32(RVA_BATTLE_WIDTH);
     if (width > BATTLE_COLUMNS_MAX) width = BATTLE_COLUMNS_MAX;
     for (int i = 0; i < deckBattle.count; i++) {
@@ -524,8 +532,8 @@ static void judgeTransportDecks(void) {
             writeLog("transport_heart_found", "vehicle=%d tag=%d", p->vehicle, p->tag);
             continue;
         }
-        writeLog("transport_vehicle_removed", "vehicle=%d monster=%d tag=%d x=%d y=%d", p->vehicle, unitMonsterNumber(p->vehicle), p->tag, deckBattle.x, deckBattle.y);
-        removeDeckVehicle(p->vehicle);
+        writeLog("transport_vehicle_removed", "vehicle=%d monster=%d tag=%d x=%d y=%d replay=%d", p->vehicle, unitMonsterNumber(p->vehicle), p->tag, deckBattle.x, deckBattle.y, replay);
+        removeDeckVehicle(p->vehicle, replay);
     }
     deckBattle.active = deckBattle.count = 0;
 }
@@ -601,7 +609,7 @@ static u64 deckFightHook(u64 x, u64 y) {
         int v = off[i];
         if (deckUnitHp(v) <= 0 || playerSameTeam(w, deckUnitPlayer(v))) continue;
         writeLog("transport_vehicle_removed", "vehicle=%d monster=%d reason=side_lost winner=%d x=%d y=%d", v, unitMonsterNumber(v), w, (int)x, (int)y);
-        removeDeckVehicle(v);
+        removeDeckVehicle(v, 0);
     }
     free(off);
     return winner;
@@ -613,9 +621,14 @@ static u64 deckDeadPlayersHook(void) {
     return nextDeckDeadPlayers();
 }
 
+static int deckReplayFightEnd(void) {
+    return *(const unsigned char *)GAME_PTR(RVA_BATTLE_IS_REPLAY) && G32(RVA_BATTLE_CLOSING_FRAME) == DECK_FIGHT_END_FRAME;
+}
+
 static u64 (*nextDeckRemoveTempMen)(void);
 static u64 deckRemoveTempMenHook(void) {
-    if (deckBattle.fighting && deckBattle.active && !*(const unsigned char *)GAME_PTR(RVA_IN_BATTLE)) judgeTransportDecks();
+    int replay = !deckBattle.fighting && deckReplayFightEnd();
+    if ((deckBattle.fighting || replay) && deckBattle.active && !*(const unsigned char *)GAME_PTR(RVA_IN_BATTLE)) judgeTransportDecks(replay);
     return nextDeckRemoveTempMen();
 }
 

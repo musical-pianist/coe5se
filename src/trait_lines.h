@@ -205,7 +205,7 @@ static unsigned traitListHook(int unit, int monster, unsigned long long flags, u
         if (traitLineShown(&traitLines[i], unit, m) &&
             GAME_FN(AbilityLineFn, RVA_ABILITY_LIST)(traitLineIcon(&traitLines[i]), "%s", traitLines[i].label))
             count++;
-    return count + healArmyCardLines(unit, -1);
+    return count + reformPlaneCardLine(unit) + healArmyCardLines(unit, -1);
 }
 
 static unsigned itemTraitListHook(int unit, int item, unsigned long long flags, unsigned long long more) {

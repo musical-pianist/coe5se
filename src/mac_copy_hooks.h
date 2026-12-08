@@ -152,12 +152,7 @@ static int putCopyHookMac(CopyHookState *h, const CopyHookMac *m) {
             return 0;
         }
     }
-    unsigned char *entry = takePadding(sizeof(uint32_t) * STEP_ENTRY_WORDS);
-    if (!entry) {
-        writeLog("copy_hook_skipped", "site=%s reason=no_padding address=%p", name, (void *)(gameBase + m->start));
-        return 0;
-    }
-    return putStepEntryMac(gameBase + m->start, entry, &h->step, name);
+    return putStepPointMac(m->start, &h->step, name, STEP_COPY);
 }
 
 static int installCopyHooksMac(CallSite site) {

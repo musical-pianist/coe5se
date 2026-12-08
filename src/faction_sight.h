@@ -397,10 +397,10 @@ static int installFactionSightHooks(void) {
     gameSightBox = GAME_FN(SightBoxFn, RVA_SIGHT_BOX);
     gameIllusionTerrain = GAME_FN(IllusionTerrainFn, RVA_ILLUSION_TERRAIN);
     gameShareTeamSight = GAME_FN(ShareTeamSightFn, RVA_SHARE_TEAM_SIGHT);
-    int ok = (macRedirectCalls(RVA_UPDATE_SIGHT, (void *)updateSightHook, "update_sight") > 0) +
-             (macRedirectCalls(RVA_SIGHT_BOX, (void *)sightBoxHook, "sight_box") > 0) +
-             (macRedirectCalls(RVA_ILLUSION_TERRAIN, (void *)illusionTerrainHook, "illusion_terrain") > 0) +
-             (macRedirectCalls(RVA_SHARE_TEAM_SIGHT, (void *)shareTeamSightHook, "share_team_sight") > 0);
+    int ok = (macHookCalls(RVA_UPDATE_SIGHT, (void *)updateSightHook, "update_sight") > 0) +
+             (macHookCalls(RVA_SIGHT_BOX, (void *)sightBoxHook, "sight_box") > 0) +
+             (macHookCalls(RVA_ILLUSION_TERRAIN, (void *)illusionTerrainHook, "illusion_terrain") > 0) +
+             (macHookCalls(RVA_SHARE_TEAM_SIGHT, (void *)shareTeamSightHook, "share_team_sight") > 0);
     return ok;
 }
 #endif
@@ -753,7 +753,7 @@ _Static_assert(FACTION_SLOT_HOOK_COUNT == 3, "factions.h counts the hooks");
 static int installFactionSlotHooks(void) {
     gameSetSeenDisc = GAME_FN(SetSeenDiscFn, RVA_SET_SEEN_DISC);
     gameRevealDisc = GAME_FN(RevealDiscFn, RVA_REVEAL_DISC);
-    return (macRedirectCalls(RVA_SET_SEEN_DISC, (void *)setSeenDiscHook, "set_seen_disc") > 0) +
-           (macRedirectCalls(RVA_REVEAL_DISC, (void *)revealDiscHook, "reveal_disc") > 0);
+    return (macHookCalls(RVA_SET_SEEN_DISC, (void *)setSeenDiscHook, "set_seen_disc") > 0) +
+           (macHookCalls(RVA_REVEAL_DISC, (void *)revealDiscHook, "reveal_disc") > 0);
 }
 #endif

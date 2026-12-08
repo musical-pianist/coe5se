@@ -25,6 +25,8 @@ static _Thread_local int arrays_projection_capture,arrays_projection_dirty,array
 static _Thread_local float arrays_saved_coordinates[4][4];
 static _Thread_local int arrays_projection_session;
 static _Thread_local unsigned arrays_count;
+static _Thread_local TaScissor arrays_scissor;
+static _Thread_local int arrays_native_env;
 static _Thread_local int arrays_open, arrays_native_open, arrays_color_known, arrays_uv_known;
 static _Thread_local int arrays_color_dirty, arrays_uv_dirty, arrays_has_extended_arrays;
 static _Thread_local int arrays_allowed_cached=-1;
@@ -54,8 +56,8 @@ static void (*arrays_draw)(unsigned,int,int);
 static void (*arrays_tex2)(float,float);
 static void (*arrays_tex4)(float,float,float,float);
 static void (*arrays_vertex3)(float,float,float);
-static void (*arrays_client_active)(unsigned);
-static void (*arrays_multi_tex4)(unsigned,float,float,float,float);
+static _Thread_local void (*arrays_client_active)(unsigned);
+static _Thread_local void (*arrays_multi_tex4)(unsigned,float,float,float,float);
 static void (*arrays_raw_matrix_mode)(unsigned);
 static void (*arrays_load_matrix)(const float *);
 static HGLRC (WINAPI *arrays_current_context)(void);
@@ -126,7 +128,8 @@ static void arrays_restore_current(void) {
 }
 static void arrays_replay(void) {
     fps_note_fallback(FPS_BATCH_REPLAY);
-    unsigned bound=0,env=(unsigned)ta_env_mode;int open=0,projected=0,saved_mode=0;
+    unsigned original_env=arrays_output_layered?0x2100u:(unsigned)ta_env_mode;
+    unsigned bound=0,env=original_env;int open=0,projected=0,saved_mode=0;
     float saved_projection[16];
     for(unsigned i=0;arrays_output_layered && i<arrays_count;i++)if(arrays_vertices[i].uv[2]<0){projected=1;break;}
     if(projected){arrays_get_int(0x0ba0,&saved_mode);arrays_get_float(0x0ba7,saved_projection);}
@@ -145,7 +148,7 @@ static void arrays_replay(void) {
     }
     if(open) real_gl_end();
     if(projected){arrays_raw_matrix_mode(0x1701);arrays_load_matrix(saved_projection);arrays_raw_matrix_mode((unsigned)saved_mode);}
-    if(env!=(unsigned)ta_env_mode)real_gl_tex_env(0x2300,0x2200,ta_env_mode);
+    if(env!=original_env)real_gl_tex_env(0x2300,0x2200,(int)original_env);
     real_gl_bind(0x0de1,arrays_texture);arrays_replays++;
 }
 static void arrays_end_client_session(void) {
@@ -184,23 +187,43 @@ static void arrays_flush(void) {
     terrain_flush();
     if(!arrays_count) { if(!arrays_open && !arrays_native_open) arrays_restore_current();return; }
     long long begin=now_ticks();
+    TaScissor restore=ta_enter_scissor(arrays_scissor);
     int complete=(arrays_count%4)==0;
-    if(!arrays_output_layered)array_texture_end_draw();
-    int shader_ok=complete && (!arrays_output_layered || array_texture_begin_draw(&ta_sprite_cache,arrays_output_texture));
+    int restore_pipeline=0,restore_env=0;
+    if(!arrays_output_layered){
+        array_texture_end_draw();
+        restore_pipeline=ta_pipeline_binding();
+        if(restore_pipeline)ta_bind_pipeline(0);
+        if(arrays_scissor.tracked){
+            ta_get_env(0x2300,0x2200,&restore_env);
+            if(restore_env!=arrays_native_env)real_gl_tex_env(0x2300,0x2200,arrays_native_env);
+            else restore_env=0;
+        }
+    }
+    int shader_ok=complete && (arrays_client_session || ta_client_stack_room()) &&
+        (!arrays_output_layered || array_texture_begin_draw(&ta_sprite_cache,arrays_output_texture));
     if(!shader_ok) {
         array_texture_end_draw();
         arrays_end_client_session();
+        TaReplaySampling saved={0};
+        if(arrays_output_layered)saved=ta_begin_native_replay();
         arrays_replay();
+        if(arrays_output_layered)ta_end_native_replay(saved);
     }
     else {
-        if(arrays_output_texture && !arrays_output_layered) real_gl_bind(0x0de1,arrays_output_texture);
+        if(!arrays_output_layered){
+            real_gl_bind(0x0de1,arrays_output_texture);
+            arrays_binding_dirty=arrays_output_texture!=arrays_texture;
+        }
         arrays_begin_client_session();
         arrays_draw(7,0,(int)arrays_count);
         if(!arrays_client_sessions)arrays_end_client_session();
-        if(arrays_output_texture && !arrays_output_layered) real_gl_bind(0x0de1,arrays_texture);
         arrays_draw_calls++;
     }
     if(arrays_output_layered && shader_ok && !ta_multi_page) array_texture_end_draw();
+    if(restore_pipeline)ta_bind_pipeline((unsigned)restore_pipeline);
+    if(restore_env)real_gl_tex_env(0x2300,0x2200,restore_env);
+    ta_leave_scissor(restore);
     arrays_vertex_count+=arrays_count;arrays_count=0;arrays_color_dirty=1;arrays_uv_dirty=1;
     arrays_restore_current();arrays_draw_ticks+=now_ticks()-begin;
 }
@@ -220,7 +243,9 @@ static int arrays_capture_allowed(void) {
     if(vao)fps_note_fallback(FPS_VAO_BOUND);
     if(mode!=0x1c00 || list)fps_note_fallback(FPS_RENDER_MODE);
     if(unit!=0x84c0)fps_note_fallback(FPS_TEXTURE_UNIT);
-    int fixed_state=arrays_is_enabled(0x0b50) || arrays_is_enabled(0x0b57);
+    int shade=0;
+    if(decor_scope && !arrays_native_texture)arrays_get_int(0x0b54,&shade);
+    int fixed_state=shade==0x1d00 || arrays_is_enabled(0x0b50) || arrays_is_enabled(0x0b57);
     if(fixed_state)fps_note_fallback(FPS_FIXED_FUNCTION);
     arrays_allowed_cached=!(binding || vao || mode!=0x1c00 || list || unit!=0x84c0 || fixed_state);
     if(arrays_native_texture && !ta_allowed_state())arrays_allowed_cached=0;
@@ -229,6 +254,12 @@ static int arrays_capture_allowed(void) {
 static void arrays_invalidate(void) { arrays_allowed_cached=-1; }
 static void arrays_begin_frame(void) {
     arrays_end_frame();arrays_invalidate();
+    ++ta_sprite_cache.pass;
+    int reclaim=ta_sprite_cache.reclaim_effects && !arrays_native_texture;
+    if((ta_sprite_cache.pressure || reclaim) && ta_context_ok && ta_cache_owned(ta_current_context())){
+        if(reclaim)ta_reclaim_effect_page(&ta_sprite_cache);
+        ta_trim_empty_pages(&ta_sprite_cache);
+    }
     arrays_scene_caps_known=arrays_scene_caps_on=0;
     arrays_projection_capture=0;arrays_projection_dirty=1;
     if(arrays_enabled && arrays_lazy_bindings) (void)arrays_check_context();
@@ -250,18 +281,27 @@ static void arrays_begin_frame(void) {
 static void arrays_begin_probe(unsigned mode) {
     if(arrays_enabled && decor_scope && mode==7 && !arrays_native_open && !arrays_open) {
         if(arrays_count || arrays_capture_allowed()) {
+            TaScissor clip=ta_read_scissor();
+            if(arrays_count && ta_scissor_differs(arrays_scissor,clip))arrays_end_frame();
             FpsTextureLayer layer;
-            int layered=arrays_native_texture?0:array_texture_prepare(arrays_texture,&layer);
-            if(texture_array_enabled && !layered && !arrays_native_texture) {
+            if(!arrays_uv_known){arrays_get_float(0x0b03,arrays_uv);arrays_uv_known=1;}
+            int layered=!arrays_native_texture && arrays_uv[3]==1.0f && array_texture_prepare(arrays_texture,&layer);
+            unsigned output=layered?layer.array_texture:arrays_texture;
+            if(arrays_native_texture && arrays_texture){
+                output=ta_effect_view(arrays_texture);
+                if(!output){arrays_end_frame();real_gl_begin(mode);arrays_native_open=1;return;}
+            }
+            int compatible=(layered || arrays_native_texture) && (arrays_count || arrays_client_session || ta_client_stack_room()) &&
+                           ta_capture_sampling_allowed(!arrays_count);
+            if(texture_array_enabled && !compatible) {
                 arrays_end_frame();arrays_restore_current();
                 real_gl_begin(mode);arrays_native_open=1;return;
             }
-            unsigned output=layered?layer.array_texture:arrays_texture;
             if(arrays_count && ((arrays_output_texture!=output && !(layered && arrays_output_layered && ta_multi_page)) || arrays_output_layered!=layered)) arrays_flush();
+            if(!arrays_count){arrays_scissor=clip;arrays_native_env=ta_env_mode;}
             arrays_output_texture=output;arrays_output_layered=layered;arrays_layer_current=layered;
             if(layered) arrays_layer=layer;
             if(!arrays_color_known) { arrays_get_float(0x0b00,arrays_color);arrays_color_known=1; }
-            if(!arrays_uv_known) { arrays_get_float(0x0b03,arrays_uv);arrays_uv_known=1; }
             arrays_open=1;return;
         }
     }
@@ -282,7 +322,8 @@ static void arrays_vertex3_probe(float x,float y,float z) {
     if(arrays_count==ARR_CAPACITY) arrays_flush();
     unsigned index=arrays_count++;ArraysVertex *v=&arrays_vertices[index];v->xyz[0]=x;v->xyz[1]=y;v->xyz[2]=z;
     memcpy(v->uv,arrays_uv,sizeof(v->uv));memcpy(v->rgba,arrays_color,sizeof(v->rgba));
-    v->source_texture=arrays_texture;memcpy(v->source_uv,arrays_uv,sizeof(v->source_uv));
+    v->source_texture=arrays_native_texture?arrays_output_texture:arrays_texture;
+    memcpy(v->source_uv,arrays_uv,sizeof(v->source_uv));
     if(arrays_layer_current){
         v->uv[2]=(float)arrays_layer.layer;v->uv[3]=ta_multi_page?(float)arrays_layer.page:0.0f;
         if(ta_scene_replace && ta_env_mode==0x1e01)v->uv[3]=-1.0f-v->uv[3];
@@ -301,6 +342,7 @@ static void arrays_color_probe(float r,float g,float b,float a) {
 }
 static void arrays_color3_probe(float r,float g,float b) { arrays_color_probe(r,g,b,1); }
 static void arrays_bind_probe(unsigned target,unsigned texture) {
+    if(ta_context && ta_current_context()!=ta_context){real_gl_bind(target,texture);return;}
 #ifdef _WIN32
     if(terrain_scope && target==0x0de1) {
         real_gl_bind(target,texture);arrays_texture=texture;arrays_binding_dirty=0;return;
@@ -369,12 +411,31 @@ static void (*arrays_real_glAlphaFunc)(unsigned,float);
 static void arrays_glAlphaFunc(unsigned function,float reference){arrays_fragment_boundary();arrays_real_glAlphaFunc(function,reference);ARR_AFTER_STATE();}
 ARR_WRAP2(glFogfv,unsigned,const float *) ARR_WRAP2(glFogf,unsigned,float) ARR_WRAP2(glFogi,unsigned,int)
 ARR_WRAP2(glHint,unsigned,unsigned) ARR_WRAP2(glLightModeli,unsigned,int) ARR_WRAP2(glColorMaterial,unsigned,unsigned)
+enum { ARR_NO_CONTEXT, ARR_LOCAL_EDIT, ARR_FOREIGN_EDIT };
+static int arrays_begin_texture_edit(void) {
+    HGLRC current=ta_current_context?ta_current_context():NULL;
+    if(!current)return ARR_NO_CONTEXT;
+    if(ta_game_thread && (!ta_context || current==ta_context)){
+        arrays_end_frame();return ARR_LOCAL_EDIT;
+    }
+    (void)ta_cache_owned(current);
+    return ARR_FOREIGN_EDIT;
+}
 static void (*arrays_real_glDeleteTextures)(int,const unsigned *);
 static void arrays_glDeleteTextures(int n,const unsigned *ids) {
-    arrays_end_frame();
-    for(int i=0;i<n;i++) {array_texture_remove(ids[i]);}
+    int edit=arrays_begin_texture_edit();
     arrays_real_glDeleteTextures(n,ids);
-    for(int i=0;i<n;i++)if(ids[i]==arrays_texture){arrays_texture=0;arrays_binding_dirty=0;}
+    if(edit==ARR_FOREIGN_EDIT){
+        for(int i=0;i<n;i++)ta_queue_texture_edit(ids[i]);
+    }else if(edit==ARR_LOCAL_EDIT && n>0){
+        for(int i=0;i<n;i++)if(ids[i]==arrays_texture){arrays_texture=0;arrays_binding_dirty=0;break;}
+        while(n>0){
+            int count=n<TA_EDIT_LIMIT?n:TA_EDIT_LIMIT;
+            memcpy(ta_edit_work,ids,(size_t)count*sizeof *ids);
+            ta_remove_sources(ta_edit_work,(unsigned)count);
+            n-=count;ids+=count;
+        }
+    }
 }
 ARR_MATRIX3(glScalef) ARR_MATRIX3(glTranslatef)
 static void (*arrays_real_glTexEnvi)(unsigned,unsigned,int);
@@ -384,19 +445,22 @@ static void arrays_glTexEnvi(unsigned target,unsigned name,int value) {
     }else arrays_end_frame();
     arrays_real_glTexEnvi(target,name,value);
     if(target==0x2300 && name==0x2200){ta_modulate=value==0x2100;ta_env_mode=value;}
+    if(target==0x8500 && name==0x8501)array_texture_invalidate_state();
     ARR_AFTER_STATE();
 }
 static void (*arrays_real_glTexParameteri)(unsigned,unsigned,int);
-static void arrays_forget_bound_texture(unsigned target) {
-    if(target!=0x0de1)return;
+static unsigned arrays_edit_binding(unsigned target,int edit) {
+    if(target!=0x0de1 || edit==ARR_NO_CONTEXT)return 0;
     int binding=0;
     arrays_get_int(0x8069,&binding);
+    if(edit==ARR_FOREIGN_EDIT)return (unsigned)binding;
     array_texture_forget((unsigned)binding);
+    return 0;
 }
 static void arrays_glTexParameteri(unsigned target,unsigned name,int value) {
-    arrays_end_frame();
-    arrays_forget_bound_texture(target);
+    unsigned foreign=arrays_edit_binding(target,arrays_begin_texture_edit());
     arrays_real_glTexParameteri(target,name,value);
+    if(foreign)ta_queue_texture_edit(foreign);
     ARR_AFTER_STATE();
 }
 ARR_WRAP3(glMaterialfv,unsigned,unsigned,const float *) ARR_WRAP3(glLightfv,unsigned,unsigned,const float *)
@@ -405,7 +469,10 @@ static void arrays_glRotatef(float a,float b,float c,float d){arrays_matrix_boun
 ARR_WRAP4(glViewport,int,int,int,int) ARR_WRAP4(glScissor,int,int,int,int)
 ARR_WRAP4(glClearColor,float,float,float,float)
 ARR_WRAP4(glVertexPointer,int,unsigned,int,const void *) ARR_WRAP4(glTexCoordPointer,int,unsigned,int,const void *)
-ARR_WRAP1(glShadeModel,unsigned)
+static void (*arrays_real_glShadeModel)(unsigned);
+static void arrays_glShadeModel(unsigned mode) {
+    arrays_end_frame();arrays_real_glShadeModel(mode);arrays_invalidate();
+}
 static void (*arrays_real_glEnable)(unsigned);
 static void arrays_cap_boundary(unsigned cap,int on) {
     const unsigned caps[]={0x0b44,0x0be2,0x0bc0,0x0b71,0x0c11};
@@ -433,20 +500,30 @@ static void (*arrays_real_glOrtho)(double,double,double,double,double,double);
 static void arrays_glOrtho(double a,double b,double c,double d,double e,double f){arrays_matrix_boundary();arrays_real_glOrtho(a,b,c,d,e,f);arrays_matrix_changed();}
 static void (*arrays_real_glTexImage2D)(unsigned,int,int,int,int,int,unsigned,unsigned,const void *);
 static void arrays_glTexImage2D(unsigned target,int level,int internal,int width,int height,int border,unsigned format,unsigned type,const void *pixels) {
-    arrays_end_frame();
-    arrays_forget_bound_texture(target);
+    unsigned foreign=arrays_edit_binding(target,arrays_begin_texture_edit());
     arrays_real_glTexImage2D(target,level,internal,width,height,border,format,type,pixels);
+    if(foreign)ta_queue_texture_edit(foreign);
     ARR_AFTER_STATE();
 }
 static int (WINAPI *arrays_real_gluBuild2DMipmaps)(unsigned,int,int,int,unsigned,unsigned,const void *);
+#ifdef _WIN32
+#include "map_mipmaps.h"
+#endif
 static int WINAPI arrays_gluBuild2DMipmaps(unsigned target,int components,int width,int height,unsigned format,unsigned type,const void *pixels) {
-    arrays_end_frame();
-    arrays_forget_bound_texture(target);
+    int edit=arrays_begin_texture_edit();
+    unsigned foreign=arrays_edit_binding(target,edit);
+#ifdef _WIN32
+    if(edit==ARR_LOCAL_EDIT && map_build_mips(target,components,width,height,format,type,pixels)){ARR_AFTER_STATE();return 0;}
+#endif
     int result=arrays_real_gluBuild2DMipmaps(target,components,width,height,format,type,pixels);
+    if(foreign)ta_queue_texture_edit(foreign);
     ARR_AFTER_STATE();return result;
 }
 static unsigned (*arrays_real_glGetError)(void);
-static unsigned arrays_glGetError(void){arrays_flush();return arrays_real_glGetError();}
+static unsigned arrays_glGetError(void){
+    arrays_flush();
+    return arrays_real_glGetError();
+}
 #undef ARR_WRAP0
 #undef ARR_WRAP1
 #undef ARR_WRAP2
@@ -508,8 +585,7 @@ static int arrays_restore_imports(FpsArrayInstall *install,FpsReplaceImport repl
     return restored;
 }
 
-static int install_gl_arrays(FpsArrayInstall *install) {
-    arrays_enabled=1;arrays_lazy_bindings=1;arrays_client_sessions=1;
+static int arrays_load_functions(void) {
     HMODULE gl=GetModuleHandleA(FPS_GL_LIBRARY);if(!gl) return 0;
 #ifdef __APPLE__
     arrays_gl=gl;
@@ -526,6 +602,13 @@ static int install_gl_arrays(FpsArrayInstall *install) {
     ARR_PROC(arrays_wgl_proc,"wglGetProcAddress");
 #endif
 #undef ARR_PROC
+    return 1;
+}
+
+static int install_gl_arrays(FpsArrayInstall *install) {
+    arrays_enabled=1;arrays_lazy_bindings=1;arrays_client_sessions=1;
+    HMODULE gl=GetModuleHandleA(FPS_GL_LIBRARY);
+    if(!arrays_load_functions())return 0;
     for(size_t i=0;i<sizeof(arrays_imports)/sizeof(arrays_imports[0]);i++) {
         void *native=(void *)GetProcAddress(gl,arrays_imports[i].name);if(!native)return 0;
         if(arrays_imports[i].save) memcpy(arrays_imports[i].save,&native,sizeof(native));

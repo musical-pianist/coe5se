@@ -26,6 +26,10 @@ static CommanderLine *commanderLines;
 static int commanderLineCount, commanderLineCapacity;
 static int commanderLineSite;
 
+static int isCommanderLineIcon(long long icon) {
+    return icon == COMMANDER_LINE_NO_ICON || (icon >= 0 && icon < MISC_TRS_SPRITES);
+}
+
 static int commanderLineId(int index) {
     if (index < 0 || index > COMMANDER_LINE_LAST_ID - COMMANDER_LINE_FIRST_ID) return -1;
     return COMMANDER_LINE_FIRST_ID + index;
@@ -155,13 +159,22 @@ static int dispatchCommanderLineClick(int id) {
     return 1;
 }
 
+static int commanderLinePressHeld;
+
+static void keepCommanderLinePress(int clicked) {
+    if (clicked) commanderLinePressHeld = 1;
+    if (!commanderLinePressHeld) return;
+    if (G32(RVA_MOUSE_BUTTONS)) G32(RVA_MOUSE_BUTTONS) = 0;
+    else commanderLinePressHeld = 0;
+}
+
 static int luaCallbackRetired(int i);
 static int addCommanderLineFor(void *caller, const char *label, const char *tip, int icon, const float *colour, int lua) {
     if (!label || !label[0]) {
         refuseApiCall(caller, "addCommanderLine", "no_label", "tooltip=%s", tip ? tip : "");
         return -1;
     }
-    if (icon != COMMANDER_LINE_NO_ICON && (icon < 0 || icon >= SPRITES_PER_KIND)) {
+    if (!isCommanderLineIcon(icon)) {
         refuseApiCall(caller, "addCommanderLine", "bad_icon", "label=%s icon=%d", label, icon);
         return -1;
     }

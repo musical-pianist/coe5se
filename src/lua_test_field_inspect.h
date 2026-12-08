@@ -136,7 +136,6 @@ static int lInspectTestFieldFinalUnit(lua_State *L) {
 #define UNIT_CARD_ITEM_CARD_EXIT_WORD 0xf007d91cu
 static struct {
     StepHook entry, start, exit, done;
-    uint32_t entryGame, entryBranch, exitGame, exitBranch;
     int state;
     int item;
     uint64_t sp;
@@ -170,9 +169,7 @@ static int putMacItemCard(void) {
         writeLogError("hook_skipped", "site=item_card_mac reason=game_code_differs");
         return 0;
     }
-    memcpy(&macItemCard.entryGame, gameBase + RVA_UNIT_CARD_FRAME_READY, 4);
-    memcpy(&macItemCard.exitGame, gameBase + RVA_UNIT_CARD_ITEM_CARD_EXIT, 4);
-    if (macItemCard.entryGame != UNIT_CARD_FRAME_READY_WORD || macItemCard.exitGame != UNIT_CARD_ITEM_CARD_EXIT_WORD) {
+    if (gameWordMac(gameBase + RVA_UNIT_CARD_FRAME_READY) != UNIT_CARD_FRAME_READY_WORD || gameWordMac(gameBase + RVA_UNIT_CARD_ITEM_CARD_EXIT) != UNIT_CARD_ITEM_CARD_EXIT_WORD) {
         writeLogError("hook_skipped", "site=item_card_mac reason=not_the_expected_code");
         return 0;
     }
@@ -182,21 +179,13 @@ static int putMacItemCard(void) {
              putStepResumeMac(RVA_UNIT_CARD_RETURN, &macItemCard.done, "item_card_mac_return") &&
              putStepHookMac(RVA_UNIT_CARD_FRAME_READY, &macItemCard.entry, "item_card_mac_entry", 0) &&
              putStepHookMac(RVA_UNIT_CARD_ITEM_CARD_EXIT, &macItemCard.exit, "item_card_mac_exit", 0);
-    if (ok) {
-        memcpy(&macItemCard.entryBranch, gameBase + RVA_UNIT_CARD_FRAME_READY, 4);
-        memcpy(&macItemCard.exitBranch, gameBase + RVA_UNIT_CARD_ITEM_CARD_EXIT, 4);
-        ok = writeGameCode(gameBase + RVA_UNIT_CARD_FRAME_READY, &macItemCard.entryGame, 4) &&
-             writeGameCode(gameBase + RVA_UNIT_CARD_ITEM_CARD_EXIT, &macItemCard.exitGame, 4);
-    }
     macItemCard.state = ok ? 1 : -1;
     writeResultLog(ok, "item_card_mac_installed", "padding_left=%ld", paddingLeft());
     return ok;
 }
 
 static int showItemCardMac(int item) {
-    unsigned char *entry = gameBase + RVA_UNIT_CARD_FRAME_READY, *exit = gameBase + RVA_UNIT_CARD_ITEM_CARD_EXIT;
-    if (macItemCard.state <= 0 || !writeGameCode(entry, &macItemCard.entryBranch, 4) || !writeGameCode(exit, &macItemCard.exitBranch, 4)) {
-        writeGameCode(entry, &macItemCard.entryGame, 4);
+    if (macItemCard.state <= 0) {
         writeLogError("item_card_mac_failed", "item=%d reason=hook", item);
         return 0;
     }
@@ -205,8 +194,6 @@ static int showItemCardMac(int item) {
     int shown = macItemCard.item < 0;
     macItemCard.item = -1;
     macItemCard.sp = 0;
-    writeGameCode(entry, &macItemCard.entryGame, 4);
-    writeGameCode(exit, &macItemCard.exitGame, 4);
     if (!shown) writeLogError("item_card_mac_failed", "item=%d reason=not_reached", item);
     return shown;
 }

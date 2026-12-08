@@ -43,7 +43,7 @@ static void **siteHead(CallSite site) { return &coe5seStubData[site].head; }
 
 #define MAC_PAGE_MASK 0x3fff
 
-static int writeGameCode(void *address, const void *bytes, size_t size) {
+static int writeGameCodeRaw(void *address, const void *bytes, size_t size) {
     mach_vm_address_t page = (mach_vm_address_t)address & ~(mach_vm_address_t)MAC_PAGE_MASK;
     mach_vm_size_t length = ((mach_vm_address_t)address + size - page + MAC_PAGE_MASK) & ~(mach_vm_size_t)MAC_PAGE_MASK;
     if (mach_vm_protect(mach_task_self(), page, length, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY)) return 0;
@@ -52,6 +52,11 @@ static int writeGameCode(void *address, const void *bytes, size_t size) {
     sys_icache_invalidate(address, size);
     return 1;
 }
+static int writeStepPointWordsMac(unsigned char *address, const unsigned char *bytes, size_t size);
+static int writeGameCode(void *address, const void *bytes, size_t size) {
+    return writeStepPointWordsMac((unsigned char *)address, (const unsigned char *)bytes, size);
+}
+static uint32_t gameWordMac(const unsigned char *at);
 
 static uint32_t patchedWord(uint32_t live, uint32_t mask, uint32_t value) { return (live & ~mask) | (value & mask); }
 
@@ -63,8 +68,7 @@ static int makeGameDataWritable(void *address, size_t size) {
 }
 
 static unsigned char *blTarget(const unsigned char *at) {
-    uint32_t insn;
-    memcpy(&insn, at, 4);
+    uint32_t insn = gameWordMac(at);
     if ((insn & 0xfc000000u) != 0x94000000u) return NULL;
     int32_t imm = (int32_t)(insn << 6) >> 6;
     return (unsigned char *)at + (intptr_t)imm * 4;
@@ -72,6 +76,7 @@ static unsigned char *blTarget(const unsigned char *at) {
 
 static unsigned char *bTarget(const unsigned char *at) {
     uint32_t insn;
+    if (!at) return NULL;
     memcpy(&insn, at, 4);
     if ((insn & 0xfc000000u) != 0x14000000u) return NULL;
     int32_t imm = (int32_t)(insn << 6) >> 6;
@@ -185,8 +190,10 @@ static int openLandOf(int x, int y);
 static int libraryLevelOf(int owner, int x, int y);
 static int installCopyHooksMac(CallSite site);
 static int unitIncapacitatedStateMac(int unit);
+static void *macWholeHookOf(unsigned int rva);
+static unsigned char *macWholeHookTrampoline(unsigned int rva);
 static void *siteGameFunction(CallSite site) {
-    if (isSplitSite(site)) return SITES[site].rvas[0] ? (void *)(gameBase + SITES[site].targetRva) : (void *)splitStepGame;
+    if (isSplitSite(site) && !SITES[site].rvas[0]) return (void *)splitStepGame;
     if (site == SITE_SQUARE_OPEN_LAND) return (void *)openLandOf;
     if (site == SITE_SQUARE_LIBRARY_LEVEL) return (void *)libraryLevelOf;
     if (site == SITE_UNIT_INCAPACITATED) return (void *)unitIncapacitatedStateMac;
@@ -205,7 +212,8 @@ static void *siteGameFunction(CallSite site) {
     if (isInlinedButtonRowSite(site)) return (void *)buttonRowMac;
     if (site == SITE_SEAL_EVENT) return (void *)sealEventStandInMac;
     if (site == SITE_NEW_WORLD_INIT_PARTICIPANTS) return (void *)initParticipantsMac;
-    return gameBase + SITES[site].targetRva;
+    void *hooked = macWholeHookOf(SITES[site].targetRva);
+    return hooked ? hooked : gameBase + SITES[site].targetRva;
 }
 
 // ---- Step hooks: a hook at each end of a game step Mac copied into its caller ----------------------
@@ -221,6 +229,7 @@ typedef struct StepHook {
     uint64_t resume;
     void (*handler)(StepContext *ctx, const struct StepHook *hook);
     CallSite site;
+    struct StepPoint *point;
 } StepHook;
 
 __attribute__((used)) void coe5seStepHook(StepContext *ctx, const StepHook *hook);
@@ -267,7 +276,6 @@ extern const unsigned char coe5seStepHookCall[];
 
 #define STEP_ENTRY_WORDS 3
 #define STEP_TRAMPOLINE_WORDS 3
-#define STEP_HOOK_WORDS (STEP_ENTRY_WORDS + STEP_TRAMPOLINE_WORDS)
 #define STEP_HOOKS_MAX 4096
 #define STEP_LOAD_X16 0xf85f83f0u
 #define STEP_NOP 0xd503201fu
@@ -341,74 +349,209 @@ static int stepInstructionMovable(uint32_t insn) {
     return 1;
 }
 
-static int putStepEntryMac(unsigned char *at, unsigned char *entry, const StepHook *hook, const char *name) {
-    int index = addStepHook(hook);
-    unsigned char *jump = stepJumpMac();
-    if (index < 0 || !jump) {
-        writeLog("site_skipped", "site=%s reason=%s", name, index < 0 ? "no_hook_slot" : "no_padding");
+// ---- Step points: every game instruction step hooks hold, one per instruction ---------------------
+#define STEP_POINTS_MAX 1024
+#define STEP_POINT_HOOKS_MAX 8
+enum { STEP_OWN, STEP_SITE, STEP_COPY, STEP_RESUME, STEP_REPLACE };
+typedef struct StepPoint {
+    StepHook head;
+    unsigned rva;
+    uint32_t word;
+    unsigned char *tramp;
+    int entered;
+    int held;
+    int replace;
+    int sites, count;
+    StepHook *hooks[STEP_POINT_HOOKS_MAX];
+} StepPoint;
+static StepPoint stepPoints[STEP_POINTS_MAX];
+static int stepPointCount;
+
+static StepPoint *stepPointAt(unsigned rva) {
+    for (int i = 0; i < stepPointCount; i++)
+        if (stepPoints[i].rva == rva) return &stepPoints[i];
+    return NULL;
+}
+static StepPoint *stepPointHolding(const unsigned char *at) {
+    if (!stepPointCount || at < gameBase || at - gameBase >= 0x40000000 || ((uintptr_t)(at - gameBase) & 3)) return NULL;
+    return stepPointAt((unsigned)(at - gameBase));
+}
+
+static uint32_t gameWordMac(const unsigned char *at) {
+    const StepPoint *p = stepPointHolding(at);
+    uint32_t word;
+    if (p) return p->word;
+    if (!at) return 0;
+    memcpy(&word, at, 4);
+    return word;
+}
+
+static int writeGameWordMac(unsigned char *at, uint32_t word) {
+    StepPoint *p = stepPointHolding(at);
+    if (!p) return writeGameCodeRaw(at, &word, 4);
+    if (p->tramp && !p->replace && !stepInstructionMovable(word)) {
+        writeLogError("step_point_write_refused", "va=0x%llx word=0x%08x reason=not_movable", (unsigned long long)p->rva + 0x100000000ULL, word);
         return 0;
     }
-    uint32_t code[STEP_ENTRY_WORDS], branch = 0x14000000u | ((uint32_t)((entry - at) >> 2) & 0x3ffffffu);
-    writeStepEntryMac(code, entry, jump, index);
-    if (!writeGameCode(entry, code, sizeof code) || !writeGameCode(at, &branch, 4)) {
-        writeLogError("site_failed", "site=%s reason=code_unwritable address=%p", name, (void *)at);
+    if (p->tramp && !p->replace) {
+        uint32_t moved = movedInstructionMac(word, at, p->tramp + 4);
+        if (!moved || !writeGameCodeRaw(p->tramp + 4, &moved, 4)) {
+            writeLogError("step_point_write_refused", "va=0x%llx word=0x%08x reason=%s", (unsigned long long)p->rva + 0x100000000ULL, word,
+                          moved ? "code_unwritable" : "out_of_reach");
+            return 0;
+        }
+    }
+    p->word = word;
+    return 1;
+}
+
+static int writeStepPointWordsMac(unsigned char *address, const unsigned char *bytes, size_t size) {
+    if (!stepPointCount) return writeGameCodeRaw(address, bytes, size);
+    int ok = 1;
+    size_t run = 0;
+    for (size_t i = 0; i < size;) {
+        unsigned char *word = (unsigned char *)((uintptr_t)(address + i) & ~(uintptr_t)3);
+        StepPoint *p = stepPointHolding(word);
+        if (!p) {
+            i += 4 - (size_t)((uintptr_t)(address + i) & 3);
+            continue;
+        }
+        if (i > run) ok &= writeGameCodeRaw(address + run, bytes + run, i - run);
+        size_t from = (size_t)(address + i - word), n = 4 - from;
+        if (n > size - i) n = size - i;
+        uint32_t w = p->word;
+        memcpy((unsigned char *)&w + from, bytes + i, n);
+        ok &= writeGameWordMac(word, w);
+        i += n;
+        run = i;
+    }
+    if (size > run) ok &= writeGameCodeRaw(address + run, bytes + run, size - run);
+    return ok;
+}
+
+static int stepPointDepth;
+static void runSiteHooksAtMac(StepContext *ctx) {
+    uint64_t here = ctx->pc;
+    for (int i = 0; i < stepPointCount; i++) {
+        StepPoint *q = &stepPoints[i];
+        if ((uint64_t)(uintptr_t)q->tramp != here || !q->entered) continue;
+        stepPointDepth++;
+        for (int k = 0; k < q->sites && ctx->pc == here; k++) q->hooks[k]->handler(ctx, q->hooks[k]);
+        stepPointDepth--;
+        return;
+    }
+}
+static void runStepPointFrom(StepContext *ctx, StepPoint *p, int from) {
+    uint64_t here = (uint64_t)(uintptr_t)p->tramp;
+    for (int i = from; i < p->count; i++) {
+        p->hooks[i]->handler(ctx, p->hooks[i]);
+        if (ctx->pc == here) continue;
+        if (i >= p->sites && stepPointDepth < 8) runSiteHooksAtMac(ctx);
+        return;
+    }
+}
+static void runStepPointHooks(StepContext *ctx, const StepHook *head) { runStepPointFrom(ctx, (StepPoint *)(uintptr_t)head, 0); }
+static void runOwnStepHooksMac(StepContext *ctx, unsigned rva) {
+    StepPoint *p = stepPointAt(rva);
+    if (!p || !p->entered || !p->tramp || ctx->pc != (uint64_t)(uintptr_t)p->tramp) return;
+    runStepPointFrom(ctx, p, p->sites);
+}
+
+static int putStepPointMac(unsigned int rva, StepHook *hook, const char *name, int kind) {
+    unsigned char *at = gameBase + rva;
+    StepPoint *p = stepPointAt(rva), fresh;
+    int made = !p;
+    if (made) {
+        if (stepPointCount == STEP_POINTS_MAX) {
+            writeLog("site_skipped", "site=%s reason=no_hook_slot", name);
+            return 0;
+        }
+        memset(&fresh, 0, sizeof fresh);
+        fresh.rva = rva;
+        memcpy(&fresh.word, at, 4);
+        fresh.replace = kind == STEP_REPLACE;
+        if (kind != STEP_COPY && kind != STEP_REPLACE && !stepInstructionMovable(fresh.word)) {
+            writeLog("site_skipped", "site=%s reason=not_the_expected_code address=%p", name, (void *)at);
+            return 0;
+        }
+        p = &fresh;
+    } else if (p->held || kind == STEP_REPLACE || (p->replace && kind != STEP_RESUME)) {
+        writeLog("site_skipped", "site=%s reason=point_taken address=%p", name, (void *)at);
         return 0;
     }
+    if (kind != STEP_RESUME && p->count == STEP_POINT_HOOKS_MAX) {
+        writeLog("site_skipped", "site=%s reason=no_hook_slot address=%p", name, (void *)at);
+        return 0;
+    }
+    int needTramp = !p->tramp && kind != STEP_COPY, needEntry = !p->entered && kind != STEP_RESUME;
+    unsigned char *room = needTramp || needEntry ? takePadding(sizeof(uint32_t) * (size_t)(STEP_ENTRY_WORDS * needEntry + STEP_TRAMPOLINE_WORDS * needTramp)) : NULL;
+    unsigned char *jump = needEntry ? stepJumpMac() : NULL;
+    if ((needTramp || needEntry) && (!room || (needEntry && !jump))) {
+        writeLog("site_skipped", "site=%s reason=no_padding", name);
+        return 0;
+    }
+    unsigned char *entry = needEntry ? room : NULL, *tramp = needTramp ? room + sizeof(uint32_t) * STEP_ENTRY_WORDS * needEntry : p->tramp;
+    if (needTramp) {
+        uint32_t code[STEP_TRAMPOLINE_WORDS];
+        if (!writeStepTrampolineMac(code, tramp, at, p->replace ? STEP_NOP : p->word)) {
+            writeLog("site_skipped", "site=%s reason=out_of_reach address=%p", name, (void *)at);
+            return 0;
+        }
+        if (!writeGameCodeRaw(tramp, code, sizeof code)) {
+            writeLogError("site_failed", "site=%s reason=code_unwritable address=%p", name, (void *)at);
+            return 0;
+        }
+    }
+    if (made) p = &stepPoints[stepPointCount++], *p = fresh;
+    p->tramp = tramp;
+    p->head.resume = (uint64_t)(uintptr_t)tramp;
+    p->head.handler = runStepPointHooks;
+    p->head.point = p;
+    if (needEntry) {
+        int index = addStepHook(&p->head);
+        uint32_t code[STEP_ENTRY_WORDS], branch = 0x14000000u | ((uint32_t)((entry - at) >> 2) & 0x3ffffffu);
+        if (index < 0) {
+            writeLog("site_skipped", "site=%s reason=no_hook_slot", name);
+            return 0;
+        }
+        writeStepEntryMac(code, entry, jump, index);
+        if (!writeGameCodeRaw(entry, code, sizeof code) || !writeGameCodeRaw(at, &branch, 4)) {
+            writeLogError("site_failed", "site=%s reason=code_unwritable address=%p", name, (void *)at);
+            return 0;
+        }
+        p->entered = 1;
+    }
+    hook->resume = (uint64_t)(uintptr_t)tramp;
+    hook->point = p;
+    if (kind == STEP_RESUME) return 1;
+    int slot = kind == STEP_SITE || kind == STEP_COPY ? p->sites++ : p->count;
+    memmove(&p->hooks[slot + 1], &p->hooks[slot], sizeof p->hooks[0] * (size_t)(p->count - slot));
+    p->hooks[slot] = hook;
+    p->count++;
+    if (!p->head.site && hook->site) p->head.site = hook->site;
+    return 1;
+}
+
+static int holdGameWordMac(unsigned rva, const char *name) {
+    if (stepPointAt(rva) || stepPointCount == STEP_POINTS_MAX) {
+        writeLog("site_skipped", "site=%s reason=%s", name, stepPointAt(rva) ? "point_taken" : "no_hook_slot");
+        return 0;
+    }
+    StepPoint *p = &stepPoints[stepPointCount++];
+    memset(p, 0, sizeof *p);
+    p->rva = rva;
+    p->held = p->entered = 1;
+    memcpy(&p->word, gameBase + rva, 4);
+    p->head.point = p;
     return 1;
 }
 
 static int putStepHookMac(unsigned int rva, StepHook *hook, const char *name, int replace) {
-    unsigned char *at = gameBase + rva;
-    uint32_t moved;
-    memcpy(&moved, at, 4);
-    if (replace) moved = STEP_NOP;
-    if (!stepInstructionMovable(moved)) {
-        writeLog("site_skipped", "site=%s reason=not_the_expected_code address=%p", name, (void *)at);
-        return 0;
-    }
-    unsigned char *entry = takePadding(sizeof(uint32_t) * STEP_HOOK_WORDS);
-    if (!entry) {
-        writeLog("site_skipped", "site=%s reason=no_padding", name);
-        return 0;
-    }
-    unsigned char *tramp = entry + sizeof(uint32_t) * STEP_ENTRY_WORDS;
-    uint32_t trampCode[STEP_TRAMPOLINE_WORDS];
-    if (!writeStepTrampolineMac(trampCode, tramp, at, moved)) {
-        writeLog("site_skipped", "site=%s reason=out_of_reach address=%p", name, (void *)at);
-        return 0;
-    }
-    hook->resume = (uint64_t)(uintptr_t)tramp;
-    if (!writeGameCode(tramp, trampCode, sizeof trampCode)) {
-        writeLogError("site_failed", "site=%s reason=code_unwritable address=%p", name, (void *)at);
-        return 0;
-    }
-    return putStepEntryMac(at, entry, hook, name);
+    return putStepPointMac(rva, hook, name, replace ? STEP_REPLACE : STEP_OWN);
 }
 
 static int putStepResumeMac(unsigned int rva, StepHook *hook, const char *name) {
-    unsigned char *at = gameBase + rva;
-    uint32_t moved;
-    memcpy(&moved, at, 4);
-    if (!stepInstructionMovable(moved)) {
-        writeLog("site_skipped", "site=%s reason=not_the_expected_code address=%p", name, (void *)at);
-        return 0;
-    }
-    unsigned char *tramp = takePadding(sizeof(uint32_t) * STEP_TRAMPOLINE_WORDS);
-    if (!tramp) {
-        writeLog("site_skipped", "site=%s reason=no_padding", name);
-        return 0;
-    }
-    uint32_t trampCode[STEP_TRAMPOLINE_WORDS];
-    if (!writeStepTrampolineMac(trampCode, tramp, at, moved)) {
-        writeLog("site_skipped", "site=%s reason=out_of_reach address=%p", name, (void *)at);
-        return 0;
-    }
-    if (!writeGameCode(tramp, trampCode, sizeof trampCode)) {
-        writeLogError("site_failed", "site=%s reason=code_unwritable address=%p", name, (void *)at);
-        return 0;
-    }
-    hook->resume = (uint64_t)(uintptr_t)tramp;
-    return 1;
+    return putStepPointMac(rva, hook, name, STEP_RESUME);
 }
 
 // ---- ceremony_costs on Mac: the Mastery costs as ints, and the Ceremonies screen's fill -------------
@@ -700,8 +843,7 @@ static void writeFrameCallStubMac(uint32_t code[FRAME_CALL_STUB_WORDS], const un
 
 static int installParticipantsMac(void) {
     unsigned char *at = gameBase + RVA_INIT_PARTICIPANTS_COPY;
-    uint32_t first;
-    memcpy(&first, at, 4);
+    uint32_t first = gameWordMac(at);
     if (!gameCodeMatches || (first & 0x9f00001fu) != (PARTICIPANTS_COPY_INSN | 8u)) {
         writeLog("site_skipped", "site=new_world_init_participants reason=not_the_expected_code");
         return 0;
@@ -716,7 +858,8 @@ static int installParticipantsMac(void) {
                           (uint64_t)(uintptr_t)coe5seParticipantsInit);
     *siteHead(SITE_NEW_WORLD_INIT_PARTICIPANTS) = siteGameFunction(SITE_NEW_WORLD_INIT_PARTICIPANTS);
     uint32_t branch = 0x14000000u | ((uint32_t)((stub - at) >> 2) & 0x3ffffffu);
-    if (!writeGameCode(stub, code, sizeof code) || !writeGameCode(at, &branch, 4)) {
+    if (!holdGameWordMac(RVA_INIT_PARTICIPANTS_COPY, "new_world_init_participants")) return 0;
+    if (!writeGameCode(stub, code, sizeof code) || !writeGameCodeRaw(at, &branch, 4)) {
         writeLogError("site_failed", "site=new_world_init_participants reason=code_unwritable");
         return 0;
     }
@@ -777,9 +920,10 @@ static int installSite(CallSite site) {
         writeLog("site_skipped", "site=%s reason=not_on_this_build", info->name);
         return 0;
     }
+    unsigned char *hooked = macWholeHookTrampoline(info->targetRva);
     for (int i = 0; i < MAX_SITE_CALLS && info->rvas[i]; i++) {
-        unsigned char *call = gameBase + info->rvas[i];
-        if (blTarget(call) != gameBase + info->targetRva && bTarget(call) != gameBase + info->targetRva) {
+        unsigned char *call = gameBase + info->rvas[i], *to = blTarget(call) ? blTarget(call) : bTarget(call);
+        if (to != gameBase + info->targetRva && (!hooked || to != hooked)) {
             writeLog("site_skipped", "site=%s reason=not_the_expected_call address=%p", info->name, call);
             return 0;
         }

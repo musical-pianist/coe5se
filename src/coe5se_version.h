@@ -1,2 +1,2 @@
 #pragma once
-#define COE5SE_VERSION "3.10.1"
+#define COE5SE_VERSION "3.11.0"
