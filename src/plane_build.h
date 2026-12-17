@@ -161,7 +161,7 @@ static int genPlaneSquares(void) { return planeBuild.area.w * planeBuild.area.h;
 
 static int lGenRandom(lua_State *L) {
     int n;
-    if (!genInt(L, "coe5.gen.random", 1, "n", 0, INT_MAX, &n) || !genBuilding(L, "coe5.gen.random")) return 0;
+    if (!genInt(L, "coe5.gen.random", 1, "limit", 0, INT_MAX, &n) || !genBuilding(L, "coe5.gen.random")) return 0;
     lua_pushinteger(L, GAME_FN(int (*)(int), RVA_RANDOM)(n));
     return 1;
 }
@@ -387,18 +387,26 @@ static int lGenSpreadTerrain(lua_State *L) {
     return 1;
 }
 
+// @platform-split spec_blob: the Mac function has no unused argument, so hotOnly is its ninth.
 static int lGenSpecBlob(lua_State *L) {
-    int x, y, wx, wy, n, t1, t2, a = 0, b = 0, c = 0;
+    int x, y, eastWestChance, northSouthChance, squares, terrain1, terrain2, squareFlags = 0, unused = 0, hotOnly = 0;
     const char *call = "coe5.gen.specBlob";
-    if (!genSquare(L, call, 1, &x, &y) || !genInt(L, call, 3, "wx", 0, 100000, &wx) || !genInt(L, call, 4, "wy", 0, 100000, &wy) ||
-        !genInt(L, call, 5, "n", 1, genPlaneSquares(), &n) || !genTerrain(L, call, 6, &t1) || !genTerrain(L, call, 7, &t2) ||
-        (!lua_isnoneornil(L, 8) && !genInt(L, call, 8, "a", INT_MIN, INT_MAX, &a)) ||
-        (!lua_isnoneornil(L, 9) && !genInt(L, call, 9, "b", INT_MIN, INT_MAX, &b)) ||
-        (!lua_isnoneornil(L, 10) && !genInt(L, call, 10, "c", INT_MIN, INT_MAX, &c)))
+    if (!genSquare(L, call, 1, &x, &y) || !genInt(L, call, 3, "eastWestChance", 0, 100000, &eastWestChance) ||
+        !genInt(L, call, 4, "northSouthChance", 0, 100000, &northSouthChance) || !genInt(L, call, 5, "squares", 1, genPlaneSquares(), &squares) ||
+        !genTerrain(L, call, 6, &terrain1) || !genTerrain(L, call, 7, &terrain2) ||
+        (!lua_isnoneornil(L, 8) && !genInt(L, call, 8, "squareFlags", INT_MIN, INT_MAX, &squareFlags)) ||
+        (!lua_isnoneornil(L, 9) && !genInt(L, call, 9, "unused", INT_MIN, INT_MAX, &unused)) ||
+        (!lua_isnoneornil(L, 10) && !genInt(L, call, 10, "hotOnly", INT_MIN, INT_MAX, &hotOnly)))
         return 0;
     SquareGuard g;
-    guardSquares(&g, x - n, y - n, x + n + 1, y + n + 1);
-    GAME_FN(void (*)(int, int, int, int, int, int, int, int, int, int), RVA_MAPGEN_SPEC_BLOB)(x, y, wx, wy, n, t1, t2, a, b, c);
+    guardSquares(&g, x - squares, y - squares, x + squares + 1, y + squares + 1);
+#ifdef __APPLE__
+    GAME_FN(void (*)(int, int, int, int, int, int, int, int, int), RVA_MAPGEN_SPEC_BLOB)
+    (x, y, eastWestChance, northSouthChance, squares, terrain1, terrain2, squareFlags, hotOnly);
+#else
+    GAME_FN(void (*)(int, int, int, int, int, int, int, int, int, int), RVA_MAPGEN_SPEC_BLOB)
+    (x, y, eastWestChance, northSouthChance, squares, terrain1, terrain2, squareFlags, unused, hotOnly);
+#endif
     unguardSquares(&g);
     return 0;
 }
@@ -459,15 +467,15 @@ static int lGenRandomMarkedSquare(lua_State *L) {
 
 #define TERRAIN_BLOB_STEPS 25
 static int lGenTerrainBlob(lua_State *L) {
-    int terrain, x, y, n, onto, maxDist;
+    int terrain, x, y, walks, onto, maxDist;
     const char *call = "coe5.gen.terrainBlob";
-    if (!genTerrain(L, call, 1, &terrain) || !genSquare(L, call, 2, &x, &y) || !genInt(L, call, 4, "n", 1, genPlaneSquares(), &n) ||
-        !genInt(L, call, 5, "onto", -1, G32(RVA_LAST_TERRAIN), &onto) || !genInt(L, call, 6, "max_dist", 0, MAP_COLUMNS_MAX, &maxDist))
+    if (!genTerrain(L, call, 1, &terrain) || !genSquare(L, call, 2, &x, &y) || !genInt(L, call, 4, "walks", 1, genPlaneSquares(), &walks) ||
+        !genInt(L, call, 5, "onto", -1, G32(RVA_LAST_TERRAIN), &onto) || !genInt(L, call, 6, "maxDistance", 0, MAP_COLUMNS_MAX, &maxDist))
         return 0;
     int reach = (maxDist < TERRAIN_BLOB_STEPS ? maxDist : TERRAIN_BLOB_STEPS) + 1;
     SquareGuard g;
     guardSquares(&g, x - reach, y - reach, x + reach + 1, y + reach + 1);
-    int laid = GAME_FN(int (*)(int, int, int, int, int, int), RVA_GEN_TERRAIN_BLOB)(terrain, x, y, n, onto, maxDist);
+    int laid = GAME_FN(int (*)(int, int, int, int, int, int), RVA_GEN_TERRAIN_BLOB)(terrain, x, y, walks, onto, maxDist);
     unguardSquares(&g);
     lua_pushinteger(L, laid);
     return 1;
@@ -562,7 +570,7 @@ static int genPortal(lua_State *L, const char *call, int pick) {
         refuseLuaCall(genMod(L), call, "no_plane", "x=%lld y=%lld", (long long)x2, (long long)y2);
         return 0;
     }
-    if (!pick && !genInt(L, call, 6, "n", 1, SHRT_MAX, &n)) return 0;
+    if (!pick && !genInt(L, call, 6, "portal", 1, SHRT_MAX, &n)) return 0;
     if (pick) n = newPortalNumber();
     setPortalPair(x1, y1, (int)x2, (int)y2, twoway, n);
     lua_pushinteger(L, n);

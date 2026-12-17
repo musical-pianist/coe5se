@@ -255,6 +255,10 @@ typedef struct AiRecruitCalls {
     void (*buyTroops)(int player, int offer, int x, int y);
     int (*buyCommander)(int player, int offer, int x, int y);
     void (*makeSpawnbooster)(int commander);
+    int (*canEquip)(int unit, int item, int any);
+    int (*itemValue)(int unit, int item);
+    void (*payCostAt)(int player, int type, int amount, int x, int y);
+    int (*giveItem)(int unit, int item);
 } AiRecruitCalls;
 static AiRecruitCalls aiRecruitCalls;
 
@@ -491,7 +495,42 @@ static const AiRecruitCalls *aiRecruitGame(void) {
         aiRecruitCalls.makeSpawnbooster = GAME_FN(void (*)(int), RVA_AI_MAKE_SPAWNBOOSTER);
     }
 #endif
+    if (!aiRecruitCalls.giveItem) {
+        aiRecruitCalls.canEquip = GAME_FN(int (*)(int, int, int), RVA_CAN_EQUIP_ITEM);
+        aiRecruitCalls.itemValue = GAME_FN(int (*)(int, int), RVA_AI_ITEM_VALUE);
+        aiRecruitCalls.payCostAt = GAME_FN(void (*)(int, int, int, int, int), RVA_PAY_RESOURCE_AT);
+        aiRecruitCalls.giveItem = GAME_FN(int (*)(int, int), RVA_GIVE_ITEM_AND_ENFORCE);
+    }
     return aiRecruitCalls.offerAvailable ? &aiRecruitCalls : NULL;
+}
+
+// ---- Buying a magic item for sale ----------------------------------------------------------------
+
+static int canReceiveShopItem(const AiRecruitCalls *g, int player, int unit, int item, int x, int y) {
+    if (unit < 0 || unit > G32(RVA_UNIT_COUNT) || unit >= UNIT_TABLE_MAX) return 0;
+    if (item < 0 || item >= tableRecords(TABLE_ITEM)) return 0;
+    size_t rec = (size_t)unit * UNIT_SIZE;
+    return (short)G16(RVA_UNIT_PLAYER + rec) == player && (short)G16(RVA_UNIT_HP + rec) > 0 && G32(RVA_UNIT_X + rec) == x &&
+           G32(RVA_UNIT_X + rec + 4) == y && g->canEquip(unit, item, 0) >= 0;
+}
+
+static int bestShopItemReceiver(const AiRecruitCalls *g, int player, int item, int x, int y) {
+    int best = -1, bestValue = 0, bestCommands = 0;
+    for (int u = 0, last = G32(RVA_UNIT_COUNT); u <= last && u < UNIT_TABLE_MAX; u++) {
+        if (!canReceiveShopItem(g, player, u, item, x, y)) continue;
+        int value = g->itemValue(u, item), commands = unitCommanderIndex(u) >= 0;
+        if (best < 0 || value > bestValue || (value == bestValue && commands > bestCommands)) best = u, bestValue = value, bestCommands = commands;
+    }
+    return best;
+}
+
+static int buyShopItem(const AiRecruitCalls *g, int player, int offer, int item, int receiver, int x, int y) {
+    int costs[SHOP_COST_COUNT];
+    memcpy(costs, playerSlotAddress(RVA_SHOP_COSTS + (size_t)offer * SHOP_COST_COUNT * 4, player, PLAYER_BLOCK_SIZE), sizeof costs);
+    for (int i = 0; i < SHOP_COST_COUNT; i++) g->payCostAt(player, i, -costs[i], x, y);
+    if (!canReceiveShopItem(g, player, receiver, item, x, y)) receiver = bestShopItemReceiver(g, player, item, x, y);
+    if (receiver >= 0) g->giveItem(receiver, item);
+    return receiver;
 }
 
 #define SHOP_SQUARES_MAX 100
@@ -548,8 +587,17 @@ static void setOfferCosts(lua_State *L, const int *costs) {
     lua_setfield(L, -2, "costs");
 }
 
+static void setOfferItem(lua_State *L, int item, const char *name) {
+    setIntField(L, "item", item);
+    pushRecordText(L, name, ITEM_NAME_SIZE);
+    lua_setfield(L, -2, "name");
+    setIntField(L, "moves", 0);
+    setIntField(L, "spellLevel", 0);
+}
+
 static int lShopOffers(lua_State *L) {
     lua_Integer player = luaCheckPlayer(L, 1);
+    int withItems = lua_toboolean(L, 2);
     lua_createtable(L, 0, 0);
     if (player < 0 || player >= playerSlotCount()) {
         LuaScript *s = luaScriptOf(L);
@@ -559,16 +607,19 @@ static int lShopOffers(lua_State *L) {
     int last = PSLOT32(RVA_SHOP_LAST, player, PLAYER_BLOCK_SIZE), n = 0;
     for (int i = 0; i <= last && i < SHOP_OFFERS_MAX; i++) {
         int count = PSLOT32(RVA_SHOP_OFFER_COUNTS + (size_t)i * 4, player, PLAYER_BLOCK_SIZE);
-        if (count <= 0) continue;
-        int monster = PSLOT32(RVA_SHOP_OFFERS + (size_t)i * 4, player, PLAYER_BLOCK_SIZE);
+        int forSale = count == -1;
+        if (count <= 0 && !(forSale && withItems)) continue;
+        int sold = PSLOT32(RVA_SHOP_OFFERS + (size_t)i * 4, player, PLAYER_BLOCK_SIZE);
+        const char *item = forSale && sold >= 0 && sold < tableRecords(TABLE_ITEM) ? (const char *)(tableAddress(TABLE_ITEM) + (size_t)sold * ITEM_SIZE) : NULL;
         int flags = PSLOT32(RVA_SHOP_OFFER_FLAGS + (size_t)i * 4, player, PLAYER_BLOCK_SIZE);
         const int *costs = (const int *)playerSlotAddress(RVA_SHOP_COSTS + (size_t)i * SHOP_COST_COUNT * 4, player, PLAYER_BLOCK_SIZE);
         const char *named = (const char *)playerSlotAddress(RVA_SHOP_OFFER_NAMES + (size_t)i * SHOP_OFFER_TEXT_SIZE, player, PLAYER_BLOCK_SIZE);
         const char *limiter = (const char *)playerSlotAddress(RVA_SHOP_OFFER_LIMITS + (size_t)i * SHOP_OFFER_TEXT_SIZE, player, PLAYER_BLOCK_SIZE);
-        if (!monsterRecord(monster)) continue;
+        if (forSale ? !item || !*item : !monsterRecord(sold)) continue;
         lua_createtable(L, 0, 16);
         setIntField(L, "offer", i);
-        setOfferMonster(L, monster, (const char *)monsterRecord(monster));
+        if (forSale) setOfferItem(L, sold, item);
+        else setOfferMonster(L, sold, (const char *)monsterRecord(sold));
         setIntField(L, "count", count);
         setBoolField(L, "commander", named[0] != 0);
         setOfferCosts(L, costs);
@@ -650,13 +701,13 @@ static const char *aiOfferSquareRefusal(const AiRecruitCalls *g, int player, int
     int count = PSLOT32(RVA_SHOP_OFFER_COUNTS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE);
     int flags = PSLOT32(RVA_SHOP_OFFER_FLAGS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE);
     int monster = PSLOT32(RVA_SHOP_OFFERS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE);
-    if (count < 0) return "item";
-    if (count == 0) return "sold_out";
+    if (count == 0 || count < -1) return "sold_out";
     if (flags & SHOP_FLAG_AI_NEVER) return "not_for_ai";
     int available = g->offerAvailable(player, offer, x, y);
     if (!(available > 1 || (available > 0 && (flags & SHOP_FLAG_AI_IMPORTANT))))
         return available == -1 ? "cannot_pay" : available == 1 ? "too_few_to_upgrade" : "not_here";
     if (G32(RVA_SQUARE_FLAGS + ((size_t)x * MAP_COLUMN_SQUARES + (size_t)y) * SQUARE_SIZE) & SQUARE_FLAG_RECRUITED) return "square_used";
+    if (count == -1) return bestShopItemReceiver(g, player, monster, x, y) < 0 ? "no_receiver" : NULL;
     for (int level = 1; level <= 3; level++) {
         int power = monsterAbility(monster, MONSTER_ABILITY_AIPOWCOM1 + level - 1);
         if (power > 0 && g->squareAbilityTotal(player, x, y, power, 0) < level) return "aipowcom";
@@ -711,11 +762,11 @@ static int lAiActions(lua_State *L) {
         lua_setfield(L, -2, "call");
         if (x->call == AI_ACTION_BUY) {
             setIntField(L, "offer", x->a);
-            setIntField(L, "monster", x->b);
+            setIntField(L, x->c == -1 ? "item" : "monster", x->b);
             setIntField(L, "count", x->c);
             setIntField(L, "x", x->d);
             setIntField(L, "y", x->e);
-            if (x->f >= 0) setIntField(L, "commander", x->f);
+            if (x->f >= 0) setIntField(L, x->c == -1 ? "receiver" : "commander", x->f);
         } else {
             setIntField(L, "commander", x->a);
             setIntField(L, "ritual", x->b);
@@ -769,6 +820,8 @@ static int aiBuyHumanTurn(int *x, int *y, AiBuySquareRule *rule, AiBuyAfter *aft
 static int lAiBuyOffer(lua_State *L) {
     lua_Integer player = luaCheckPlayer(L, 1), offer = luaL_checkinteger(L, 2);
     lua_Integer x = luaL_checkinteger(L, 3), y = luaL_checkinteger(L, 4);
+    int named = !lua_isnoneornil(L, 5);
+    lua_Integer receiver = named ? luaL_checkinteger(L, 5) : -1;
     LuaScript *s = luaScriptOf(L);
     const char *mod = s ? s->mod : "?";
     int inRange = player >= 0 && player < playerSlotCount();
@@ -791,9 +844,20 @@ static int lAiBuyOffer(lua_State *L) {
         for (int i = 0; i < found && !mine; i++) mine = xs[i] == x && ys[i] == y;
         reason = mine ? aiOfferSquareRefusal(g, (int)player, (int)offer, (int)x, (int)y) : "not_recruit_square";
     }
+    int forSale = !reason && PSLOT32(RVA_SHOP_OFFER_COUNTS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE) == -1;
+    int item = forSale ? PSLOT32(RVA_SHOP_OFFERS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE) : -1;
+    if (!reason && named) {
+        if (!forSale) reason = "not_item";
+        else if (receiver < 0 || receiver >= UNIT_TABLE_MAX || !canReceiveShopItem(g, (int)player, (int)receiver, item, (int)x, (int)y))
+            reason = "bad_receiver";
+    }
     if (reason) {
-        refuseLuaCall(mod, "coe5.aiBuyOffer", reason, "player=%lld offer=%lld x=%lld y=%lld", (long long)player, (long long)offer,
-                      (long long)x, (long long)y);
+        if (named)
+            refuseLuaCall(mod, "coe5.aiBuyOffer", reason, "player=%lld offer=%lld x=%lld y=%lld receiver=%lld", (long long)player,
+                          (long long)offer, (long long)x, (long long)y, (long long)receiver);
+        else
+            refuseLuaCall(mod, "coe5.aiBuyOffer", reason, "player=%lld offer=%lld x=%lld y=%lld", (long long)player, (long long)offer,
+                          (long long)x, (long long)y);
         lua_pushboolean(L, 0);
         lua_pushstring(L, reason);
         return 2;
@@ -803,17 +867,26 @@ static int lAiBuyOffer(lua_State *L) {
     int count = PSLOT32(RVA_SHOP_OFFER_COUNTS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE);
     int commander = *(const char *)playerSlotAddress(RVA_SHOP_OFFER_NAMES + (size_t)offer * SHOP_OFFER_TEXT_SIZE, player, PLAYER_BLOCK_SIZE) != 0;
     int goldBefore = PSLOT32(RVA_PLAYER_INTS, player, PLAYER_BLOCK_SIZE), made = -1;
-    if (commander) {
+    if (forSale) {
+        made = buyShopItem(g, (int)player, (int)offer, item, (int)receiver, (int)x, (int)y);
+    } else if (commander) {
         made = g->buyCommander((int)player, (int)offer, (int)x, (int)y);
         g->makeSpawnbooster(made);
     } else {
         g->buyTroops((int)player, (int)offer, (int)x, (int)y);
     }
     size_t square = ((size_t)x * MAP_COLUMN_SQUARES + (size_t)y) * SQUARE_SIZE;
-    if (!(flags & SHOP_FLAG_EXTRA)) G32(RVA_SQUARE_FLAGS + square) |= SQUARE_FLAG_RECRUITED;
-    if (flags & SHOP_FLAG_ONCE) PSLOT32(RVA_SHOP_OFFER_COUNTS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE) = 0;
+    if (!forSale && !(flags & SHOP_FLAG_EXTRA)) G32(RVA_SQUARE_FLAGS + square) |= SQUARE_FLAG_RECRUITED;
+    if (forSale ? made >= 0 : flags & SHOP_FLAG_ONCE) PSLOT32(RVA_SHOP_OFFER_COUNTS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE) = 0;
     if (humanTurn && humanAfter) humanAfter((int)player, (int)x, (int)y);
-    noteAiAction((int)player, mod, AI_ACTION_BUY, (int)offer, monster, count, (int)x, (int)y, commander ? made : -1);
+    noteAiAction((int)player, mod, AI_ACTION_BUY, (int)offer, monster, count, (int)x, (int)y, commander || forSale ? made : -1);
+    if (forSale) {
+        writeLog("ai_offer_bought", "mod=%s player=%lld offer=%lld item=%d receiver=%d x=%lld y=%lld gold_before=%d gold_after=%d flags=0x%x", mod,
+                 (long long)player, (long long)offer, item, made, (long long)x, (long long)y, goldBefore,
+                 PSLOT32(RVA_PLAYER_INTS, player, PLAYER_BLOCK_SIZE), flags);
+        lua_pushboolean(L, made >= 0);
+        return 1;
+    }
     writeLog("ai_offer_bought", "mod=%s player=%lld offer=%lld monster=%d count=%d commander=%d new_commander=%d x=%lld y=%lld "
              "gold_before=%d gold_after=%d flags=0x%x", mod, (long long)player, (long long)offer, monster, count, commander, made,
              (long long)x, (long long)y, goldBefore, PSLOT32(RVA_PLAYER_INTS, player, PLAYER_BLOCK_SIZE), flags);

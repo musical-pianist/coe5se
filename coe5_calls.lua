@@ -24,7 +24,7 @@
 ---@field label string cut to 63 characters (logged as api_cut)
 ---@field tooltip? string the hover text, cut to 255 characters
 ---@field icon? integer a small icon, 0 to 180 (the panel's icons: 0x75 Sentry to 0x85 Continue Moving), drawn left of the label as the game's lines have theirs; left out, none
----@field color? number[] the label's colour, {r, g, b} or {r, g, b, alpha}, each 0 to 1 (alpha 1 when left out); left out, the game's text colour (white). Any other count of parts, or a part outside 0 to 1, refuses the line (bad_color)
+---@field color? number[] the label's colour, {red, green, blue} or {red, green, blue, alpha}, each 0 to 1 (alpha 1 when left out); left out, the game's text colour (white). Any other count of parts, or a part outside 0 to 1, refuses the line (bad_color)
 ---@field visible? fun(): boolean Shows the line while it returns true, checked every frame with the commander selected (coe5.get("selectedCommander")). In Lua, 0 counts as true: return a boolean.
 ---@field onClick fun() runs when the line is clicked, with that commander still selected
 
@@ -70,7 +70,7 @@
 ---@class coe5.Faction
 ---@field name string 1 to 31 characters, unlike every other faction's and the vanilla factions' names
 ---@field like? "Independents"|"Special Monsters"|"Horrors"|"Hades"|"Inferno"|"Celestial"|"Empire"|"Kingdom" the vanilla faction whose rules it takes; Independents when left out
----@field color? number[] {r, g, b}, each 0 to 1; the preset's colour when left out
+---@field color? number[] {red, green, blue}, each 0 to 1; the preset's colour when left out
 ---@field home? string its home plane's name, a game plane's or a mod's (a name no plane has is logged once every script has declared its planes, lua_refused reason=unknown_plane field=home, and is no home)
 ---@field active? "always"|"never"|integer when it is active, for its `owncitadel` spawns and its wanderers' gate: always, never, or once that many portals are open on its home (1 to 1000)
 ---@field populate? boolean whether its home's population is owned by the faction
@@ -186,24 +186,25 @@
 ---class's list). The fields marked shop or class come only from that one.
 ---@class coe5.Offer
 ---@field offer integer shop: the offer's number, for coe5.recruitSquares and coe5.aiBuyOffer
----@field monster? integer the monster (monsterName takes it); class: nil for a name no monster has
----@field name string the monster's name
----@field count integer units it buys; class: -1 for a commander (addcomrec)
+---@field monster? integer the monster (monsterName takes it); shop: nil for a magic item; class: nil for a name no monster has
+---@field item? integer shop: the magic item (itemName takes it) when withItems is true; nil for a unit offer
+---@field name string the monster's or magic item's name
+---@field count integer units it buys; shop: -1 for a magic item; class: -1 for a commander (addcomrec)
 ---@field commander boolean the unit comes as a commander
 ---@field costs table<integer, integer> cost by type 0-18 (incomeName's order: 0 gold, 1 iron, ...)
 ---@field gold integer costs[0]; shop: rolled with the die when the offer came
 ---@field iron integer costs[1]
 ---@field goldDie? integer class: the open-ended die added to gold each time the offer comes
 ---@field chance? integer class: percent a month (before temples, libraries, the AI level, and the flags below)
----@field flags integer the offer's flag bits: 1 chance not 100, 4 mercenary or commander, 0x8 nogathererrec, 0x20 templerec, 0x40 libraryrec, 0x80 and 0x100 priestrec 2 and 3, 0x200 the AI's first turns, 0x400 to 0x10000 a terrain group (0x1000 to 0x8000 the gem locations), 0x20000 and towers (towerrec), 0x40000 atavirec, 0x80000 humanrec
+---@field flags integer the offer's flag bits: 1 chance not 100, 2 the game's AI tries it first, 4 mercenary or commander, 0x8 nogathererrec, 0x20 templerec, 0x40 libraryrec, 0x80 and 0x100 priestrec 2 and 3, 0x200 the AI's first turns, 0x400 to 0x10000 a terrain group (0x1000 to 0x8000 the gem locations), 0x20000 and towers (towerrec), 0x40000 atavirec, 0x80000 humanrec
 ---@field oncePerOffer? boolean shop: bought once, then gone
 ---@field extra? boolean shop: a buy leaves the square's recruitment for the turn unused (mercenaries, commanders)
----@field aiNever? boolean shop: the game's AI never buys it, and coe5.aiBuyOffer refuses it
+---@field aiNever? boolean shop: the game's AI never buys it, and coe5.aiBuyOffer refuses it; false on the vanilla magic item (the game's AI by itself can pay for it and get nothing, so buy it before next)
 ---@field terrain integer the terrain it is recruited on (recterr), -1 or 0 for any; class: a record with a terrain group bit in flags gets its place from that bit, not from this -1
 ---@field limiter? string shop: its "=" limiter ("=Soulless": it upgrades those units)
 ---@field limiters? string[] class: its reclimiter lines ("-Baron", "+Goblin Chieftain", "=Soulless")
----@field moves integer the monster's action points a turn: 4 fast, 2 slow, else 3
----@field spellLevel integer the highest level of the monster's spell attacks, 0 for none (a caster's measure)
+---@field moves integer the monster's action points a turn: 4 fast, 2 slow, else 3; 0 for a magic item
+---@field spellLevel integer the highest level of the monster's spell attacks, 0 for none or a magic item (a caster's measure)
 
 -- ---- Core API ---------------------------------------------------------------------------------
 
@@ -681,13 +682,17 @@ function coe5.releaseFollower(unit) end
 ---@return boolean ok true when the unit follows the commander now
 function coe5.transferFollower(unit, commander) end
 
----A player's recruitment offers this turn, those with units to buy, in the shop's order: what
----Recruit lists, the other citadels' terrain-bound offers included. A magic item for sale and an
----offer already bought (once per offer) are left out. Refused (lua_refused reason=bad_player, an
----empty list) for a player outside 0-31.
+---A player's recruitment offers this turn, in the shop's order: what Recruit lists, the other
+---citadels' terrain-bound offers included. By default only unit offers are listed; with `withItems`
+---true, magic items for sale ("Magic Item for Sale") appear too, in their shop order among the
+---units. An item entry has `item` and no `monster`, and a unit entry has `monster` and no `item`.
+---Pass an item's `offer` to coe5.recruitSquares and coe5.aiBuyOffer to find where it can be bought
+---and buy it. Offers already bought (once per offer), items included, are left out. Refused
+---(lua_refused reason=bad_player, an empty list) for a player outside 0-31.
 ---@param player integer|string a player number (0-31, a mod's faction 32-47) or a faction's name (coe5.factionPlayer's names)
+---@param withItems? boolean true to include magic items for sale; left out, nil or false lists unit offers only
 ---@return coe5.Offer[] offers
-function coe5.shopOffers(player) end
+function coe5.shopOffers(player, withItems) end
 
 ---A class's recruitment list (addunitrec, addmercrec, addcomrec, in its order): every offer the
 ---class can get, before the month's chance rolls. The standard troops of stdtroops aren't in it
@@ -791,50 +796,63 @@ function coe5.replaceBuiltinOffer(id, row) end
 ---The squares where the game's AI recruiting can buy for the player: its citadels (squares
 ---whose terrain is a citadel for its class), by y then x, at most 100, each {x, y, used}, used true
 ---when the square's recruitment is used this turn. With an offer (coe5.Offer.offer), only the
----squares where coe5.aiBuyOffer would buy it now. Refused (lua_refused, an empty list):
----reason=bad_player, bad_offer (past the player's last offer), windows_only on Mac.
+---squares where coe5.aiBuyOffer would buy it now (for a magic item, squares that also have a unit
+---there able to receive it). Refused (lua_refused, an empty list):
+---reason=bad_player, bad_offer (past the player's last offer).
 ---@param player integer|string a player number (0-31, a mod's faction 32-47) or a faction's name (coe5.factionPlayer's names)
 ---@param offer? integer
 ---@return {x: integer, y: integer, used: boolean}[] squares
 function coe5.recruitSquares(player, offer) end
 
----Buys one of an AI player's offers on square (x, y) the way the game's recruiting step does:
----the same purchase (the units, or a commander, made there and every cost paid), then an offer that
----isn't extra uses the square's recruitment for the turn and a once-per-offer offer is gone. Only
----inside a wrap of AI_RECRUIT, for the player recruiting. The game's square rules hold: the
----offer must be buyable there (its terrain, costs, limiter), the square one of the player's
----recruit squares, unused this turn, and the monster's .c5m AI words met (aipowcom1-3, aimaxshop,
----aihold, a ship by the sea). Refused (lua_refused) and false: reason=outside_ai_recruit,
----bad_player, other_player, not_ai, bad_offer, off_map, not_recruit_square, item, sold_out,
----not_for_ai, cannot_pay, too_few_to_upgrade, not_here, square_used, aipowcom, aimaxshop, no_sea,
----aihold; windows_only on Mac; the second result is that reason word. False alone: a commander
----offer the game's buy couldn't make (no free commander, or no unit to upgrade), with the square
----and the offer used all the same, as the game's step leaves them. Each buy logs
----ai_offer_bought with the gold before and after.
+---Buys one of an AI player's offers on square (x, y). A unit offer runs the game's recruiting buy
+---(units or commander made, costs paid; non-extra uses the square's recruitment, once-per-offer
+---is gone). A magic item buys as on the Recruit screen (costs paid, a unit there gets it; always
+---gone and never uses the square's recruitment, whatever its extra or oncePerOffer). Buy items
+---before a troop offer on that square (used squares are refused) and before next, since the
+---game's AI by itself can pay for one and get nothing. Only inside a wrap of AI_RECRUIT, for
+---the player recruiting. The square must be one of the player's recruit squares, unused this
+---turn, and pass the offer's check (terrain, costs, limiter). For a unit offer, the monster's
+---.c5m AI words hold too (aipowcom1-3, aimaxshop, aihold, a ship by the sea); for a magic item
+---they don't apply, and a living unit of the player on (x, y), commander or non-commander, must
+---have a free place for that kind of item (the Recruit screen's check). Pass `receiver` to pick
+---that unit; left out or nil, the item goes to the unit there the AI values it most for
+---(coe5.aiItemValue, as when it hands items around on a square; a commander on a tie). Refused
+---(lua_refused) and false: reason=outside_ai_recruit, bad_player, other_player, not_ai,
+---bad_offer, off_map, not_recruit_square, sold_out, not_for_ai, cannot_pay, too_few_to_upgrade,
+---not_here, square_used, aipowcom, aimaxshop, no_sea, aihold, no_receiver, bad_receiver,
+---not_item; the second result is that reason word. False alone: a commander
+---offer the game's buy couldn't make (no free commander, or no unit to upgrade, with the square
+---and the offer used all the same), or a mod's magic item offer whose price took expendable
+---units and used up every unit able to receive it (price paid, offer stays, as on the Recruit
+---screen). Each buy logs ai_offer_bought with the gold before and after (item= and receiver=
+---for a magic item in place of the monster fields).
 ---@param player integer|string a player number (0-31, a mod's faction 32-47) or a faction's name (coe5.factionPlayer's names), the player of the AI_RECRUIT call
 ---@param offer integer coe5.Offer.offer
 ---@param x integer
 ---@param y integer
+---@param receiver? integer magic items only: the unit on (x, y) that gets the item; left out or nil, the unit there the AI values it most for (coe5.aiItemValue, commander on a tie)
 ---@return boolean bought
 ---@return string? reason the lua_refused reason when refused
-function coe5.aiBuyOffer(player, offer, x, y) end
+function coe5.aiBuyOffer(player, offer, x, y, receiver) end
 
 ---The buys and ritual plans scripts made for `player` this turn, in order, each with the mod that
----made it: a call "aiBuyOffer" (each buy) with offer, monster, count, x, y and commander (the new
----commander; nil for troops), and "planRitual" or "scrapRitualPlan" with commander and ritual. The
----list starts again with the first call of a new turn; it holds 64 a turn, and the second result
----counts the ones past that. It only reads: no call changes. Empty for a player with no call this
----turn.
+---made it: a call "aiBuyOffer" (each buy) with offer, count, x and y, plus monster and commander
+---(the new commander; nil for troops) for a unit buy, or item and receiver (the unit that got it,
+---count -1, no monster or commander) for a magic item buy; and "planRitual" or "scrapRitualPlan"
+---with commander and ritual. The list starts again with the first call of a new turn; it holds 64
+---a turn, and the second result counts the ones past that. It only reads: no call changes. Empty
+---for a player with no call this turn.
 ---@param player integer|string
----@return {mod: string, call: string, offer?: integer, monster?: integer, count?: integer, x?: integer, y?: integer, commander?: integer, ritual?: integer}[] actions
+---@return {mod: string, call: string, offer?: integer, monster?: integer, item?: integer, count?: integer, x?: integer, y?: integer, commander?: integer, receiver?: integer, ritual?: integer}[] actions
 ---@return integer cut
 function coe5.aiActions(player) end
 -- On a played AI's Recruit screen: inside a RECRUIT_WAIT wrap, when the screen is the active
--- player's and that player is human, coe5.aiBuyOffer also buys for that player, at the screen's
--- selected square only (else not_screen_square), through the game's AI buy, with the Recruit
--- screen's checks in place of the AI's rules (square_used, not_enough_gold, not_enough_iron,
--- not_enough_units, cannot_pay, wrong_plane, no_upgrade_units, sold_out, not_here, not_possible,
--- item, too_few_to_upgrade). Windows only.
+-- player's and that player is human, coe5.aiBuyOffer also buys for that player (units and magic
+-- items, with optional receiver), at the screen's selected square only (else not_screen_square),
+-- with the Recruit screen's checks in place of the AI's rules (square_used, not_enough_gold,
+-- not_enough_iron, not_enough_units, cannot_pay, wrong_plane, no_upgrade_units, sold_out,
+-- not_here, not_possible, no_receiver, too_few_to_upgrade; plus bad_receiver and not_item).
+-- Windows only.
 
 ---The game's AI moves for `player` in its turn, from where the player left its commanders: the
 ---way Play as AI hands a played AI back to the game. Only in a HUMAN_TURN `after` observer for that
@@ -1341,9 +1359,9 @@ function coe5.itemAbility(item, ability) end
 ---The value of an item's nth copy of an ability, from 0.
 ---@param item integer an item
 ---@param ability integer|string an ability's word or id
----@param n integer integer
+---@param index integer 0 for the first
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.itemAbilityNth(item, ability, n) end
+function coe5.itemAbilityNth(item, ability, index) end
 
 ---A player's commanders; a freeOnly other than 0 counts only those following no one.
 ---@param player integer a player slot
@@ -1617,11 +1635,11 @@ function coe5.isSpellAttack(attackType) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.findSpell(name) end
 
----A ritual by string: the nth of that name, from 0 (selectritual's number), -1 for none.
+---A ritual by string: the first of that name at offset 0, the next at 1 (selectritual's offset), -1 for none.
 ---@param name string a string
----@param n integer integer
+---@param offset integer 0 for the first
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.findRitual(name, n) end
+function coe5.findRitual(name, offset) end
 
 ---A random ritual of a school and level.
 ---@param ritpow integer integer
@@ -1862,12 +1880,12 @@ function coe5.toggleAutoRecruit(player, x, y, monster) end
 function coe5.unitsTurnToHades(x, y, monster, fromOwner) end
 
 ---Moves every active ritual effect on a square to another, as the game does when squares swap, and returns how many.
----@param x1 integer a square's x
----@param y1 integer a square's y
----@param x2 integer a square's x
----@param y2 integer a square's y
+---@param fromX integer the x it moves from
+---@param fromY integer the y it moves from
+---@param toX integer the x it moves to
+---@param toY integer the y it moves to
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.moveEnchants(x1, y1, x2, y2) end
+function coe5.moveEnchants(fromX, fromY, toX, toY) end
 
 ---Swaps the units on two squares; the squares stay as they are.
 ---On Mac true, since its function there returns nothing.
@@ -1879,12 +1897,12 @@ function coe5.moveEnchants(x1, y1, x2, y2) end
 function coe5.swapLocations(x1, y1, x2, y2) end
 
 ---Moves a square's gems to another square, which leaves the first with none.
----@param x1 integer a square's x
----@param y1 integer a square's y
----@param x2 integer a square's x
----@param y2 integer a square's y
+---@param fromX integer the x it moves from
+---@param fromY integer the y it moves from
+---@param toX integer the x it moves to
+---@param toY integer the y it moves to
 ---@return boolean|nil result nil when refused (lua_refused)
-function coe5.moveGems(x1, y1, x2, y2) end
+function coe5.moveGems(fromX, fromY, toX, toY) end
 
 ---Whether a player has a living commander; the game removes a player without one.
 ---@param player integer a player slot
@@ -2030,12 +2048,12 @@ function coe5.squareEffectiveTemperature(x, y) end
 function coe5.swapSquares(x1, y1, x2, y2) end
 
 ---Moves every living unit on a square to another.
----@param x1 integer a square's x
----@param y1 integer a square's y
----@param x2 integer a square's x
----@param y2 integer a square's y
+---@param fromX integer the x it moves from
+---@param fromY integer the y it moves from
+---@param toX integer the x it moves to
+---@param toY integer the y it moves to
 ---@return boolean|nil result nil when refused (lua_refused)
-function coe5.teleportSquare(x1, y1, x2, y2) end
+function coe5.teleportSquare(fromX, fromY, toX, toY) end
 
 ---Whether a unit may stand on land, as the drown check tests it.
 ---@param unit integer a living unit
@@ -2124,13 +2142,13 @@ function coe5.aiCountAllyTargetsNear(player, x, y, commander, range) end
 function coe5.aiUpdateBattleStrengthMemory(player) end
 
 
----Makes n of a player's units on a square guards, which never leave it.
+---Makes count of a player's units on a square guards, which never leave it.
 ---@param player integer a player slot
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param n integer integer
+---@param count integer how many units
 ---@return boolean|nil result nil when refused (lua_refused)
-function coe5.aiMakeGuardsAt(player, x, y, n) end
+function coe5.aiMakeGuardsAt(player, x, y, count) end
 
 ---Leaves one guard on each seen square the AI player holds with an army, as its turn does after its moves.
 ---@param player integer a player slot
@@ -2824,9 +2842,9 @@ function coe5.findAfflictedUnitAt(player, x, y, monster, stateFlags, traitFlags)
 ---The nth value of an ability in a class, from 0; 0 for none.
 ---@param class integer a class
 ---@param ability integer|string an ability's word or id
----@param n integer integer
+---@param index integer 0 for the first
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.classAbilityNth(class, ability, n) end
+function coe5.classAbilityNth(class, ability, index) end
 
 ---A side's units on a square, as the game sizes a battlefield.
 ---@param player integer a player slot
@@ -2914,7 +2932,7 @@ function coe5.planeIndex(name) end
 ---The player number of the faction with that name in this game: a mod's faction (a .c5se newfaction block),
 ---or a vanilla independent faction by its name ("Independents", "Special Monsters", "Horrors", "Hades",
 ---"Inferno", "Celestial", "Empire"); nil when there is none. Every call that takes a player takes it, and
----takes the name itself too (coe5.get("playerName", "Ash Court"), coe5.spawnUnit("Ash Court", m, x, y)), as .c5m
+---takes the name itself too (coe5.get("playerName", "Ash Court"), coe5.spawnUnit("Ash Court", monster, x, y)), as .c5m
 ---lines take the quoted name; a name no faction has is an error there. A mod's faction gets its number at each game's start, so ask in the game.
 ---@param name string
 ---@return integer|nil player
@@ -2939,12 +2957,12 @@ function coe5.addFaction(faction) end
 ---saved, so set it again from the mod's events. coe5.get("planeTint", plane) reads it back. Not in
 ---network games.
 ---@param plane integer|string
----@param r number 0 to 1
----@param g number 0 to 1
----@param b number 0 to 1
+---@param red number 0 to 1
+---@param green number 0 to 1
+---@param blue number 0 to 1
 ---@param strength number 0 to 1: how much of the colour covers the map (the Blood Sun's 0.15)
 ---@return boolean set false when refused (lua_refused reason=no_such_plane, out_of_range, hooks_not_installed)
-function coe5.setPlaneTint(plane, r, g, b, strength) end
+function coe5.setPlaneTint(plane, red, green, blue, strength) end
 
 ---Drops your tint on a plane: from the game's next tint update (each map screen, after each ritual)
 ---the plane has the game's tint again.
@@ -3124,53 +3142,53 @@ function coe5.addModCommand(name, handler) end
 ---map's event file, before CoE5SE or the game reads it, and returns nil to leave the line as it is, a
 ---new line to read in its place, or false (or "") to drop it. A new line is read as if the mod had
 ---written it, CoE5SE's words included, and goes on to the next alterCommand of the same command: they
----run in load order. A content line comes at the level the game reads its command (t.level: 2, or 1 for
+---run in load order. A content line comes at the level the game reads its command (line.level: 2, or 1 for
 ---icon, description, coeversion, modversion and modprio, or 4 for spr1, spr2, spr and sample); a line
----in an event only in an event pass (level 3), with t.event true, t.player, t.squareEvent, and t.x and
----t.y, the event's square (-1 in a squareevent). t.command is the command in lowercase (a trigger
----without its + or -, which is t.sign, 1 or -1), t.args the rest of the line, t.line the whole line,
----t.mod the mod's name (nil for a map's events). In a LAN game it runs for a content mod only.
+---in an event only in an event pass (level 3), with line.event true, line.player, line.squareEvent, and line.x and
+---line.y, the event's square (-1 in a squareevent). line.command is the command in lowercase (a trigger
+---without its + or -, which is line.sign, 1 or -1), line.args the rest of the line, line.line the whole line,
+---line.mod the mod's name (nil for a map's events). In a LAN game it runs for a content mod only.
 ---@param command string one of the game's commands, any case; a trigger with or without its sign
----@param fn fun(t: {command: string, args: string, line: string, mod: string|nil, level: integer, event: boolean|nil, sign: integer|nil, player: integer|nil, squareEvent: boolean|nil, x: integer|nil, y: integer|nil}): string|false|nil
+---@param fn fun(line: {command: string, args: string, line: string, mod: string|nil, level: integer, event: boolean|nil, sign: integer|nil, player: integer|nil, squareEvent: boolean|nil, x: integer|nil, y: integer|nil}): string|false|nil
 ---@return boolean added false when refused (lua_refused reason=not_in_commands_file, not_a_game_command, out_of_memory, script_stopped); a result that is not a string, false or nil is lua_refused reason=bad_result, once, and a new line over 49,999 bytes or with a line break is lua_refused reason=line_too_long or two_lines, and the line is read as it was
 function coe5.alterCommand(command, fn) end
 
 ---Answers one of the game's event triggers in place of the game, from your <ModName>_commands.lua
 ---only, while it loads. `fn` runs where the game would check the trigger: in a playerevent once, on
 ---the event's square (not at all when it has none, as the game skips the line), and in a squareevent
----once for each square still marked, with t.x and t.y; after randloc, setloc or the like it is the
+---once for each square still marked, with line.x and line.y; after randloc, setloc or the like it is the
 ---event's square each time, as for the game. It returns whether the trigger holds there, as written
 ---with +; CoE5SE turns the answer around for a - line, as the game does. True keeps the square (the
 ---event goes on), false drops it (a playerevent fails, and a squareevent fails when no square is
 ---left), and nil leaves the square to the next alterEventTrigger or to the game. For hascom, hascomhere, hasunit,
 ---hasunithere and hasaffunithere, a unit holds too and becomes the unit the actions after act on
 ---(killunit, promote, makeaff, comname, gainxp, newitem), as the unit the game finds does. The fields
----of t are coe5.alterCommand's. In a LAN game it runs for a content mod only, on the host, where
+---of line are coe5.alterCommand's. In a LAN game it runs for a content mod only, on the host, where
 ---events run.
 ---@param trigger string one of the game's triggers, with or without its + or -
----@param fn fun(t: {command: string, args: string, line: string, mod: string|nil, level: integer, event: boolean, sign: integer, player: integer, squareEvent: boolean, x: integer, y: integer}): boolean|integer|nil
+---@param fn fun(line: {command: string, args: string, line: string, mod: string|nil, level: integer, event: boolean, sign: integer, player: integer, squareEvent: boolean, x: integer, y: integer}): boolean|integer|nil
 ---@return boolean added false when refused (lua_refused reason=not_in_commands_file, not_a_game_command, not_a_trigger, out_of_memory, script_stopped); a result of another type, or a unit past 98998, is lua_refused reason=bad_result, once
 function coe5.alterEventTrigger(trigger, fn) end
 
 ---Does one of the game's event actions in place of the game, from your <ModName>_commands.lua only,
 ---while it loads. `fn` runs where the game would act: in a playerevent once, on the event's square
----(not at all when it has none), and in a squareevent once for each marked square, with t.x and t.y
+---(not at all when it has none), and in a squareevent once for each marked square, with line.x and line.y
 ---(the event's square each time after randloc and the like). It returns true when it did the
 ---action there, so the game's action skips that square; anything else leaves the square to the next
----alterEventAction or to the game. The fields of t are coe5.alterCommand's. In a LAN game it runs for a content
+---alterEventAction or to the game. The fields of line are coe5.alterCommand's. In a LAN game it runs for a content
 ---mod only, on the host, where events run.
 ---@param action string one of the game's event actions
----@param fn fun(t: {command: string, args: string, line: string, mod: string|nil, level: integer, event: boolean, player: integer, squareEvent: boolean, x: integer, y: integer}): boolean|nil
+---@param fn fun(line: {command: string, args: string, line: string, mod: string|nil, level: integer, event: boolean, player: integer, squareEvent: boolean, x: integer, y: integer}): boolean|nil
 ---@return boolean added false when refused (lua_refused reason=not_in_commands_file, not_a_game_command, not_an_action, out_of_memory, script_stopped)
 function coe5.alterEventAction(action, fn) end
 
 ---Runs `fn` after the game reads each content line whose first word is `command`, from your
----<ModName>_commands.lua only, while it loads, to set right what the line did with coe5.set. t has
----coe5.alterCommand's fields and the records the line's block is on, -1 for none: t.monster, t.weapon,
----t.item, t.class, t.terrain, t.ritual (coe5.set("monster", t.monster, "hp", 30)). Its result is unused.
+---<ModName>_commands.lua only, while it loads, to set right what the line did with coe5.set. line has
+---coe5.alterCommand's fields and the records the line's block is on, -1 for none: line.monster, line.weapon,
+---line.item, line.class, line.terrain, line.ritual (coe5.set("monster", line.monster, "hp", 30)). Its result is unused.
 ---In a LAN game it runs for a content mod only.
 ---@param command string one of the game's content commands
----@param fn fun(t: {command: string, args: string, line: string, mod: string|nil, level: integer, monster: integer, weapon: integer, item: integer, class: integer, terrain: integer, ritual: integer})
+---@param fn fun(line: {command: string, args: string, line: string, mod: string|nil, level: integer, monster: integer, weapon: integer, item: integer, class: integer, terrain: integer, ritual: integer})
 ---@return boolean added false when refused (lua_refused reason=not_in_commands_file, not_a_game_command, not_a_content_command, out_of_memory, script_stopped)
 function coe5.alterCommandAfter(command, fn) end
 
@@ -3192,7 +3210,7 @@ function coe5.dataFolder(name) end
 ---@return table<string, table<string, string>>|nil t nil when there is no such file, the file is over 1 MB, or the name breaks a rule (logged as lua_refused); in a LAN game nil for a content mod (lan_local_data)
 function coe5.readIni(name) end
 
----Writes t[section][key] = value as data file `name`.ini in your data folder, in place of the old
+---Writes data[section][key] = value as data file `name`.ini in your data folder, in place of the old
 ---file, sections and keys in sorted order. Section names and keys are strings, each section a table,
 ---and values strings or numbers: a number or other key, a NUL byte in a section name or key, or a
 ---value of another type (problem=not_text) is refused. A section name, key or value over 1,024 bytes
@@ -3201,9 +3219,9 @@ function coe5.readIni(name) end
 ---or a space or tab at either end. One refused section name, key or value fails the whole write:
 ---nothing is written and the old file stays as it was. Split a long list over several keys.
 ---@param name string the file's name without .ini
----@param t table<string, table<string, string|number>>
+---@param data table<string, table<string, string|number>>
 ---@return boolean written false when something is refused, the file would pass 1 MB, your mod's area would pass 10 MB or its .c5se's maxdata (data_quota), or it can't be written (logged as lua_refused)
-function coe5.writeIni(name, t) end
+function coe5.writeIni(name, data) end
 
 ---The names of the data files in your data folder, without .ini, sorted.
 ---@return string[] names empty in a LAN game for a content mod (lan_local_data)
@@ -3970,10 +3988,10 @@ coe5.ui = {}
 ---@class coe5.gen
 coe5.gen = {}
 
----The game's random draw, 0 to n - 1, as its map generator draws (0 for n below 2, with no draw).
----@param n integer
+---The game's random draw, 0 to limit - 1, as its map generator draws (0 for a limit below 2, with no draw).
+---@param limit integer
 ---@return integer
-function coe5.gen.random(n) end
+function coe5.gen.random(limit) end
 
 ---A square's mark, 0 for none.
 ---@param x integer
@@ -4011,10 +4029,10 @@ function coe5.gen.terrainNear(x, y, code, radius) end
 ---Marks a rectangle, cut to the plane.
 ---@param x integer
 ---@param y integer
----@param w integer
----@param h integer
+---@param width integer
+---@param height integer
 ---@param mark integer
-function coe5.gen.markRect(x, y, w, h, mark) end
+function coe5.gen.markRect(x, y, width, height, mark) end
 
 ---The map generator's random walk ("markmapcave") from a square of the plane, marking count new squares;
 ---with a terrain each step keeps to squares whose whole 3 x 3 is that terrain, with -1 it goes anywhere.
@@ -4083,16 +4101,16 @@ function coe5.gen.findCaveSpot(need) end
 ---Temperature 25 on the rectangle ("setfixtemp").
 ---@param x integer
 ---@param y integer
----@param w integer
----@param h integer
-function coe5.gen.setFixedTemperature(x, y, w, h) end
+---@param width integer
+---@param height integer
+function coe5.gen.setFixedTemperature(x, y, width, height) end
 
 ---The game's temperature step: 25, -10 on Frozen Waste, the heat of mountains, deserts and jungles, the cold flags.
 ---@param x integer
 ---@param y integer
----@param w integer
----@param h integer
-function coe5.gen.setTemperatures(x, y, w, h) end
+---@param width integer
+---@param height integer
+function coe5.gen.setTemperatures(x, y, width, height) end
 
 ---The game's heat blob, a step of setTemperatures: a random walk from (x, y) adds amount to the temperature of each
 ---new square it reaches, going back to (x, y) after each, until squares are counted. Squares the walk reaches off
@@ -4106,10 +4124,10 @@ function coe5.gen.heatBlob(x, y, squares, amount) end
 ---The ground kinds of the rectangle from each square's terrain, only on squares of terrain unless -1.
 ---@param x integer
 ---@param y integer
----@param w integer
----@param h integer
+---@param width integer
+---@param height integer
 ---@param terrain integer a terrain, or -1
-function coe5.gen.setGround(x, y, w, h, terrain) end
+function coe5.gen.setGround(x, y, width, height, terrain) end
 
 ---One flooding pass: the plane's open squares joined to water flood (Agartha's sea).
 ---@return integer flooded
@@ -4130,27 +4148,28 @@ function coe5.gen.fixDiagonals() end
 ---@return integer changed
 function coe5.gen.spreadTerrain(x, y, tries, onto) end
 
----Elysium's terrain blob: n squares of t1 or t2 grown from (x, y), wx and wy weighting east-west and
----north-south growth (forests 40 to 99 each way, deserts 999 and 999). a, b, c are the game's last
----three numbers (forests 0, 0, 0; deserts 0, 0, 1). Squares grown off the plane are put back.
+---Elysium's terrain blob: random steps from (x, y) grow squares of terrain1 or terrain2, picked at random.
+---Each step goes a square east or west at eastWestChance percent and north or south at northSouthChance percent
+---(forests 40 to 99 each way). 999 for eastWestChance steps one way or the other, never both (deserts).
+---Squares grown off the plane are put back.
 ---@param x integer
 ---@param y integer
----@param wx integer
----@param wy integer
----@param n integer
----@param t1 integer
----@param t2 integer
----@param a? integer
----@param b? integer
----@param c? integer
-function coe5.gen.specBlob(x, y, wx, wy, n, t1, t2, a, b, c) end
+---@param eastWestChance integer
+---@param northSouthChance integer
+---@param squares integer
+---@param terrain1 integer
+---@param terrain2 integer
+---@param squareFlags? integer flag bits each new square gets (squareFlags's), 0 for none
+---@param unused? integer the game never reads it
+---@param hotOnly? integer 1 to change only squares of temperature 50 and up, as deserts do; the others still count
+function coe5.gen.specBlob(x, y, eastWestChance, northSouthChance, squares, terrain1, terrain2, squareFlags, unused, hotOnly) end
 
 ---Elysium's river from one square of the plane to another: River on the cheapest path.
----@param x integer
----@param y integer
+---@param x1 integer
+---@param y1 integer
 ---@param x2 integer
 ---@param y2 integer
-function coe5.gen.drawRiver(x, y, x2, y2) end
+function coe5.gen.drawRiver(x1, y1, x2, y2) end
 
 ---Elysium's random special terrain for one square by its terrain (villages, farms, mines, ports; towers, castles and
 ---ruins only on Elysium).
@@ -4182,17 +4201,17 @@ function coe5.gen.randomSquareOfTerrain(code) end
 ---@return integer|nil y
 function coe5.gen.randomMarkedSquare(mark, code, openLand) end
 
----The map generator's terrain blob ("terrblob", the Sky's cloud banks): n times a random walk of up to 25 steps
+---The map generator's terrain blob ("terrblob", the Sky's cloud banks): walks times, a random walk of up to 25 steps
 ---from (x, y), held within maxDistance of it and on the plane, lays terrain on the first square holding onto (-1: any
 ---square not already that terrain). Squares reached off the plane are put back.
 ---@param terrain integer
 ---@param x integer
 ---@param y integer
----@param n integer 1 to the plane's squares
+---@param walks integer how many walks, 1 to the plane's squares
 ---@param onto integer a terrain, or -1
 ---@param maxDistance integer
 ---@return integer laid
-function coe5.gen.terrainBlob(terrain, x, y, n, onto, maxDistance) end
+function coe5.gen.terrainBlob(terrain, x, y, walks, onto, maxDistance) end
 
 ---A random square of the plane matching code whose 3 x 3, itself included, holds min to max squares matching
 ---nearCode (the Sky's Castle Arcanum: Sky, Sky, 9, 100), 500,000 tries.
@@ -4357,7 +4376,7 @@ function coe5.ui.screenMusic() end
 function coe5.ui.columnX(x) end
 
 ---Opens a row `width` UI units wide, all of it clicked as `id` (0 for none), with a background in
----r, g, b (each 0 to 1) at `alpha` (none when left out or 0): a table's row, or its highlighted
+---red, green and blue (each 0 to 1) at `alpha` (none when left out or 0): a table's row, or its highlighted
 ---one. Draw the cells with coe5.ui.text at coe5.ui.columnX, then close it with coe5.ui.rowEnd.
 ---Refused (lua_refused), drawing nothing: a row already open (row_open), a width of 0 or less, an
 ---id past the game's 32-bit int, or a colour outside 0 to 1 (out_of_range), NaN or an infinity
@@ -4365,16 +4384,16 @@ function coe5.ui.columnX(x) end
 ---screenBegin (row_open).
 ---@param id integer
 ---@param width number
----@param r? number
----@param g? number
----@param b? number
+---@param red? number
+---@param green? number
+---@param blue? number
 ---@param alpha? number
-function coe5.ui.rowBegin(id, width, r, g, b, alpha) end
+function coe5.ui.rowBegin(id, width, red, green, blue, alpha) end
 
 ---Closes the row coe5.ui.rowBegin opened. With none open it does nothing (lua_refused reason=no_row).
 function coe5.ui.rowEnd() end
 
----Draws a button with a colored face, `width` by `height` UI units, in r, g, b (each 0 to 1; a slate
+---Draws a button with a colored face, `width` by `height` UI units, in red, green and blue (each 0 to 1; a slate
 ---grey when left out): an edge, a lit top and a shaded bottom, lighter under the pointer, its label
 ---centered and `line2` in smaller text under it. A click on it makes wait return `id`. The screen lays
 ---it out as a row, with a small gap under it. Refused (lua_refused), drawing nothing: a row open
@@ -4384,11 +4403,11 @@ function coe5.ui.rowEnd() end
 ---@param label string cut to 99 characters
 ---@param width number
 ---@param height number 28 fits one line, 42 fits line2 too
----@param r? number
----@param g? number
----@param b? number
+---@param red? number
+---@param green? number
+---@param blue? number
 ---@param line2? string cut to 99 characters
-function coe5.ui.button(id, label, width, height, r, g, b, line2) end
+function coe5.ui.button(id, label, width, height, red, green, blue, line2) end
 
 ---The game's "Enter name" box, with a monster's picture. It runs a separate loop until Ok or Cancel.
 ---Enter clicks Ok, and Esc clicks Cancel. CoE5SE draws the box itself, as the game draws it, because
@@ -4415,7 +4434,7 @@ function coe5.ui.nameBox(title, prompt, sprite, maxLength) end
 ---@param line2? string a second line under it
 function coe5.ui.monsterRow(id, monster, text, line2) end
 
----Draws one line from (x1, y1) to (x2, y2) at UI coordinates, in r, g, b (each 0 to 1) at `alpha`
+---Draws one line from (x1, y1) to (x2, y2) at UI coordinates, in red, green and blue (each 0 to 1) at `alpha`
 ---(0 clear, 1 solid), `width` screen pixels wide. A line straight across or straight up the screen
 ---is drawn on whole pixels, a pixel it covers in part at that part of `alpha`, so it moves by
 ---fractions of a pixel with the map while the zoom glides. Only inside a MAP_EDITOR_DRAW, MAP_DRAW or BATTLE_DRAW
@@ -4425,39 +4444,39 @@ function coe5.ui.monsterRow(id, monster, text, line2) end
 ---@param y1 number
 ---@param x2 number
 ---@param y2 number
----@param r number
----@param g number
----@param b number
+---@param red number
+---@param green number
+---@param blue number
 ---@param alpha number
 ---@param width? number 1 when left out
-function coe5.ui.drawLine(x1, y1, x2, y2, r, g, b, alpha, width) end
+function coe5.ui.drawLine(x1, y1, x2, y2, red, green, blue, alpha, width) end
 
 ---Draws one line of text in the game's GUI font with its bottom left at (x, y), UI coordinates,
----`size` UI units high, in r, g, b at `alpha`. Only inside a MAP_EDITOR_DRAW, MAP_DRAW or BATTLE_DRAW wrap, as drawLine.
+---`size` UI units high, in red, green and blue at `alpha`. Only inside a MAP_EDITOR_DRAW, MAP_DRAW or BATTLE_DRAW wrap, as drawLine.
 ---The text is cut to 499 bytes (logged as api_cut).
 ---@param x number
 ---@param y number
 ---@param size number
 ---@param text string
----@param r number
----@param g number
----@param b number
+---@param red number
+---@param green number
+---@param blue number
 ---@param alpha number
-function coe5.ui.drawText(x, y, size, text, r, g, b, alpha) end
+function coe5.ui.drawText(x, y, size, text, red, green, blue, alpha) end
 
 ---Draws a filled rectangle with its bottom left corner at (x, y), UI coordinates, `width` across
----and `height` up, in r, g, b at `alpha`: a panel behind drawn text, or a square of fog over the
+---and `height` up, in red, green and blue at `alpha`: a panel behind drawn text, or a square of fog over the
 ---map. Only inside a MAP_EDITOR_DRAW, MAP_DRAW or BATTLE_DRAW wrap, as drawLine. A width or height of 0 or
 ---less draws nothing (out_of_range), and so does NaN or an infinity (not_finite).
 ---@param x number
 ---@param y number
 ---@param width number
 ---@param height number
----@param r number
----@param g number
----@param b number
+---@param red number
+---@param green number
+---@param blue number
 ---@param alpha number
-function coe5.ui.drawRect(x, y, width, height, r, g, b, alpha) end
+function coe5.ui.drawRect(x, y, width, height, red, green, blue, alpha) end
 
 ---Draws the game's icon for a resource as the next element of a screen's line: the icon the
 ---recruit screen shows beside a cost, as high as the text. In a row (coe5.ui.rowBegin) a

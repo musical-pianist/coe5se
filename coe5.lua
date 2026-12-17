@@ -93,17 +93,17 @@
 --   Read / write mod INI file      coe5.writeIni("last", {Player1 = {Class = 3}}), coe5.readIni("last").Player1.Class
 --   Copy text to clipboard         coe5.copyText("newweapon \"Laser\"\n")
 --   Save text as a new mod         coe5.saveNewMod("My Laser", "newweapon \"Laser\"\ndmg 12\n")
---   Measure elapsed time (ms)      local t0 = coe5.get("ticksMs") ... coe5.get("ticksMs") - t0
+--   Measure elapsed time (ms)      local startMs = coe5.get("ticksMs") ... coe5.get("ticksMs") - startMs
 --   Filter engine trace lines      coe5.set("traceLevel", 2); coe5.keepTraceLines({"ailog", "aiship"})
 --
 -- -- Hooking, game values, and LAN state --
 --   Wrap a game call               coe5.wrap("PLAY_GAME_NEW_WORLD", function(next, mode) return next(mode) end)
 --   Wrap outside other scripts     coe5.wrap("PLAY_GAME_NEW_WORLD", function(next, mode) return next(mode) end, 100)
---   Check which wraps changed it   coe5.wrap("AI_CONQUER", function(next, c, battleStrength) local s, x, y = next(c, battleStrength) for _, ch in ipairs(coe5.changedBy()) do coe5.log(ch.mod) end return s, x, y end, 2000000000)
+--   Check which wraps changed it   coe5.wrap("AI_CONQUER", function(next, commander, battleStrength) local score, x, y = next(commander, battleStrength) for _, change in ipairs(coe5.changedBy()) do coe5.log(change.mod) end return score, x, y end, 2000000000)
 --   Observe a game call            coe5.observe("MONTH_START", nil, function(result, kind, text) coe5.log(coe5.turn()) end)
 --   Read / write a game value      coe5.get("society"), coe5.set("society", 3)
 --   Read a player slot value       coe5.get("playerName", 0)
---   Add 10 Gold to a player        coe5.set("playerResource", p, 0, coe5.get("playerResource", p, 0) + 10)
+--   Add 10 Gold to a player        coe5.set("playerResource", player, 0, coe5.get("playerResource", player, 0) + 10)
 --   Named game constants           coe5.controller.human, coe5.gameOverMode.plain, ... (tables at bottom of file)
 --   Check LAN role and active seat coe5.netRole() == coe5.net.client; coe5.localPlayer()   (nil while waiting)
 --   Persistent game state          coe5.gameData.count = (coe5.gameData.count or 0) + 1   (saved in saves and sent on LAN turns)
@@ -121,12 +121,12 @@
 --   Add a Mod Settings screen      coe5.addScreen("Open My Mod", openScreen)
 --   Rebind a vanilla key           coe5.rebindKey(coe5.keyAction.mapEndTurn, string.byte("k"))
 --   Send a Messages entry          coe5.sendMessage(coe5.message.everyHuman, "Hello", "Welcome back.")
---   A message with a Go to         coe5.sendMessage(p, "A Hero", "Squint has risen.", {unit = u})   (selects a commander's)
+--   A message with a Go to         coe5.sendMessage(player, "A Hero", "Squint has risen.", {unit = unit})   (selects a commander's)
 --   Show a blocking message box    coe5.showMessageBox("Sealed Gate", "The gate is sealed.")   (human turn only)
 --   Post World News                coe5.worldNews("The Ring has been found")
---   Prompt for a map square        local x, y = coe5.chooseLocation("Where shall the Ring go?", p, x0, y0, 0)
+--   Prompt for a map square        local x, y = coe5.chooseLocation("Where shall the Ring go?", player, startX, startY, 0)
 --   Prompt yes / no                if coe5.confirm("Destroy the Ring?") then ... end
---   Prompt for a number            local n = coe5.numberBox("Tribute", "How much gold?")
+--   Prompt for a number            local tribute = coe5.numberBox("Tribute", "How much gold?")
 --   Open a vanilla screen          coe5.openPlaneInfo(4), coe5.openRitualScreen(unit)
 --   Build a custom screen          coe5.ui.screenBegin("My Mod") ... coe5.ui.wait()
 --   Draw a table row               coe5.ui.rowBegin(30, 400, 0.6, 0.5, 0.2, 0.4) coe5.ui.text(30, "Hermann") coe5.ui.columnX(200) coe5.ui.text(30, "275 (+54)") coe5.ui.rowEnd()
@@ -134,32 +134,32 @@
 --   Draw a resource icon in a row  coe5.ui.rowBegin(31, 400) coe5.ui.resourceIcon(31, 0) coe5.ui.tooltip("Gold") coe5.ui.text(31, "275") coe5.ui.rowEnd()
 --   Draw a monster sprite row      coe5.ui.monsterRow(20, coe5.findMonster("Spearman"), "Spearman", "Recruit")
 --   Read text input on a screen    coe5.ui.setTextFocus(true) each frame, then coe5.ui.takeTextEvents().events
---   Add a commander order line     coe5.addCommanderLine{label = "Rally", icon = 0x75, onClick = function() local c = coe5.get("selectedCommander") end}
+--   Add a commander order line     coe5.addCommanderLine{label = "Rally", icon = 0x75, onClick = function() local commander = coe5.get("selectedCommander") end}
 --   Add a map editor toolbox line  local id = coe5.addMapEditorLine{label = "Show grid", onClick = function() on = true end}
---   Draw over the map editor       coe5.wrap("MAP_EDITOR_DRAW", function(next) local v = coe5.mapView() coe5.ui.drawLine(v.originX, 0, v.originX, 600, 1, 1, 1, 0.3) return next() end)
+--   Draw over the map editor       coe5.wrap("MAP_EDITOR_DRAW", function(next) local view = coe5.mapView() coe5.ui.drawLine(view.originX, 0, view.originX, 600, 1, 1, 1, 0.3) return next() end)
 --   Draw over the world map        coe5.wrap("MAP_DRAW", function(next) coe5.ui.drawRect(10, 400, 200, 60, 0, 0, 0, 0.6) coe5.ui.drawText(16, 440, 12, "Hermann", 1, 1, 1, 1) return next() end)   (Windows)
 --   Draw a resource icon on map    coe5.wrap("MAP_DRAW", function(next) coe5.ui.drawResourceIcon(16, 420, 12, 5) coe5.ui.drawText(30, 420, 12, "31", 1, 1, 1, 1) return next() end)   (Windows)
 --   Read hovered map square        coe5.get("mapPointerX"), coe5.get("mapPointerY")   (in MAP_SCREEN_WAIT after next)
 --   Consume a map click            coe5.set("mouseButtons", 0)   (in MAP_SCREEN_WAIT after next)
---   Click custom map overlay text  coe5.wrap("MAP_SCREEN_WAIT", function(next, b, m) local id = next(b, m) local x, y = coe5.get("uiPointerX"), coe5.get("uiPointerY") if coe5.get("mouseButtons") == 1 and x >= 10 and x < 240 and y >= 300 and y < 336 then coe5.set("mouseButtons", 0) return 0 end return id end)   (Windows)
---   End a turn from a script       coe5.wrap("MAP_SCREEN_WAIT", function(next, b, m) local id = next(b, m) if skipping then return coe5.mapAction.endTurn end return id end)
---   Close the Messages screen      coe5.wrap("MESSAGES_WAIT", function(next, b, m) if skipping then return coe5.box.messagesOk end return next(b, m) end)
---   Dismiss End Turn Warning       coe5.wrap("MESSAGE_BOX_WAIT", function(next, b, m) if skipping and coe5.get("messageBoxText"):find("AP left") then return coe5.box.firstButton end return next(b, m) end)   (Windows)
---   Override top bar income text   coe5.wrap("TOP_BAR_INCOME", function(next, p, r, income) next(p, r, income) return coe5.get("playerAiIncome", p, r) end)   (Windows)
+--   Click custom map overlay text  coe5.wrap("MAP_SCREEN_WAIT", function(next, block, mode) local id = next(block, mode) local x, y = coe5.get("uiPointerX"), coe5.get("uiPointerY") if coe5.get("mouseButtons") == 1 and x >= 10 and x < 240 and y >= 300 and y < 336 then coe5.set("mouseButtons", 0) return 0 end return id end)   (Windows)
+--   End a turn from a script       coe5.wrap("MAP_SCREEN_WAIT", function(next, block, mode) local id = next(block, mode) if skipping then return coe5.mapAction.endTurn end return id end)
+--   Close the Messages screen      coe5.wrap("MESSAGES_WAIT", function(next, block, mode) if skipping then return coe5.box.messagesOk end return next(block, mode) end)
+--   Dismiss End Turn Warning       coe5.wrap("MESSAGE_BOX_WAIT", function(next, block, mode) if skipping and coe5.get("messageBoxText"):find("AP left") then return coe5.box.firstButton end return next(block, mode) end)   (Windows)
+--   Override top bar income text   coe5.wrap("TOP_BAR_INCOME", function(next, player, resource, income) next(player, resource, income) return coe5.get("playerAiIncome", player, resource) end)   (Windows)
 --   Wrap square panel icons        coe5.wrap("SQUARE_PANEL_LINE_BREAK", function(next, right, limit, line) next(right, limit, line) return line < 3 and 1 or 0 end)
 --
 -- -- World, planes, portals, and events --
---   Edit squares during world gen  coe5.wrap("PLAY_GAME_NEW_WORLD", function(next, mode) local r = next(mode) coe5.set("squareTerrain", x, y, t) coe5.set("squareName", x, y, "Old Tower") return r end)
---   Skip random terrain decoration coe5.wrap("DECORATE_SQUARE", function(next, x, y) if coe5.get("squareTerrain", x, y) ~= t then next(x, y) end end)
+--   Edit squares during world gen  coe5.wrap("PLAY_GAME_NEW_WORLD", function(next, mode) local result = next(mode) coe5.set("squareTerrain", x, y, terrain) coe5.set("squareName", x, y, "Old Tower") return result end)
+--   Skip random terrain decoration coe5.wrap("DECORATE_SQUARE", function(next, x, y) if coe5.get("squareTerrain", x, y) ~= terrain then next(x, y) end end)
 --   Check square plane and portals coe5.get("squarePlane", x, y), coe5.get("squarePortal", x, y), coe5.portalExits(x, y)
---   Block a portal crossing        coe5.onPortalCrossing(function(c) if c.portal == 1234 then return false end end)   (humans, AI, and routes)
+--   Block a portal crossing        coe5.onPortalCrossing(function(crossing) if crossing.portal == 1234 then return false end end)   (humans, AI, and routes)
 --   Same spot on another plane     coe5.planeSameSpot(2, x, y)
---   Tint a plane's map             coe5.setPlaneTint("Inferno", 1, 0.5, 0, 0.2), coe5.clearPlaneTint("Inferno"); local r, g, b, s = coe5.get("planeTint", 4)
---   Reveal the map for a turn      coe5.revealMap(coe5.get("activePlayer"))   (one plane: coe5.revealMap(p, coe5.planeIndex("Inferno")))
+--   Tint a plane's map             coe5.setPlaneTint("Inferno", 1, 0.5, 0, 0.2), coe5.clearPlaneTint("Inferno"); local red, green, blue, strength = coe5.get("planeTint", 4)
+--   Reveal the map for a turn      coe5.revealMap(coe5.get("activePlayer"))   (one plane: coe5.revealMap(player, coe5.planeIndex("Inferno")))
 --   Center the camera on a square  coe5.centerMap(x, y)   (switches plane too)
 --   Disable random world events    coe5.setRandomEventsOff{"meteor", "drought"}; local off = coe5.randomEventsOff()
 --   Queue a world event at turn end coe5.queueGameEvent("drought")   (coe5.gameEvents() lists names)
---   Run a mod event immediately    local e = coe5.modEvents()[1]; coe5.runModEvent(1)   (squareevent: coe5.runModEvent(i, x, y))
+--   Run a mod event immediately    local event = coe5.modEvents()[1]; coe5.runModEvent(1)   (squareevent: coe5.runModEvent(index, x, y))
 --   Keep a Seven Seal from breaking coe5.wrap("SEAL_BREAK", function(next, slot, seal) if seal ~= 3 then return next(slot, seal) end coe5.set("eventVar", 300, 1) end)
 --   Replace a seal's monthly event coe5.wrap("SEAL_EVENT", function(next, slot, seal) if seal ~= 3 then return next(slot, seal) end coe5.set("eventVar", 300, 1) end)
 --   Configure custom terrain looks coe5.setTerrainLooks{terrain = "Dungeon Wall", ground = "Cave Wall", picture = "./wall.tga"}   (at load)
@@ -173,68 +173,70 @@
 --   Add an independent faction     coe5.addFaction{name = "Ash Court", like = "Inferno", home = "Ash Plane", color = {0.8, 0.3, 0}}   (at load; coe5.factionPlayer("Ash Court") in play)
 --
 -- -- Units, commanders, rituals, and ceremonies --
---   Spawn a unit on a square       coe5.spawnUnit(p, coe5.monsterVariant(coe5.findMonster("Spearman")), x, y)
---   Teleport a commander's army    coe5.teleportCommander(c, x, y)   (coe5.mayEnterSquare(c, x, y) checks walkability)
+--   Spawn a unit on a square       coe5.spawnUnit(player, coe5.monsterVariant(coe5.findMonster("Spearman")), x, y)
+--   Teleport a commander's army    coe5.teleportCommander(commander, x, y)   (coe5.mayEnterSquare(commander, x, y) checks walkability)
 --   Apply a custom affliction      coe5.giveAffliction(unit, "Chestburster Embryo")   (newaffliction in .c5m)
---   Get a commander's square       local u = coe5.get("commanderUnit", c); coe5.get("unitX", u), coe5.get("unitY", u)
---   Get a unit's commander         coe5.get("unitCommander", u)   (-1 for none)
---   Walk every unit on a square    for _, u in ipairs(coe5.squareUnits(x, y)) do local s = coe5.get("unitBattleStrength", coe5.get("unitOwner", u), u) end
---   Check unit visibility          coe5.get("unitVisibleTo", u, p)   (stealth, invisibility, spiritsight; squareSeen for fog)
---   List armies visible to player  for _, a in ipairs(coe5.armies(p)) do coe5.log(a.x .. "," .. a.y .. " " .. a.owner .. " " .. a.units) end
---   Check flying / sea movement    coe5.get("monsterMoveFlags", coe5.get("unitMonster", u)) & 1 ~= 0; coe5.get("commanderMoveFlags", c) & 192 ~= 0   (unitMoveFlags adds items)
---   Read ability by mod command    coe5.get("monsterAbility", m, "aihold"), coe5.get("unitAbility", u, "mr")
---   Read class recruits            coe5.get("classRecruitName", coe5.get("playerClass", p), 0)   (nil past last)
---   Read a commander's rituals     coe5.get("commanderRitual", c, 0), coe5.get("ritualString", r, 0)   (nil past last)
---   Read ritual costs and effects  coe5.get("ritualCostType", r, 0), coe5.get("ritualTerrainName", r), coe5.get("ritualEffect", r, 0)
---   Check if caster can pay cost   coe5.get("commanderCostOnHand", c, coe5.get("ritualCostType", r, 0)) >= amount
---   Read caster ritual level       coe5.get("commanderRitualLevel", c)   (school: commanderRitpow)
---   Check terrain income / match   coe5.get("terrainIncome", coe5.get("squareTerrain", x, y), 3); coe5.terrainMatch(coe5.get("ritualTerrain", r), x, y)
---   Modify square library level    coe5.get("squareLibraryLevel", x, y); coe5.wrap("SQUARE_LIBRARY_LEVEL", function(next, p, x, y) return next(p, x, y) + 1 end)
+--   Get a commander's square       local unit = coe5.get("commanderUnit", commander); coe5.get("unitX", unit), coe5.get("unitY", unit)
+--   Get a unit's commander         coe5.get("unitCommander", unit)   (-1 for none)
+--   Walk every unit on a square    for _, unit in ipairs(coe5.squareUnits(x, y)) do local strength = coe5.get("unitBattleStrength", coe5.get("unitOwner", unit), unit) end
+--   Check unit visibility          coe5.get("unitVisibleTo", unit, player)   (stealth, invisibility, spiritsight; squareSeen for fog)
+--   List armies visible to player  for _, army in ipairs(coe5.armies(player)) do coe5.log(army.x .. "," .. army.y .. " " .. army.owner .. " " .. army.units) end
+--   Check flying / sea movement    coe5.get("monsterMoveFlags", coe5.get("unitMonster", unit)) & 1 ~= 0; coe5.get("commanderMoveFlags", commander) & 192 ~= 0   (unitMoveFlags adds items)
+--   Read ability by mod command    coe5.get("monsterAbility", monster, "aihold"), coe5.get("unitAbility", unit, "mr")
+--   Read class recruits            coe5.get("classRecruitName", coe5.get("playerClass", player), 0)   (nil past last)
+--   Read a commander's rituals     coe5.get("commanderRitual", commander, 0), coe5.get("ritualString", ritual, 0)   (nil past last)
+--   Read ritual costs and effects  coe5.get("ritualCostType", ritual, 0), coe5.get("ritualTerrainName", ritual), coe5.get("ritualEffect", ritual, 0)
+--   Check if caster can pay cost   coe5.get("commanderCostOnHand", commander, coe5.get("ritualCostType", ritual, 0)) >= amount
+--   Read caster ritual level       coe5.get("commanderRitualLevel", commander)   (school: commanderRitpow)
+--   Check terrain income / match   coe5.get("terrainIncome", coe5.get("squareTerrain", x, y), 3); coe5.terrainMatch(coe5.get("ritualTerrain", ritual), x, y)
+--   Modify square library level    coe5.get("squareLibraryLevel", x, y); coe5.wrap("SQUARE_LIBRARY_LEVEL", function(next, player, x, y) return next(player, x, y) + 1 end)
 --   Treat a square as water        coe5.wrap("SQUARE_WATERLIKE", function(next, x, y) return next(x, y) or (x == 12 and y == 30) end)
---   Check if commander pressed Space coe5.get("commanderDone", c)
---   Block or extend a ceremony     coe5.wrap("CEREMONY_PERFORM", function(next, ceremony, c, target) if coe5.get("ceremonyName", ceremony) ~= "Call the Inquisition" then next(ceremony, c, target) end end)
---   Change a ceremony's cost       coe5.wrap("CEREMONY_COSTS", function(next, c) next(c) coe5.set("ceremonyCost", n, 30) end)   (match n via ceremonyName)
+--   Check if commander pressed Space coe5.get("commanderDone", commander)
+--   Block or extend a ceremony     coe5.wrap("CEREMONY_PERFORM", function(next, ceremony, commander, target) if coe5.get("ceremonyName", ceremony) ~= "Call the Inquisition" then next(ceremony, commander, target) end end)
+--   Change a ceremony's cost       coe5.wrap("CEREMONY_COSTS", function(next, commander) next(commander) coe5.set("ceremonyCost", ceremony, 30) end)   (match ceremony via ceremonyName)
 --
 -- -- Battles and AI --
 --   Read unit battle coordinates   coe5.get("unitBattleX", unit), coe5.get("unitBattleY", unit)
---   Aim an attack at a battle cell coe5.wrap("BATTLE_TARGET_SQUARE", function(next, u, spell, weapon, t, v) if weapon == dart then return 1, x, y end end)
+--   Aim an attack at a battle cell coe5.wrap("BATTLE_TARGET_SQUARE", function(next, unit, spell, weapon, type, value) if weapon == dart then return 1, x, y end end)
 --   Strike sooner                  coe5.wrap("ATTACK_INIT", function(next, unit, slot, weapon, init) return next(unit, slot, weapon, init) + 2 end)
 --   Summon a unit mid-battle       coe5.battleSummon(coe5.findMonster("Wolf"), player, x, y)   (5th arg true: stays after battle)
 --   Modify a unit's armor          coe5.wrap("UNIT_ARMOR", function(next, unit) return next(unit) + 5 end)
---   Check AI route cost            coe5.route(c, x, y)   (nil for no route; inside an AI site wrap only)
---   Redirect AI exploration        coe5.wrap("AI_EXPLORE", function(next, c, battleStrength) local s, x, y = next(c, battleStrength) return s, x, y end)
---   Veto an AI attack              coe5.wrap("AI_CONQUER", function(next, c, battleStrength) local s, x, y = next(c, battleStrength) if risky(x, y) then return -999 end return s, x, y end)
---   Move a resting AI commander    coe5.wrap("AI_RALLY", function(next, c, battleStrength) local s, x, y = next(c, battleStrength) if s <= 0 then return 1, hx, hy end return s, x, y end)
---   Inspect AI conquest choice     local score, x, y = coe5.aiConquerStep(c, strength)   (Windows only for now)
---   Veto an AI ritual plan         coe5.wrap("AI_RITUAL_CANDIDATE", function(next, c, ritual) if blocked(c, ritual) then return false end return next(c, ritual) end)
---   Redirect an AI ritual target   coe5.wrap("AI_RITUAL_TARGET", function(next, c, ritual) local found, x, y = next(c, ritual) if found == 1 then x, y = better(c, ritual, x, y) end return found, x, y end)
---   Plan / scrap an AI ritual      coe5.planRitual(c, coe5.get("commanderRitual", c, 0)); coe5.scrapRitualPlan(c)   (inside AI sites; planRitual requires no current plan)
---   Release / transfer AI follower coe5.releaseFollower(u); coe5.transferFollower(u, c)   (inside AI sites)
---   Control AI troop gathering     coe5.wrap("AI_GATHER_TROOPS", function(next, c) if not leader(c) then next(c) end end)
---   Block AI loner pickup          coe5.wrap("AI_PICK_UP_LONER", function(next, c, unit) if busy(unit) then return 0 end return next(c, unit) end)
---   Change AI army split threshold coe5.wrap("AI_SPLIT_ARMY", function(next, c, minUnits) next(c, 30) end)
---   Adjust AI routing strength     coe5.wrap("AI_MOVE_BATTLE_STRENGTH", function(next, c) return next(c) + helpers(c) end)
---   Allow AI across frozen water   coe5.wrap("AI_DANGEROUS_STEP", function(next, c, dx, dy) if frozenAhead(c, dx, dy) then return 0 end return next(c, dx, dy) end)
---   Change AI guard count          coe5.wrap("AI_MAKE_GUARDS", function(next, p, x, y, n) next(p, x, y, n * 2) end)
---   Hold independent armies        coe5.wrap("MOVE_INDEPENDENT_ARMY", function(next, p, x, y) if x < 100 then return end return next(p, x, y) end)
---   Pick a random enemy (AI way)   coe5.aiRandomEnemy(p)   (-1 for none)
---   Read next-turn & AI income     coe5.get("playerIncome", p, 3); coe5.get("playerAiIncome", p, 0) + coe5.get("playerAiTrade", p, 0)
---   Run vanilla AI after human     coe5.observe("HUMAN_TURN", nil, function(_, p) coe5.runAiTurn(p) end)
---   Read recruitment offers        for _, o in ipairs(coe5.shopOffers(p)) do coe5.log(o.name .. " " .. o.gold) end
---   Override AI recruiting         coe5.wrap("AI_RECRUIT", function(next, p) local sq = coe5.recruitSquares(p, offer)[1] if sq then coe5.aiBuyOffer(p, offer, sq.x, sq.y) end end)   (skipping next skips vanilla buying)
---   Buy from Recruit screen        coe5.wrap("RECRUIT_WAIT", function(next, b, m) local r = coe5.recruitScreen() ... coe5.aiBuyOffer(r.player, offer, r.x, r.y) return 0 end)
---   Modify / add shop offers       for _, o in ipairs(coe5.builtinOffers()) do if o.name == "Sage" then coe5.replaceBuiltinOffer(o.id, {gold = 20}) end end; coe5.addShopOffer{name = "Spearman", count = 10, gold = 60, chance = function(p) return coe5.guildCount(p, "Mercenaries Guild") * 10 end}
---   Inspect AI buy history         for _, a in ipairs(coe5.aiActions(p)) do coe5.log(a.mod .. " " .. a.call) end
+--   Check AI route cost            coe5.route(commander, x, y)   (nil for no route; inside an AI site wrap only)
+--   Redirect AI exploration        coe5.wrap("AI_EXPLORE", function(next, commander, battleStrength) local score, x, y = next(commander, battleStrength) return score, x, y end)
+--   Veto an AI attack              coe5.wrap("AI_CONQUER", function(next, commander, battleStrength) local score, x, y = next(commander, battleStrength) if risky(x, y) then return -999 end return score, x, y end)
+--   Move a resting AI commander    coe5.wrap("AI_RALLY", function(next, commander, battleStrength) local score, x, y = next(commander, battleStrength) if score <= 0 then return 1, homeX, homeY end return score, x, y end)
+--   Inspect AI conquest choice     local score, x, y = coe5.aiConquerStep(commander, battleStrength)   (Windows only for now)
+--   Veto an AI ritual plan         coe5.wrap("AI_RITUAL_CANDIDATE", function(next, commander, ritual) if blocked(commander, ritual) then return false end return next(commander, ritual) end)
+--   Redirect an AI ritual target   coe5.wrap("AI_RITUAL_TARGET", function(next, commander, ritual) local found, x, y = next(commander, ritual) if found == 1 then x, y = better(commander, ritual, x, y) end return found, x, y end)
+--   Plan / scrap an AI ritual      coe5.planRitual(commander, coe5.get("commanderRitual", commander, 0)); coe5.scrapRitualPlan(commander)   (inside AI sites; planRitual requires no current plan)
+--   Release / transfer AI follower coe5.releaseFollower(unit); coe5.transferFollower(unit, commander)   (inside AI sites)
+--   Control AI troop gathering     coe5.wrap("AI_GATHER_TROOPS", function(next, commander) if not leader(commander) then next(commander) end end)
+--   Block AI loner pickup          coe5.wrap("AI_PICK_UP_LONER", function(next, commander, unit) if busy(unit) then return 0 end return next(commander, unit) end)
+--   Change AI army split threshold coe5.wrap("AI_SPLIT_ARMY", function(next, commander, minUnits) next(commander, 30) end)
+--   Adjust AI routing strength     coe5.wrap("AI_MOVE_BATTLE_STRENGTH", function(next, commander) return next(commander) + helpers(commander) end)
+--   Allow AI across frozen water   coe5.wrap("AI_DANGEROUS_STEP", function(next, commander, dx, dy) if frozenAhead(commander, dx, dy) then return 0 end return next(commander, dx, dy) end)
+--   Change AI guard count          coe5.wrap("AI_MAKE_GUARDS", function(next, player, x, y, count) next(player, x, y, count * 2) end)
+--   Hold independent armies        coe5.wrap("MOVE_INDEPENDENT_ARMY", function(next, player, x, y) if x < 100 then return end return next(player, x, y) end)
+--   Pick a random enemy (AI way)   coe5.aiRandomEnemy(player)   (-1 for none)
+--   Read next-turn & AI income     coe5.get("playerIncome", player, 3); coe5.get("playerAiIncome", player, 0) + coe5.get("playerAiTrade", player, 0)
+--   Run vanilla AI after human     coe5.observe("HUMAN_TURN", nil, function(_, player) coe5.runAiTurn(player) end)
+--   Read recruitment offers        for _, offer in ipairs(coe5.shopOffers(player)) do coe5.log(offer.name .. " " .. offer.gold) end
+--   Read magic items for sale      for _, offer in ipairs(coe5.shopOffers(player, true)) do if offer.item then coe5.log(offer.name .. " " .. offer.gold) end end
+--   Buy magic items for AI         coe5.wrap("AI_RECRUIT", function(next, player) for _, offer in ipairs(coe5.shopOffers(player, true)) do if offer.item then local square = coe5.recruitSquares(player, offer.offer)[1] if square then coe5.aiBuyOffer(player, offer.offer, square.x, square.y) end end end next(player) end)
+--   Override AI recruiting         coe5.wrap("AI_RECRUIT", function(next, player) local square = coe5.recruitSquares(player, offer)[1] if square then coe5.aiBuyOffer(player, offer, square.x, square.y) end end)   (skipping next skips vanilla buying)
+--   Buy from Recruit screen        coe5.wrap("RECRUIT_WAIT", function(next, block, mode) local screen = coe5.recruitScreen() ... coe5.aiBuyOffer(screen.player, offer, screen.x, screen.y) return 0 end)
+--   Modify / add shop offers       for _, offer in ipairs(coe5.builtinOffers()) do if offer.name == "Sage" then coe5.replaceBuiltinOffer(offer.id, {gold = 20}) end end; coe5.addShopOffer{name = "Spearman", count = 10, gold = 60, chance = function(player) return coe5.guildCount(player, "Mercenaries Guild") * 10 end}
+--   Inspect AI buy history         for _, action in ipairs(coe5.aiActions(player)) do coe5.log(action.mod .. " " .. action.call) end
 --   React to Horror spawns         coe5.observe("POP_HORRORS", function(chance) coe5.log("chance " .. chance) end)
 --
 -- -- Content records and custom commands --
---   Read a content record field    coe5.get("monster", m, "hp"), coe5.get("terrain", t, "citadel"), coe5.get("class", c, "startplane")
---   Edit a content record          coe5.set("weapon", w, "dmg", 12)   (saved in saves)
---   Edit records when mods load    coe5.observe("MODS_READ", nil, function() coe5.set("monster", m, "hp", 30) end)
---   Check which mod added a monster coe5.get("monsterMod", m)   (nil for vanilla)
+--   Read a content record field    coe5.get("monster", monster, "hp"), coe5.get("terrain", terrain, "citadel"), coe5.get("class", class, "startplane")
+--   Edit a content record          coe5.set("weapon", weapon, "dmg", 12)   (saved in saves)
+--   Edit records when mods load    coe5.observe("MODS_READ", nil, function() coe5.set("monster", monster, "hp", 30) end)
+--   Check which mod added a monster coe5.get("monsterMod", monster)   (nil for vanilla)
 --   Add a custom .c5m/.c5se word   coe5.addModCommand("mymod_gold", function(args, mod, level) ... end)   (_commands.lua only)
---   Alter a vanilla command        coe5.alterCommand("hp", function(t) if t.args == "0" then return "hp 1" end end)   (_commands.lua only)
---   Override an event trigger      coe5.alterEventTrigger("minunitshere", function(t) return myCount(t.x, t.y, t.args) end)   (_commands.lua only)
+--   Alter a vanilla command        coe5.alterCommand("hp", function(line) if line.args == "0" then return "hp 1" end end)   (_commands.lua only)
+--   Override an event trigger      coe5.alterEventTrigger("minunitshere", function(line) return enoughUnitsHere(line.x, line.y, line.args) end)   (_commands.lua only)
 --
 -- -- Test field and preview world --
 --   Run a standalone test battle   coe5.testBattle(coe5.findMonster("Old Wizard"), -1, coe5.findMonster("Spearman"), 40)
@@ -243,7 +245,7 @@
 --   Build a preview world          coe5.startPreviewWorld{plane = "Agartha", seed = 7, mapSize = coe5.mapSize.medium, society = 0, seats = {0, 0}}   (main menu; Windows)
 --   Dock UI panels over preview    coe5.setPreviewDocks({{x = 0, y = 0, w = 220, h = 574}})   (Windows; uiWheel, uiPointerX, mouseButtons in MAP_SCREEN_WAIT; textWidth in MAP_DRAW; setPreviewKeyField / takePreviewFieldKeys for input)
 --   Show army battlefield view     coe5.viewArmy(x, y)   (Windows)
---   Switch player sight view       coe5.showSight(seat, p) ... coe5.restoreSight(seat)   (human seat; Windows)
+--   Switch player sight view       coe5.showSight(seat, player) ... coe5.restoreSight(seat)   (human seat; Windows)
 --   Route battle reports to seat   coe5.reportBattlesTo(seat)   (with Battle reports on; Windows)
 
 -- ================================================================================================
@@ -262,7 +264,7 @@
 --   Common Cause      the Advanced Options checkbox: a player only loses when no one on its team has a citadel or a commander
 --   Divine Favor      a Voice of El player's level, 0 to 4, which sets how likely El's help is once a seal is broken
 --   enchantment       what a ritual's squareench puts on a square. The enchant... values list the active ones. enchantType is
---                     the enchantment's number, and its ritual names it: coe5.get("ritualName", coe5.get("enchantRitual", e))
+--                     the enchantment's number, and its ritual names it: coe5.get("ritualName", coe5.get("enchantRitual", enchant))
 --   freespawn         free units from El for a Voice of El player at its turn start, once a seal is broken
 --   guard             a unit the AI holds on a square, which never leaves it
 --   holdit            the event command that makes the independent units on a square hold
@@ -316,7 +318,7 @@
 -- 16 mountain, 17 melts, 18 nostart, 19 woodencitadel, 20 forestcitadel, 21 useable, 22 rare, 23 mine, 24 farsight, 25 nosight,
 -- 26 temple, 27 void, 28 unique, 29 swamp, 30 nodrown, 31 el, 32 settlement, 33 voidret, 34 library1, 35 library2, 36 hoburg,
 -- 37 snowok, 38 desertok, 39 invseason, 40 spreadcold, 45 tempimmune, 46 cityname, 48 town1, 49 town2, 51 nosnowpen, 52 farvis,
--- 53 ug, 54 nevercold, 57 hardfly, 58 port, 59 realport, 60 misty, 61 anchored, 62 seepast. coe5.get("terrain", t, word) reads
+-- 53 ug, 54 nevercold, 57 hardfly, 58 port, 59 realport, 60 misty, 61 anchored, 62 seepast. coe5.get("terrain", terrain, word) reads
 -- one by its word.
 
 ---Runs `<name>.lua` from your mod's folder, the one holding <ModName>.lua, and returns what it
@@ -399,7 +401,7 @@ function require(name) end
 ---| "FILE_BROWSER_ROW_DATE"     # fn(next, id, text): one row's date column in the file browser. Row n's id is coe5.screen.fileBrowserRowFirst + n; the row is 450 wide. next(id, text) draws it; draw more after it with coe5.ui.columnX and coe5.ui.text. next returns an integer.
 ---| "FILE_BROWSER_WAIT"         # fn(next, block, mode): each frame of the file browser. Returning coe5.screen.fileBrowserDelete deletes the row the "hoveredId" value names (the browser reads it right after the wait), after the game's question. A row id past the browser's last listed row becomes 0, no click (lua_refused, reason=row_past_list or hovered_row_past_list).
 ---| "FILE_BROWSER_HOVERED"      # Windows only until CoE5 5.41, which inlined it as Mac always had: on neither build now, so coe5.wrap returns false. The browser reads "hoveredId" right after its wait; set it in a FILE_BROWSER_WAIT wrap to pick the row to delete.
----| "MOD_BANNER_DRAW"           # fn(next, path, x, y, w, h, alpha): one enabled mod's banner in the column on the right of the menu screens. x is the screen width - 210, y the screen height - 60 - 60 * row, w 200. Skip next to hide the banner. Pass path to next as it came: another path is refused (lua_refused reason=path_changed) and the game's banner drawn. next returns nothing.
+---| "MOD_BANNER_DRAW"           # fn(next, path, x, y, width, height, alpha): one enabled mod's banner in the column on the right of the menu screens. x is the screen width - 210, y the screen height - 60 - 60 * row, width 200. Skip next to hide the banner. Pass path to next as it came: another path is refused (lua_refused reason=path_changed) and the game's banner drawn. next returns nothing.
 ---| "GAME_OVER_WAIT"            # fn(next, block, mode): each frame of the Game Over screen. The game passes coe5.gameOverMode.fog (fog and falling particles; mode 8 draws them too); any other mode clears to black, and coe5.gameOverMode.plain draws nothing behind the screen. next returns the clicked id.
 ---| "ARMY_WAIT"                 # fn(next, block, mode): each frame of Transfer troops. next returns the clicked id.
 ---| "BATTLE_WAIT"               # fn(next, block, mode): each frame of a battle's real-time loop. next returns the clicked id.
@@ -427,7 +429,7 @@ function require(name) end
 ---| "VIEW_ARMY_WAIT"            # fn(next, block, mode): each frame of the army view, the battlefield of one square's army with both sides deployed: a right click on an army, coe5.viewArmy, and a LAN client's waiting screen. No battle follows. The game passes block 0 and mode 6. next returns the clicked id, 0 for none: 1 leaves (Enter, Esc), 3 the shortcut list, 4 highlights the units with magic items.
 ---| "UNIT_LIST_WAIT"            # fn(next, block, mode): each frame of a battle's unit list (F1). next returns the clicked id. A unit's row is 100000 + its unit index (negated too); an id for a unit past the game's last becomes 0 (lua_refused, reason=unit_past_table).
 ---| "KEYBOARD_SHORTCUTS_WAIT"   # fn(next, block, mode): the Keyboard Shortcuts screen waiting for a click: the Game Menu's, and the ? key's on each screen that has one. The game passes block 1 and mode 0, so it runs once a click. next returns the clicked id: 1 closes the screen, any other draws it again.
----| "TOOLTIP_LINE_DRAW"         # fn(next, text, index, r, g, b, alpha): one line of the hover text box at the bottom of the screen, on every frame it shows. text is the line as the game cut the hover text to the box's width, index its place (0 the top line; the game draws them from the last up), and r, g, b, alpha its colour, 0 to 1 (the game's white, 1 1 1 1). next(text, index, r, g, b, alpha) draws it in the colour you pass. Pass text and index as they came: other ones are refused (lua_refused reason=text_changed or index_changed) and the line's kept. next returns nothing.
+---| "TOOLTIP_LINE_DRAW"         # fn(next, text, index, red, green, blue, alpha): one line of the hover text box at the bottom of the screen, on every frame it shows. text is the line as the game cut the hover text to the box's width, index its place (0 the top line; the game draws them from the last up), and red, green, blue, alpha its colour, 0 to 1 (the game's white, 1 1 1 1). next(text, index, red, green, blue, alpha) draws it in the colour you pass. Pass text and index as they came: other ones are refused (lua_refused reason=text_changed or index_changed) and the line's kept. next returns nothing.
 ---| "AI_EXPLORE"                # fn(next, commander, battleStrength): an AI player's exploration target for one commander, during its moves; battleStrength is the commander's strength. next(commander, battleStrength) returns the game's choice: score, x, y (x and y coe5.aiMove.noSquare for none). Return score, x, y to send the commander to any square of the world, on any plane (the game routes it, through portals too); return score alone to keep next's square; return nothing to keep next's choice. The game runs this only while the commander's earlier steps (rally, friendly move, conquest) scored below coe5.aiMove.exploreBelow, and keeps the square only when the score is above their best (commanderAiMoveKind is coe5.aiMove.target when one of them picked a square, at commanderAiTargetX and Y); a score of coe5.aiMove.farExploreBelow or more also skips the game's far exploration. A square off the world or on no plane, a score above 0 with no square, or values that aren't whole numbers are refused (lua_refused reason=off_map, no_plane, no_square, not_a_score, not_a_square, out_of_range) and next's choice kept; another commander in next is refused (commander_changed).
 ---| "AI_RALLY"                  # fn(next, commander, battleStrength): the AI's rally step for one commander, the first of its steps: a square of the player's where its other commanders' armies could join this one. Takes and returns what AI_EXPLORE does, with the same refusals; the game keeps the square when the score is above 0, and the move is then coe5.aiMove.target.
 ---| "AI_FRIENDLY_MOVE"          # fn(next, commander, battleStrength): the AI's move to a square a teammate owns, after AI_RALLY; the game drops a square where an enemy army near it is much stronger than battleStrength. Kept when the score is above the rally's; as AI_RALLY otherwise.
@@ -440,7 +442,7 @@ function require(name) end
 ---| "AI_SPLIT_ARMY"             # fn(next, commander, minUnits): the AI's split of a commander's army, at the end of its routine before its moves, in 25% of the calls: with minUnits units or more following it (the vanilla value is 240), the best commander that follows it leaves with some of its troops (each troop of strength up to 100 to 299 with a 10% chance, in two passes, until the larger of a fifth and 40 to 99 units went). minUnits is the game's minimum for this call; next(commander, minUnits) runs the split with the minimum given, 1 or more, for this call only (lua_refused reason=out_of_range keeps the game's). Don't call next to skip it. No commander follows another unless the AI picked it up (AI_PICK_UP_LONER), so with none nothing splits. Another commander in next is refused (commander_changed). A wrap that errors runs it. coe5.scrapRitualPlan works inside it.
 ---| "AI_MOVE_BATTLE_STRENGTH"            # fn(next, commander): the strength the AI commander's route takes for one move step, right after AI_GATHER_TROOPS and before the game routes it to the square its steps kept. next(commander) returns the game's, the strength of the commander's army. The route won't end on a square whose army is stronger than the strength allows (times 100, divided by aiAttackOddsIndependent, aiAttackOddsAi or aiAttackOddsHuman by that army's owner, less 15, aiAttackMargin's value), so return a larger one, such as several commanders' strength together, to let it route onto a stronger army; the square itself was picked by the steps. Returns a whole number from -1 to 21474836, as coe5.route's battleStrength; another value is refused (lua_refused reason=not_a_number or out_of_range) and next's kept. Return nothing for next's. Another commander in next is refused (commander_changed). coe5.route works inside it. A wrap that errors gives the game's.
 ---| "AI_DANGEROUS_STEP"         # fn(next, commander, dx, dy): whether an AI commander's step from its square by (dx, dy) is refused ("aborted dangerous move"), in the AI's move loop and in the independents' wandering moves: the Void off its plane, frozen water in Winter or Spring with 2 or fewer turns of the season left, a burning army (burnforest 100 or more) into burnable terrain while its fire resistance is under 100, Dispersing Clouds without flying, the sky or water while Fatigued. It reads the commander's unit only. next(commander, dx, dy) returns the game's answer, 1 to refuse and 0 to let the step go; return either. Another commander or step in next is refused (commander_changed, step_changed). A wrap that errors gives the game's.
----| "AI_MAKE_GUARDS"            # fn(next, player, x, y, n): n of the player's units on square (x, y) become guards, which never leave it; x and y are -1 for the player's units anywhere: at game start for each player's army (-1, -1, n 4), and in the AI's turn on each square it defends with an Enchanted Gate, Mirror Wall, Wall of Torment or Murderous Mist (n 1). next(player, x, y, n) makes them; pass another n (1 or more) for this call, or don't call it for none. Another player or square in next is refused (player_changed, square_changed), and an n below 1 (out_of_range) keeps the game's. A wrap that errors runs it.
+---| "AI_MAKE_GUARDS"            # fn(next, player, x, y, count): count of the player's units on square (x, y) become guards, which never leave it; x and y are -1 for the player's units anywhere: at game start for each player's army (-1, -1, count 4), and in the AI's turn on each square it defends with an Enchanted Gate, Mirror Wall, Wall of Torment or Murderous Mist (count 1). next(player, x, y, count) makes them; pass another count (1 or more) for this call, or don't call it for none. Another player or square in next is refused (player_changed, square_changed), and a count below 1 (out_of_range) keeps the game's. A wrap that errors runs it.
 ---| "AI_RITUAL_TARGET"          # fn(next, commander, ritual): the square an AI commander casts its planned ritual at, from up to 25,000 random squares of Elysium, the Sky and Agartha: a seen square with an enemy army for an aitarg 1 ritual, a seen square with 5 corpses or more for aitarg 2, the first square for any other. next(commander, ritual) returns 1, x, y for a square found, 0 for none (the plan waits). Return 1, x, y for a square on a plane, or 0 for none; 1 with no square, a square off the map or off every plane, or another value is refused (lua_refused reason=no_square, off_map, no_plane, out_of_range, not_a_score, not_a_square) and next's kept. Return nothing for next's. Another commander or ritual in next is refused (commander_changed, ritual_changed). A wrap that errors gives the game's.
 ---| "DECORATE_SQUARE"           # fn(next, x, y): one square's random special terrain by its terrain (villages, farms, mines, ports; towers, castles and ancient ruins only on Elysium): in world building, a map file's random squares, and the map editor's Create Fancy Terrain. next(x, y) places them; don't call it to keep the square as it is. Another square in next is refused (square_changed). A wrap that errors runs it.
 ---| "WEAPON_HIT"                # fn(next, attacker, target, weapon, damage, value, dmgtype): one hit's damage in a battle, after the game's MR checks and its weapon flags, before its double-damage rules. value is the spell's or monster attack's dmg (999 on the kill spells; an affliction's mask, low 32 bits); dmgtype is the weapon's damage type, and a type the game doesn't have takes its plain damage. Return the damage the hit does: 0 makes the hit and its effect do nothing. next returns CoE5SE's answer (killres, polymorphres, petrifyres, doesntaffect and the rest). Runs on every hit: keep it quick.
@@ -555,9 +557,9 @@ function require(name) end
 ---| "POPULATE_PRIMAL"            # (): World generation places the Primal Plane's independents. The result is nil.
 ---| "POPULATE_ELEMENTAL"         # (): World generation places the Elemental Planes' independents. The result is nil.
 ---| "PLANE_RISE_TO_ELYSIUM"         # (plane, percent, chance, monster): A plane sends units of a monster up to Elysium, as Hades sends its Dispossessed Spirits in its move each turn. percent is the chance for each square of the plane, chance the chance for each living unit of the monster on a chosen square, and monster is the monster's name, a string ("Dispossessed Spirit"). On Mac the plane stays the game's. The result is nil.
----| "ENLARGE_PLANE"              # (plane, w, h, dx, dy, terrain): World generation grows the last plane by 4 squares each way, its squares moved 2 east and 2 south and the new frame filled with terrain: twice for a random map, once for the Inferno. w and h are 4, dx and dy 2, and the game reads none of the four. plane must be the last plane: with any other the game stops with a fatal error. The result is nil.
+---| "ENLARGE_PLANE"              # (plane, width, height, dx, dy, terrain): World generation grows the last plane by 4 squares each way, its squares moved 2 east and 2 south and the new frame filled with terrain: twice for a random map, once for the Inferno. width and height are 4, dx and dy 2, and the game reads none of the four. plane must be the last plane: with any other the game stops with a fatal error. The result is nil.
 ---| "GEN_FLOOD_PLANE"            # (plane): World generation floods a plane from its wet squares, Agartha's among them, and again when a dig opens Agartha; the result is how many squares it flooded.
----| "PLACE_PLANE"                   # (name, w, h): A plane is placed beside the map, from world generation or a map file; the result is its number.
+---| "PLACE_PLANE"                   # (name, width, height): A plane is placed beside the map, from world generation or a map file; the result is its number.
 ---| "LOAD_MAP_PLANE"             # (path, name, plane): A plane's lines are read from a map file; the result is 0 when the file can't be opened.
 ---| "UNIT_ADD_XP"                # (unit, xp): A unit gains experience. Windows only for now. The result is nil.
 ---| "USE_SPECIAL_LOCATION"           # (x, y, commander): A commander uses the special site on its square: the o key on the map ("Use location's special power"), and the AI's commanders at a Stonehenge, Ship Stones, Temple Pyramid, Colossus or Crystal Globe. A special site is a terrain that does something when used, those and the Nexus, the Mirror Pool, the Sealed Chamber and the Floating Cube among them. Nothing happens when the commander may not act. The result is nil.
@@ -710,7 +712,7 @@ function require(name) end
 ---| "MARK_RIVER"                 # (x1, y1, x2, y2, mark, mode): World generation finds a river's course, the cheapest path from (x1, y1) to (x2, y2) or to the first water on the way, and marks each square of it with mark; its caller then lays River or lava on the marked squares. mode is the cost rule: 0 plain, 1 the Inferno's, 2 with walls dear. A wrap may move both ends. The result is 1.
 ---| "GEN_DIAGONAL_FIX"           # (plane): World generation fixes a plane's diagonal cave gaps. On Mac a wrap's plane stays the game's, and the result is nil.
 ---| "GEN_UPDATE_MOIST_WALLS"     # (plane): World generation updates a plane's moist cave walls, and again when a dig opens Agartha. The result is nil.
----| "GEN_TERRAIN_BLOB"           # (terrain, x, y, n, onto, maxDistance): World generation lays a patch of a terrain: n random walks from (x, y), each laying terrain on the first square it finds that may take it. onto is the terrain it may replace, -1 for any, and maxDistance how far from the start a walk goes. A wrap may change the start and n. The result is how many squares were laid.
+---| "GEN_TERRAIN_BLOB"           # (terrain, x, y, walks, onto, maxDistance): World generation lays a patch of a terrain: walks is how many random walks go out from (x, y), each laying terrain on the first square it finds that may take it. onto is the terrain it may replace, -1 for any, and maxDistance how far from the start a walk goes. A wrap may change the start and walks. The result is how many squares were laid.
 ---| "CREATE_CELESTIAL_PLANE"     # (): World generation builds the Celestial Plane. The result is nil.
 ---| "CREATE_SKY_PLANE"           # (): World generation builds the Sky. The result is nil.
 ---| "CREATE_AGARTHA_PLANE"       # (): World generation builds Agartha. The result is nil.
@@ -742,7 +744,7 @@ function require(name) end
 ---| "TAINTED_MAGIC_PASS"         # (unused, unused): The month's mark of tainted magic: on each void gateway square, at 50%, one living unit there that is not a Horror gets the Horror mark, or the strong mark at 10% when it has one. It runs at each month's end while magic is tainted. Its two arguments are fixed numbers the game doesn't read. Skip next for no marks that month. The result is nil.
 ---| "HERO_ARRIVAL"               # (player): A class's hero may arrive for a player. The result is nil.
 ---| "CLEAN_SQUARE"               # (x, y): The game tidies a square's ownership: it frees the square when its owner can no longer own it, works out the square's army owner again from the units there, and clears holdit on them. It runs for every square at each month's end, and when a ritual promotes a unit on a square. The result is nil.
----| "ADJUST_FOR_SNOW"            # (x, y, w, h): Ground turns to snow by the temperature. The result is nil.
+---| "ADJUST_FOR_SNOW"            # (x, y, width, height): Ground turns to snow by the temperature. The result is nil.
 ---| "START_TUNE"                 # (tune, force): The game starts a music tune. The result is nil.
 ---| "SQUARE_SET_OWNER"           # (x, y, player): A square's owner is written, and nothing else: no income, sight, event or message follows. player is the new owner, -1 for none. It runs inside a conquest (CONQUER_SQUARE, the whole taking of a square), when a square's terrain changes in play, and on a LAN client for an ally's move; other places write the owner without it. Windows only for now. The result is nil.
 ---| "TEAMLESS_OWN_TEAM"          # (): Each slot with no team gets a team no other slot shares. The result is nil.
@@ -791,7 +793,7 @@ function require(name) end
 -- takes (player, unit, x, y).
 -- ...LastIndex is the highest number in use, for a loop from 0. ...Flags is a word of bits, which its note lists.
 -- monster, weapon, item, class, terrain and ritual, alone, read or write one field of a record by its .c5m word:
--- coe5.get("monster", m, "hp").
+-- coe5.get("monster", monster, "hp").
 -- A value the game works out (unitArmor, squareCitadel, playerAbility) is read-only, and its note names the site
 -- to wrap to change what the game uses (UNIT_ARMOR).
 -- Names that sit close:
@@ -834,7 +836,7 @@ function require(name) end
 ---| "playerColorBlue"         # per slot, number 0 to 1: the colour's blue.
 ---| "playerResource"          # per slot and resource, integer: how much of resource 0-13 (resourceName's order, 0 Gold) the player has. coe5.get("playerResource", slot, resource), coe5.set("playerResource", slot, resource, value).
 ---| "playerAiIncome"          # per slot and resource 0-13, integer: playerIncome as the game pays an AI of the player's AI level, for a human too: a human a script plays as an AI (coe5.runAiTurn) gets a human's 100% meanwhile, and this reads what its AI would get. 0 for a slot that is neither a human nor an AI. Read-only; a wrap of PLAYER_GOLD_INCOME or another income site changes what the game pays, and this reads through them. For an AI player it equals playerIncome. For a human it is what the game would pay that player as an AI of its playerAi level.
----| "playerAiTrade"           # per slot and resource 0-13, integer: how much of the resource the trade step of the player's next turn start adds, or takes when negative. Only Gold, the traded resource and Trade (11) ever change, so the gold a player has after its next turn start is its gold now + playerAiIncome(p, 0) + playerAiTrade(p, 0). The step is as the game runs it after paying the incomes (playerAiIncome): the player's trade type (playerTradeType) buys a resource with gold or sells one for gold, with that turn start's trade points. Negative for what it pays (the gold of a buy, the resource of a sell, the trade points), positive for what it gets. Read with the stocks of now plus those incomes; the step's random draw can give one unit more or less, and the more likely is taken; type 23's gem is that draw's, so no gem is listed. 0 with no trade type. Gold's gain at that turn start is playerAiIncome plus this, if nothing changes first. The trade points are that turn start's trade income alone: a Trade stock left over is overwritten, not added. The game fights a player's battles after its turn, before the next player's turn start, so a read in an AI_TURN `after` observer comes before them; the next player's PLAYER_TURN_START `before` observer comes after. Read-only; a wrap of TRADE_INCOME_APPLY changes the step (Windows only for now), and the income sites change the trade points.
+---| "playerAiTrade"           # per slot and resource 0-13, integer: how much of the resource the trade step of the player's next turn start adds, or takes when negative. Only Gold, the traded resource and Trade (11) ever change, so the gold a player has after its next turn start is its gold now + playerAiIncome(player, 0) + playerAiTrade(player, 0). The step is as the game runs it after paying the incomes (playerAiIncome): the player's trade type (playerTradeType) buys a resource with gold or sells one for gold, with that turn start's trade points. Negative for what it pays (the gold of a buy, the resource of a sell, the trade points), positive for what it gets. Read with the stocks of now plus those incomes; the step's random draw can give one unit more or less, and the more likely is taken; type 23's gem is that draw's, so no gem is listed. 0 with no trade type. Gold's gain at that turn start is playerAiIncome plus this, if nothing changes first. The trade points are that turn start's trade income alone: a Trade stock left over is overwritten, not added. The game fights a player's battles after its turn, before the next player's turn start, so a read in an AI_TURN `after` observer comes before them; the next player's PLAYER_TURN_START `before` observer comes after. Read-only; a wrap of TRADE_INCOME_APPLY changes the step (Windows only for now), and the income sites change the trade points.
 ---| "playerIncome"            # per slot and resource 0-13, integer: what the player gets of the resource at its next turn start, as the game works it out then: each special resource (all but Gold, Iron and Trade) only while the player has a commander who gathers it, then an AI's difficulty percent (a human's is 100; an AI's 100 plus its level's bonus, a quarter of a positive bonus more for the special resources, and that quarter less for Gold, Iron and Trade while the AI has any special income). Trade is the trade points. 0 for a slot that is neither a human nor an AI. Read-only; a wrap of PLAYER_GOLD_INCOME or another income site changes what the game pays, and this reads through them.
 ---| "playerTradeType"         # per slot, integer 0-24: what the player's trade points turn into at its next turn start: 0 nothing, 1-22 a resource bought (odd) or sold (even: 1-2 iron, 3-4 sacrifices, 5-6 hands, 7-8 herbs, 9-10 fungus, 11-12 weed, 13-20 the four gems, 21-22 relics), 23 a random gem bought, 24 gems sold in turn. The game's AI picks it at the end of its move. Writable with 0 to 24; any other value is refused (out_of_range).
 ---| "playerTradeMode"         # per slot, integer: how much the player's trade step trades at its next turn start: 1 normal, any value above 1 doubled. The game's AI writes it with playerTradeType at the end of its move, 2 when it picks a buy with gold above 500; a human's trade screen writes both too. playerTradeType is what the trade points turn into, and this is how much. Writable.
@@ -950,7 +952,7 @@ function require(name) end
 ---| "ritualTerrain"         # index 0 to ritualLastIndex, integer: the terrain it needs: a terrain type (terrainName takes it), a group below -1, or -1 for none. Writable, up to 1999.
 ---| "ritualEffect"          # index: a ritual, then 0-13, integer: an effect id (effectName gives its mod command); nil at and past the first id below 1, the list's end. Writable, up to 1501; a write at the list's end adds an effect.
 ---| "ritualEffectValue"     # index: a ritual, then 0-13, integer: that effect's value; nil where ritualEffect is. Writable.
----| "ritualFlags"           # index 0 to ritualLastIndex, integer: the ritual's 64 flag bits. Writable. Game words and numbers lists the bits; coe5.get("ritual", r, "nostart") reads one by its word.
+---| "ritualFlags"           # index 0 to ritualLastIndex, integer: the ritual's 64 flag bits. Writable. Game words and numbers lists the bits; coe5.get("ritual", ritual, "nostart") reads one by its word.
 ---| "ritualTerrainName"     # index 0 to ritualLastIndex, string: the game's name for ritualTerrain, a group's included ("forest or jungle"). Read-only: write the code, ritualTerrain.
 ---| "ritualTerrainAt"       # index: a ritual, then x 0-999, then y 0-159, boolean: the square counts for the ritual's terrain, as the ritual screen checks it (true when it needs none); nil for a terrain code the game can't check. Read-only: wrap RITUAL_LOCATION_CHECK to change whether the ritual can be cast there.
 ---| "ritualEffectMet"       # index: a ritual, then an effect 0-13 (as ritualEffect), then a commander 0-9989, boolean: the effect's rule holds for the commander where it stands, as the game's checks decide it: nearby1req to nearby99req and nonearby1req to nonearby99req (the terrain within 1, 3, 5, 7 squares or on the plane, or none there); the unit rules minmonreq, monworldreq, monplayerreq, nomonreq, fewmonreq, nomonhomereq, nomonworldreq, nomonplayerreq, nomonelysiumreq, nomonmasteryreq (the ritual's "(&)", "(-)", "(+)", "(|)" strings, counted in order); promotion (an owned unit here, the caster too, named by the first line of one of the ritual's string pairs; a lone "(-)" line is skipped); levelreq, resrestrict, resreq, benrestrict, fxreq, nofxherereq, enchherereq, fortreq, nofortreq, hasportalreq, noportalreq, noplanereq, seasonreq, eventvarreq, noeventvarreq, homereq, homecitreq. An effect repeated after the first of its word is true (the game reads only the first). Nil for any other effect, or a commander with no unit, no owner, or (for the terrain rules) no square on the map. Read-only: wrap RITUAL_CAN_CAST or RITUAL_LOCATION_CHECK to change the check's answer.
@@ -965,7 +967,7 @@ function require(name) end
 ---| "unitBattleY"           # index 0-98999, integer: its y, 0 to 19. Writable, 0 to 19: the same move.
 ---| "unitApLeft"            # index 0-98999, integer: the unit's action points left this turn, as the game reckons them (3, 4 for fast, 2 for slow, less those used; 0 for an empty record). The ritual screen casts while it is above 0. Writable: sets the points used so this many are left (unitApUsed).
 ---| "unitApUsed"            # index 0-98999, integer: the unit's action points used this turn, the number unitApLeft subtracts; moving and the game's other actions add to it. Set it to 0 to give the unit every action point back.
----| "unitAbility"           # index: a unit, then an ability 0-1501 or its mod command ("aihold"; an unknown mod command is an error), integer: the unit's total of that ability, its monster's, items', and temporary ones, as the game adds them. A ritual's ritualRitpow is the ability that gives the caster's mastery level in its school. Writable for a living unit: coe5.set("unitAbility", u, "mr", 12) stores a temporary value of the ability on the unit (one of its 4, unitTempAbilityId) so that this total reads 12, and takes the unit's temporary value off when its total is 12 already. Refused when the unit's monster or an item gives more (below_own; so is any value below 0 for an ability the unit has none of: the game counts a temporary value only when it is the larger) or its 4 temporary places hold other abilities (no_room). Where the game adds an ability up instead of taking the largest, it adds the stored value to the monster's and the items'. Once any script is loaded, a temporary affres that brings the monster's to 100 or more also stops Cursed and Blind, as the monster's affres 100 does; an item's affres does not, as in the game.
+---| "unitAbility"           # index: a unit, then an ability 0-1501 or its mod command ("aihold"; an unknown mod command is an error), integer: the unit's total of that ability, its monster's, items', and temporary ones, as the game adds them. A ritual's ritualRitpow is the ability that gives the caster's mastery level in its school. Writable for a living unit: coe5.set("unitAbility", unit, "mr", 12) stores a temporary value of the ability on the unit (one of its 4, unitTempAbilityId) so that this total reads 12, and takes the unit's temporary value off when its total is 12 already. Refused when the unit's monster or an item gives more (below_own; so is any value below 0 for an ability the unit has none of: the game counts a temporary value only when it is the larger) or its 4 temporary places hold other abilities (no_room). Where the game adds an ability up instead of taking the largest, it adds the stored value to the monster's and the items'. Once any script is loaded, a temporary affres that brings the monster's to 100 or more also stops Cursed and Blind, as the monster's affres 100 does; an item's affres does not, as in the game.
 ---| "tooltipLineHeight"     # number: the hover box's line height in UI units (14). The box's bottom sits at 16 less 2 a line, so a text past about 8 lines starts below the screen. Writable.
 ---| "planeName"             # index 0-18, string: a plane of this world ("Elysium"), by the number a ritual's planereq names (squarePlane gives it); mods' planes from 11 (coe5.addPlane); nil past planeLastIndex. Writable, up to 31 characters.
 ---| "planeX"                  # index 0-18, integer: the plane's first x on the world map, so a square's x on the plane is its world x less this (a newplane block's plane starts with its 2 squares of Void); nil past planeLastIndex. Writable, 0 to 1000 less the plane's planeWidth.
@@ -1046,7 +1048,7 @@ function require(name) end
 ---| "unitHomeY"               # index a unit, integer: its y. Writable.
 ---| "itemSlotType"            # index an item, integer: the kind of equipment position the item fits. Writable, 0-8. The value an item's type word sets: 0 none, 1 weapon, 2 missile weapon, 3 helmet, 4 body armor, 5 gauntlets, 6 boots, 7 misc item, 8 a bad item type.
 ---| "planeLastIndex"        # integer: the world's last plane, as the game counts them, 10 without a mod's plane and up to 18 with them; planeName runs 0 to it. Writable, -1 to the plane table's last record (10, or 18 with mods' planes).
----| "planeTint"             # index 0-18, four numbers r, g, b, strength, each 0 to 1: the colour the map lays over the screen while the plane is in view, as the plane's record holds it (red at 0.15 on Elysium and the Sky while a Blood Sun is up); strength 0 while none is laid; nil past planeLastIndex. Writable: coe5.set("planeTint", plane, r, g, b, strength), as coe5.setPlaneTint.
+---| "planeTint"             # index 0-18, four numbers red, green, blue, strength, each 0 to 1: the colour the map lays over the screen while the plane is in view, as the plane's record holds it (red at 0.15 on Elysium and the Sky while a Blood Sun is up); strength 0 while none is laid; nil past planeLastIndex. Writable: coe5.set("planeTint", plane, red, green, blue, strength), as coe5.setPlaneTint.
 ---| "ticksMs"               # integer: the game's millisecond clock. Only the difference between two reads means anything, and it can jump back when it wraps. Read-only.
 ---| "traceLevel"            # integer: the game's debug trace level, 0 in a player's game (each -d on the command line adds 1). At 1 the game writes its trace (log.txt in the game folder on Windows, standard output on Mac), at 2 and 3 more of it; above 0 the game also shows a few debug details (a unit of no one named with its number). coe5.keepTraceLines picks the lines. 0 to 3.
 ---| "bugChecksOff"          # boolean: true skips the game's bug checks, as its --nochecks switch does. At trace level 2 and 3 the game runs them at many places a turn (each over every unit), and they also fix some of what they find.
@@ -1094,7 +1096,7 @@ function require(name) end
 ---| "mapCameraY"            # number: the y, in squares; the square at the centre row is mapCameraY + 1. Writable, 0 to 160.
 ---| "mapViewPlane"          # integer: the plane the map view shows (planeName takes it). Writable, 0 to the last plane; coe5.viewPlane also swaps in the plane's camera and zoom.
 ---| "enchantLastIndex"      # integer: the last record of the active ritual effects in use, at most 999. Writable, -1 to 999.
----| "enchantType"           # index 0-999, integer: the effect's type, 0 for a free record. Writable. The number is the one a ritual's squareench gives, so its ritual names it: coe5.get("ritualName", coe5.get("enchantRitual", e)). The game makes 29 for an illusion, which shows the square as another terrain to other teams, and 31 to 51 for the guilds.
+---| "enchantType"           # index 0-999, integer: the effect's type, 0 for a free record. Writable. The number is the one a ritual's squareench gives, so its ritual names it: coe5.get("ritualName", coe5.get("enchantRitual", enchant)). The game makes 29 for an illusion, which shows the square as another terrain to other teams, and 31 to 51 for the guilds.
 ---| "enchantCaster"         # index 0-999, integer: the unit that cast the effect. Writable, -1 to 98999.
 ---| "enchantOwner"          # index 0-999, integer: the caster's player. Writable, -1 to 31, or 47 once a mod adds factions.
 ---| "enchantRitual"         # index 0-999, integer: the ritual that made the effect (ritualName takes it), 0 or below for none. Writable, up to the ritual table's last record (2999, or 10750 with the Ritual Expansion).
@@ -1144,7 +1146,7 @@ function require(name) end
 ---| "ceremonyCost"          # index 0 to ceremonyLastIndex, integer: a ceremony's cost as the game worked it out for the commander of the running CEREMONY_COSTS wrap (see there for the ceremonies the game multiplies it for), after that wrap's next (before it, the last costs the game worked out); nil outside the wrap, and for a number with no cost. Writable in it, 0 to 100000: the screen shows, the ceremony charges, and the AI weighs the new one (lua_refused reason=no_cost for a number with none, out_of_range past the bounds).
 ---| "weaponAoe"             # index 0-4999, integer: the weapon's area (aoe): 0 a single target, n a burst of n, -n n strikes, 1000s beams and cones. Writable.
 ---| "weaponName"            # index 0-6998, string: the weapon's name, "" for an empty slot. Writable, cut to 63 bytes.
----| "unitMoveFlags"         # index 0-98999, integer: the unit's move flags, the game's sum of its monster's move words and its items' (boots of flying): flying 1, immobile 4, slow 8, fast 16, swamp 32, water 64 (swims or sails), float 128, mountain 256, noland 512, passwall 2^32, stationary 2^35 (also for a unit the game holds in place), teleport 2^39, shipmove 2^40, tunnel 2^42, and the terrain words (forest1 2^23, snow 2^37 and the rest). Test a bit with &: coe5.get("unitMoveFlags", u) & 1 ~= 0 flies. It shows another player's unit with its items, which the game's AI never weighs: for what the AI may know, read monsterTraitFlags or monsterMoveFlags of its unitMonster. Nil for an empty record. Read-only; wrap UNIT_MOVE_FLAGS to change what the game uses.
+---| "unitMoveFlags"         # index 0-98999, integer: the unit's move flags, the game's sum of its monster's move words and its items' (boots of flying): flying 1, immobile 4, slow 8, fast 16, swamp 32, water 64 (swims or sails), float 128, mountain 256, noland 512, passwall 2^32, stationary 2^35 (also for a unit the game holds in place), teleport 2^39, shipmove 2^40, tunnel 2^42, and the terrain words (forest1 2^23, snow 2^37 and the rest). Test a bit with &: coe5.get("unitMoveFlags", unit) & 1 ~= 0 flies. It shows another player's unit with its items, which the game's AI never weighs: for what the AI may know, read monsterTraitFlags or monsterMoveFlags of its unitMonster. Nil for an empty record. Read-only; wrap UNIT_MOVE_FLAGS to change what the game uses.
 ---| "unitTraitFlags"             # index 0-98999, integer: the unit's flag words, its monster's and items' added as the game adds them (resrestrict's test): human 2^3, undead 2^4, spiritsight 2^5, stealth 2^17, invisible 2^22, ethereal 2^26, demonic 2^33, foreststealth 2^44, desertstealth 2^41, snowstealth 2^56, and the rest of the monster flag words. Shows another player's items, as unitMoveFlags does. Nil for an empty record. Read-only; wrap UNIT_TRAIT_FLAGS to change what the game uses.
 ---| "monsterTraitFlags"          # index 0-5999, integer: the monster's flag words, as unitTraitFlags' bits, as the .c5m set them: what anyone who knows the monster knows. Writable.
 ---| "monsterMoveFlags"      # index 0-5999, integer: the monster's move words, as unitMoveFlags' bits. Writable.

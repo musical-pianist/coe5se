@@ -142,7 +142,8 @@ static const char *humanBuyRefusal(const AiRecruitCalls *g, int player, int offe
                : available == -3 ? "sold_out"
                : available == -5 ? "not_here"
                                  : "not_possible";
-    if (count == -1) return "item";
+    if (count == -1)
+        return bestShopItemReceiver(g, player, PSLOT32(RVA_SHOP_OFFERS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE), x, y) < 0 ? "no_receiver" : NULL;
     if (available == 1) return "too_few_to_upgrade";
     return NULL;
 }

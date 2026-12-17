@@ -747,7 +747,7 @@ static int setCeremonyCost(lua_State *L, unsigned char *table, int arg) {
     return 0;
 }
 
-// ---- Content records by their .c5m words: coe5.get("monster", m, "hp") -----------------------------
+// ---- Content records by their .c5m words: coe5.get("monster", monster, "hp") -----------------------------
 static const RecordWord *recordWordRow(int record, const char *word) {
     for (size_t i = 0; i < sizeof RECORD_WORDS / sizeof RECORD_WORDS[0]; i++)
         if (RECORD_WORDS[i].record == record && !strcmp(RECORD_WORDS[i].word, word)) return &RECORD_WORDS[i];
@@ -789,7 +789,7 @@ static void pushRecordWord(lua_State *L, const char *name, int kind, const unsig
     }
 }
 
-// ---- Record writes: coe5.set("monster", m, "hp", 30) on any mod's record or the game's -----------
+// ---- Record writes: coe5.set("monster", monster, "hp", 30) on any mod's record or the game's -----------
 static int weaponSoundPairKind(const char *word) {
     return !strcmp(word, "sndvol") ? 1 : !strcmp(word, "reloadsnd") ? 6 : 0;
 }
