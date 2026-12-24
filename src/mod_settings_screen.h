@@ -34,7 +34,10 @@ static int modPagesOf(const char *mod, const ModPage **out) {
     return n;
 }
 
-static void drawPluginRejections(const char *mod, int *open);
+static void collectModErrors(void);
+static int modErrorsOf(const char *mod);
+static const char *modErrorMod(int i);
+static void drawModErrors(const char *mod, int first, int count, int continued);
 
 // ---- A mod's pages -------------------------------------------------------------------------------
 typedef struct {
@@ -42,13 +45,25 @@ typedef struct {
     int titleFrom;
     int lines, screens, continued;
     int subPages;
+    int errors;
     int page;
 } PageBox;
 
-static int layoutPageBoxesOf(ModSetting **page, int count, int subPages, int screenLines, int pageLines, PageBox **boxes,
+static int layoutPageBoxesOf(int errors, ModSetting **page, int count, int subPages, int screenLines, int pageLines, PageBox **boxes,
                              int *capacity) {
     int n = 0;
     const int partMax = pageLines - SETTINGS_BOX_LINES;
+    for (int done = 0; done < errors;) {
+        if (!growList((void **)boxes, capacity, n + 1, sizeof **boxes)) return n;
+        PageBox *b = &(*boxes)[n++];
+        memset(b, 0, sizeof *b);
+        b->first = done;
+        b->count = errors - done <= partMax ? errors - done : partMax;
+        b->lines = SETTINGS_BOX_LINES + b->count;
+        b->errors = 1;
+        b->continued = done > 0;
+        done += b->count;
+    }
     for (int j = 0; j < count;) {
         int isChoice = page[j]->optionCount > 0, boxCount = 1;
         if (!isChoice)
@@ -95,10 +110,10 @@ static int layoutPageBoxesOf(ModSetting **page, int count, int subPages, int scr
     return n;
 }
 
-static int layoutPageBoxes(ModSetting **page, int count, int subPages, int screenLines, PageBox **boxes, int *capacity) {
-    int n = layoutPageBoxesOf(page, count, subPages, screenLines, SETTINGS_PAGE_LINES, boxes, capacity);
+static int layoutPageBoxes(int errors, ModSetting **page, int count, int subPages, int screenLines, PageBox **boxes, int *capacity) {
+    int n = layoutPageBoxesOf(errors, page, count, subPages, screenLines, SETTINGS_PAGE_LINES, boxes, capacity);
     if (n && (*boxes)[n - 1].page > 0)
-        n = layoutPageBoxesOf(page, count, subPages, screenLines, SETTINGS_PAGE_LINES - SETTINGS_PAGE_BUTTON_LINES, boxes,
+        n = layoutPageBoxesOf(errors, page, count, subPages, screenLines, SETTINGS_PAGE_LINES - SETTINGS_PAGE_BUTTON_LINES, boxes,
                               capacity);
     return n;
 }
@@ -135,7 +150,7 @@ static void screenBeginLookedUp(const char *title) {
     size_t n = textCutLength(title, SCREEN_TITLE_TEXT_SIZE - 1);
     memcpy(cut, title, n);
     cut[n] = '\0';
-    CALL_WITH_TEXT_LOOKED_UP(GAME_FN(void (*)(FMT_ARGS), RVA_SCREEN_TITLE)("%s", cut));
+    CALL_WITH_TEXT_LOOKED_UP(GAME_FN(void (*)(FMT_ARGS), RVA_SCREEN_TITLE)("%s", shownText(cut)));
     screenWidth(setupScreenWidth());
 }
 
@@ -150,20 +165,23 @@ static void gridColumn(float x) { GAME_FN(void (*)(float), RVA_COLUMN_X)(x); }
 #endif
 
 static void greyedButton(int id, const char *text) {
-    GAME_FN(void (*)(int, float, float, float, float, FMT_ARGS), RVA_BUTTON_CORE)(id, -1.0f, -1.0f, -1.0f, 0.5f, "%s", text);
+    GAME_FN(void (*)(int, float, float, float, float, FMT_ARGS), RVA_BUTTON_CORE)(id, -1.0f, -1.0f, -1.0f, 0.5f, "%s", shownText(text));
 }
 static void greyedButtonAsIs(int id, const char *text) { CALL_WITH_TEXT_LOOKED_UP(greyedButton(id, text)); }
 
 #define TREE_DIM_ALPHA 0.42f
 
-static void greyedCheckbox(int *value, const char *label) {
-    int before = G32(RVA_LAYOUT_LAST);
-    checkbox(CHECKBOX_ID_GREYED, value, label);
+static void greyCheckboxSince(int before) {
     int last = G32(RVA_LAYOUT_LAST);
     if (last < 0 || last == before) return;
     unsigned char *e = GAME_PTR(RVA_LAYOUT_TABLE) + (size_t)last * LAYOUT_STRIDE;
     LAYOUT_ID(e) = CHECKBOX_ID_OFF;
     LAYOUT_F(e, LAYOUT_ELEMENT_COLOUR + 3 * sizeof(float)) = GF(RVA_TEXT_COLOUR + 3 * sizeof(float)) * TREE_DIM_ALPHA;
+}
+static void greyedCheckbox(int *value, const char *label) {
+    int before = G32(RVA_LAYOUT_LAST);
+    checkbox(CHECKBOX_ID_GREYED, value, label);
+    greyCheckboxSince(before);
 }
 
 #define SETTING_UNDER_INDENT 20.0f
@@ -279,13 +297,17 @@ static void drawSettingsTrees(void) {
     }
 }
 
-static void drawPageBoxes(ModSetting **page, const ModPage *const *subPages, const PageBox *boxes, int boxCount, int pageNumber,
+static void drawPageBoxes(const char *mod, ModSetting **page, const ModPage *const *subPages, const PageBox *boxes, int boxCount, int pageNumber,
                           int plugin) {
     char title[SETTING_SHOWN_TEXT_MAX], line[SETTING_SHOWN_TEXT_MAX];
     treeRowCount = 0;
     for (int i = 0; i < boxCount; i++) {
         const PageBox *b = &boxes[i];
         if (b->page != pageNumber) continue;
+        if (b->errors) {
+            drawModErrors(mod, b->first, b->count, b->continued);
+            continue;
+        }
         if (b->screens) {
             if (plugin >= 0) api->settingsPluginDraw(plugin);
             continue;
@@ -338,9 +360,9 @@ static void drawPageBoxes(ModSetting **page, const ModPage *const *subPages, con
 static void drawIniSettings(ModSetting **page, int count) {
     static PageBox *boxes;
     static int capacity;
-    int boxCount = layoutPageBoxes(page, count, 0, 0, &boxes, &capacity);
+    int boxCount = layoutPageBoxes(0, page, count, 0, 0, &boxes, &capacity);
     for (int i = 0; i < boxCount; i++) boxes[i].page = 0;
-    drawPageBoxes(page, NULL, boxes, boxCount, 0, -1);
+    drawPageBoxes("CoE5SE", page, NULL, boxes, boxCount, 0, -1);
 }
 
 // ---- The key list --------------------------------------------------------------------------------
@@ -511,21 +533,6 @@ static int clickIniSetting(int id, ModSetting **page, int count) {
     return 0;
 }
 
-static void drawLeftOut(const char *mod) {
-    int open = 0;
-    char tip[400];
-    for (int i = 0; i < badLineCount; i++) {
-        if (_stricmp(badLines[i].mod, mod)) continue;
-        if (!open) { api->ui->sectionBegin("Settings left out"); open = 1; }
-        api->ui->text(0, badLines[i].text);
-        snprintf(tip, sizeof tip, "%s\n\nIn %.87s. Read again on leaving the Mods screen.",
-                 badLines[i].source, badLines[i].file);
-        api->ui->tooltip(tip);
-    }
-    drawPluginRejections(mod, &open);
-    if (open) api->ui->sectionEnd();
-}
-
 static int resettableSettings(const char *mod, int *count) {
     int changed = 0;
     *count = 0;
@@ -586,13 +593,13 @@ static void modScreen(const ListedMod *m, const char *subPage) {
         int count = subPageSettings(m->mod, subPage ? subPage : "", &page, &pageCapacity);
         int subCount = subPage ? 0 : modPagesOf(m->mod, subPages);
         int screenLines = !subPage && m->plugin >= 0 ? pluginPageLines(m->mod) : 0;
-        int boxCount = layoutPageBoxes(page, count, subCount, screenLines, &boxes, &boxCapacity);
+        if (!subPage) collectModErrors();
+        int boxCount = layoutPageBoxes(subPage ? 0 : modErrorsOf(m->mod), page, count, subCount, screenLines, &boxes, &boxCapacity);
         int pages = boxCount ? boxes[boxCount - 1].page + 1 : 1;
         if (pageNumber >= pages) pageNumber = pages - 1;
         modPageTitle(m->label, open ? open->label : NULL, pageNumber, pages, title, sizeof title);
         screenBeginLookedUp(title);
-        if (pageNumber == 0 && !subPage) drawLeftOut(m->mod);
-        drawPageBoxes(page, subPages, boxes, boxCount, pageNumber, subPage ? -1 : m->plugin);
+        drawPageBoxes(m->mod, page, subPages, boxes, boxCount, pageNumber, subPage ? -1 : m->plugin);
         api->ui->buttonRow();
         if (pageNumber > 0) {
             api->ui->text(ID_PAGE_PREV, "Previous page");
@@ -643,8 +650,9 @@ static int listMods(ListedMod **list, int *capacity) {
     count = 1;
     for (int i = 0; i < settingCount; i++)
         if (settings[i]->declared && modEnabledByName(settings[i]->mod)) listedRow(list, &count, capacity, settings[i]->mod);
-    for (int i = 0; i < badLineCount; i++)
-        if (modEnabledByName(badLines[i].mod)) listedRow(list, &count, capacity, badLines[i].mod);
+    collectModErrors();
+    for (int i = 0; modErrorMod(i); i++)
+        if (modEnabledByName(modErrorMod(i))) listedRow(list, &count, capacity, modErrorMod(i));
     int plugins = api->settingsPluginCount();
     for (int p = 0; p < plugins; p++) {
         ListedMod *row = listedRow(list, &count, capacity, api->settingsPluginName(p));
@@ -698,75 +706,16 @@ static void settingsScreen(void) {
     }
 }
 
-// ---- The pop-up for local mods -------------------------------------------------------------------
-#define POPUP_LINES 16
-static unsigned int shownLeftOutHash, checkedLeftOutVersion;
-
-static int appendLeftOut(const char *mod, char *text, size_t size, size_t *n, int *room) {
-    int count = 0;
-    char label[80];
-    modDisplayName(mod, label, sizeof label);
-    if (*room > 0) appendText(text, size, n, "\n%s\n", label);
-    for (int j = 0; j < badLineCount; j++) {
-        if (_stricmp(badLines[j].mod, mod)) continue;
-        count++;
-        if ((*room)-- > 0) appendText(text, size, n, "%s\n", badLines[j].text);
-    }
-    for (int j = 0; j < entryCount; j++) {
-        if (entries[j]->type != ENTRY_LEFT_OUT || _stricmp(entries[j]->mod, mod)) continue;
-        count++;
-        if ((*room)-- > 0) appendText(text, size, n, "%s\n", entries[j]->problem);
-    }
-    return count;
-}
-
-static int popupTakesMod(const char *mod, int firstIndex, int inEntries) {
-    for (int d = 0; d < (inEntries ? badLineCount : firstIndex); d++)
-        if (!_stricmp(badLines[d].mod, mod)) return 0;
-    for (int d = 0; inEntries && d < firstIndex; d++)
-        if (entries[d]->type == ENTRY_LEFT_OUT && !_stricmp(entries[d]->mod, mod)) return 0;
-    return modEnabledByName(mod) && isInLocalModsFolder(mod);
-}
-
-static void popupSettingErrors(void) {
-    finishReading();
-    if (checkedLeftOutVersion == leftOutVersion) return;
-    checkedLeftOutVersion = leftOutVersion;
-    static char text[POPUP_TEXT_SIZE];
-    size_t n = 0;
-    int lines = 0, mods = 0, room = POPUP_LINES;
-    appendText(text, sizeof text, &n, "Invalid settings left out:\n");
-    for (int i = 0; i < badLineCount; i++)
-        if (popupTakesMod(badLines[i].mod, i, 0)) {
-            lines += appendLeftOut(badLines[i].mod, text, sizeof text, &n, &room);
-            mods++;
-        }
-    for (int i = 0; i < entryCount; i++)
-        if (entries[i]->type == ENTRY_LEFT_OUT && popupTakesMod(entries[i]->mod, i, 1)) {
-            lines += appendLeftOut(entries[i]->mod, text, sizeof text, &n, &room);
-            mods++;
-        }
-    if (!lines) {
-        shownLeftOutHash = 0;
-        return;
-    }
-    if (lines > POPUP_LINES) appendText(text, sizeof text, &n, "...and %d more.\n", lines - POPUP_LINES);
-    appendText(text, sizeof text, &n, "\nFull list on each mod's page in Mod Settings.");
-    unsigned int hash = 2166136261u;
-    for (const char *c = text; *c; c++) hash = (hash ^ (unsigned char)*c) * 16777619u;
-    if (hash == shownLeftOutHash) return;
-    shownLeftOutHash = hash;
-    writeLog("settings_left_out_popup", "mods=%d lines=%d", mods, lines);
-    okBox("CoE5SE: Settings left out", text);
-}
-
+// ---- The mod passes -------------------------------------------------------------------------------
 static void (*nextModsRun)(int);
 static void syncLuaScriptsBeforePass(int level);
 static void syncLuaScriptsAfterPass(int level);
 static void syncLuaScriptsBeforeSaveApplied(int level);
-static void finishStartupWithoutMenu(int level);
+static void finishStartupWithoutMenu(int level), finishStartupBeforeCommandLineGame(int level);
 static void modEventsBeforePass(int level);
+static void eventVariablesBeforePass(int level), eventVariablesAfterPass(int level);
 static void contentWritesBeforePass(int level);
+static void consoleSelectionBeforePass(int level);
 static void beginContentPass(void), endContentPass(void);
 static void languagesBeforePass(int level);
 static void translatorsBeforePass(int level), translatorsAfterPass(int level);
@@ -779,11 +728,15 @@ static void captureTestFieldSceneryTemplates(int level);
 #ifdef _WIN32
 #include "player_rule_cache.h"
 #endif
+static void testFieldBeforePass(int level);
+static void modErrorsBeforePass(int level), modErrorsAfterPass(void), logModErrorsWithoutMenu(int level);
 static void modsRunHook(int level) {
+    modErrorsBeforePass(level);
     if (level == 2) beginContentPass();
 #ifndef __APPLE__
     captureTestFieldSceneryTemplates(level);
 #endif
+    beginSettingsPass();
     loadLuaCommandsFiles();
     syncLuaScriptsBeforePass(level);
     unsigned int spellPasses = spellPassCount();
@@ -801,25 +754,42 @@ static void modsRunHook(int level) {
     beamWidthBeforePass(level);
     minRangeBeforePass(level);
     chainBeforePass(level);
+    customLooksBeforePass(level);
     lookColorBeforePass(level);
     recBonusBeforePass(level);
+    mixedRecruitsBeforePass(level);
     terrainRecruitsBeforePass(level);
+    partlyReadBeforePass(level);
     corpseWordsBeforePass(level);
     commanderCastsBeforePass(level);
+    enchantWordsBeforePass(level);
     ritualMenusBeforePass(level);
     itemScryBeforePass(level);
     itemSlotsBeforePass(level);
     afflictionWordsBeforePass(level);
     blessPoolsBeforePass(level);
+    testFieldBeforePass(level);
     keepWeaponsBeforePass(level);
+    keepPathsBeforePass(level);
     carryWordsBeforePass(level);
     moveWordsBeforePass(level);
     transportWordsBeforePass(level);
+    secondLinesBeforePass(level);
     killWordsBeforePass(level);
+    tripleEntitiesBeforePass(level);
+    wallWordsBeforePass(level);
+    splitWordsBeforePass(level);
+    modPicturesBeforePass(level);
+    monsterStepsBeforePass(level);
     growthWordsBeforePass(level);
     aiClassBeforePass(level);
     classWordsBeforePass(level);
+    disableEventsBeforePass(level);
+    forcedSocietyBeforePass(level);
+    classVariantsBeforePass(level);
     modEventsBeforePass(level);
+    eventVariablesBeforePass(level);
+    consoleSelectionBeforePass(level);
     contentWritesBeforePass(level);
     contentOriginsBeforePass(level);
     languagesBeforePass(level);
@@ -836,21 +806,35 @@ static void modsRunHook(int level) {
     playerNumberActive = outerPlayerPass;
     playerNumberKey[0] = 0;
 #endif
-    finishReading();
+    endSettingsPass();
+    secondLinesAfterPass(level);
+    endTableRefusals();
     spellsAfterPass(level, spellPasses);
+    finishLookBlock();
     syncLuaScriptsBeforeSaveApplied(level);
     applyLoadedSavePlanes(level);
     planeWordsAfterPass(level);
     factionWordsAfterPass(level);
     applyLoadedSaveFactions(level);
     resolveFactionNames(level);
+    enchantWordsAfterPass(level);
+    resolveTaughtPathKeys(level);
     ritualWordsAfterPass(level);
     blessPoolsAfterPass(level);
     itemScryAfterPass(level);
     corpseWordsAfterPass(level);
+    afflictionOutcomesAfterPass(level);
+    splitWordsAfterPass(level);
+    if (featureOn(FEATURE_MONSTER_STEPS)) monsterStepsAfterPass(level);
     killWordsAfterPass(level);
+    tripleEntitiesAfterPass(level);
+    wallWordsAfterPass(level);
     aiClassAfterPass(level);
     classWordsAfterPass(level);
+    mixedRecruitsAfterPass(level);
+    disableEventsAfterPass(level);
+    eventVariablesAfterPass(level);
+    classVariantsAfterPass(level);
     noExplodeAfterPass(level);
     terrainLooksAfterPass(level);
     forestWordsAfterPass(level);
@@ -865,5 +849,7 @@ static void modsRunHook(int level) {
     translatorsAfterPass(level);
     finishStartupWithoutMenu(level);
     if (level == 2) endContentPass();
-    if (level != 3) popupSettingErrors();
+    finishStartupBeforeCommandLineGame(level);
+    modErrorsAfterPass();
+    logModErrorsWithoutMenu(level);
 }

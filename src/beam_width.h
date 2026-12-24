@@ -7,6 +7,8 @@
 #define AREA_LEVEL_STRIDE 0x3c000
 #define BATTLE_ROWS       20
 #define BEAM_LINES_BIT    0x80
+#define BEAM_LINES_SWITCH 0x40
+#define BEAM_LINES_BITS   (BEAM_LINES_BIT | BEAM_LINES_SWITCH)
 #define BEAM_LINES_WORD   "lines"
 
 static struct {
@@ -39,11 +41,28 @@ static void beamWidthBeforePass(int level) {
 }
 
 static int beamWidthOf(int weapon) {
-    int w = weapon >= 0 && weapon < beamWidths.size ? beamWidths.width[weapon] & ~BEAM_LINES_BIT : 0;
+    int w = weapon >= 0 && weapon < beamWidths.size ? beamWidths.width[weapon] & ~BEAM_LINES_BITS : 0;
     return w > 1 ? w : 1;
 }
 
-static int beamLinesOf(int weapon) { return weapon >= 0 && weapon < beamWidths.size && (beamWidths.width[weapon] & BEAM_LINES_BIT); }
+static int beamLinesOf(int weapon) { return weapon >= 0 && weapon < beamWidths.size && (beamWidths.width[weapon] & BEAM_LINES_BITS); }
+
+static void clearBeamWidth(int weapon) {
+    if (weapon >= 0 && weapon < beamWidths.size) beamWidths.width[weapon] = 0;
+}
+
+static int beamWidthsGrow(const char *word, int records, int mod) {
+    if (beamWidths.size == records) return 1;
+    unsigned char *w = realloc(beamWidths.width, (size_t)records);
+    if (!w) {
+        refuseC5mLine(word, spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
+        return 0;
+    }
+    if (records > beamWidths.size) memset(w + beamWidths.size, 0, (size_t)(records - beamWidths.size));
+    beamWidths.width = w;
+    beamWidths.size = records;
+    return 1;
+}
 
 static void beamwidthLine(const char *args, int mod, int level) {
     if (level != 2) return;
@@ -68,18 +87,25 @@ static void beamwidthLine(const char *args, int mod, int level) {
         refuseC5mLine(BEAM_WIDTH_WORD, spellModName(mod), "bad_value", "line=%d text=%.40s max=%d", G32(RVA_MOD_LINE), args, BEAM_WIDTH_MAX);
         return;
     }
-    if (beamWidths.size != records) {
-        unsigned char *w = realloc(beamWidths.width, (size_t)records);
-        if (!w) {
-            refuseC5mLine(BEAM_WIDTH_WORD, spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
-            return;
-        }
-        if (records > beamWidths.size) memset(w + beamWidths.size, 0, (size_t)(records - beamWidths.size));
-        beamWidths.width = w;
-        beamWidths.size = records;
+    if (!beamWidthsGrow(BEAM_WIDTH_WORD, records, mod)) return;
+    beamWidths.width[weapon] = (unsigned char)(n | (lines ? BEAM_LINES_BIT : 0) | (beamWidths.width[weapon] & BEAM_LINES_SWITCH));
+    writeLog("beam_width_set", "mod=%s weapon=%d width=%ld lines=%d line=%d", spellModName(mod), weapon, n, beamLinesOf(weapon), G32(RVA_MOD_LINE));
+}
+
+static void beamlinesLine(const char *args, int mod, int level) {
+    if (level != 2) return;
+    int weapon = G32(RVA_WEAPON_CURRENT), records = tableRecords(TABLE_WEAPON);
+    if (weapon < 0 || weapon >= records) {
+        refuseC5mLine("beamlines", spellModName(mod), "no_weapon", "line=%d", G32(RVA_MOD_LINE));
+        return;
     }
-    beamWidths.width[weapon] = (unsigned char)(n | (lines ? BEAM_LINES_BIT : 0));
-    writeLog("beam_width_set", "mod=%s weapon=%d width=%ld lines=%d line=%d", spellModName(mod), weapon, n, lines, G32(RVA_MOD_LINE));
+    if (!isLineEnd(args)) {
+        refuseC5mLine("beamlines", spellModName(mod), "bad_value", "line=%d text=%.40s", G32(RVA_MOD_LINE), args);
+        return;
+    }
+    if (!beamWidthsGrow("beamlines", records, mod)) return;
+    beamWidths.width[weapon] |= BEAM_LINES_SWITCH;
+    writeLog("beam_lines_set", "mod=%s weapon=%d width=%d line=%d", spellModName(mod), weapon, beamWidthOf(weapon), G32(RVA_MOD_LINE));
 }
 
 static int *areaLast(int level) { return (int *)GAME_PTR(RVA_AREA_LAST) + level; }
@@ -223,6 +249,7 @@ static int gameBeamUnitAt(int x, int y) { return GAME_FN(int (*)(int, int), RVA_
 typedef int (*AddFlyWeaponFn)(int attacker, int weapon, unsigned long long dmg, int type, int fromX, int fromY, int toX, int toY, int n);
 static int beamAddFlyWeapon(int attacker, int weapon, unsigned long long dmg, int type, int fromX, int fromY, int toX, int toY, int n) {
     int answer = GAME_FN(AddFlyWeaponFn, RVA_ADD_FLY_WEAPON)(attacker, weapon, dmg, type, fromX, fromY, toX, toY, n);
+    lookFlyLaunched(weapon);
     beamFlyLaunched(attacker, weapon, toX, toY);
     return answer;
 }
@@ -266,7 +293,8 @@ static int installBeamCalls(void) {
         fly += redirectCall(FLY_CALLS[i], RVA_ADD_FLY_WEAPON, stubs + 3 * BEAM_STUB_SIZE, (void *)beamAddFlyWeapon, "doattack_fly", NULL);
     for (size_t i = 0; i < sizeof DRAW_CALLS / sizeof DRAW_CALLS[0]; i++)
         draws += redirectCall(DRAW_CALLS[i], RVA_FLY_WEAPON_DRAW_FX, stubs + 4 * BEAM_STUB_SIZE, (void *)beamFlyWeaponDrawFx, "fly_step_draw", NULL);
-    writeResultLog(fly == 6 && draws == 3, "beam_trail_installed", "launches=%d of 6 draws=%d of 3", fly, draws);
+    beamFlyHooked = fly == 6 && draws == 3;
+    writeResultLog(beamFlyHooked, "beam_trail_installed", "launches=%d of 6 draws=%d of 3", fly, draws);
     return redirectCall(RVA_DOATTACK_SPELL_AREA_CALL, RVA_WEAPON_AREA_CELLS, stubs, (void *)beamSpellAreaHook, "doattack_spell_area",
                         &beamRspSlots[BEAM_SLOT_SPELL]) +
            redirectCall(RVA_DOATTACK_AREA_CALL, RVA_WEAPON_AREA_CELLS, stubs + BEAM_STUB_SIZE, (void *)beamAttackAreaHook, "doattack_area",
@@ -311,7 +339,8 @@ static int pointBeamCall(unsigned int callRva, const void *stub, const char *nam
 static int installBeamCalls(void) {
     int fly = macRedirectCalls(RVA_ADD_FLY_WEAPON, (void *)beamAddFlyWeapon, "doattack_fly"),
         draws = macRedirectCalls(RVA_FLY_WEAPON_DRAW_FX, (void *)beamFlyWeaponDrawFx, "fly_step_draw");
-    writeResultLog(fly == 7 && draws == 3, "beam_trail_installed", "launches=%d of 7 draws=%d of 3", fly, draws);
+    beamFlyHooked = fly == 7 && draws == 3;
+    writeResultLog(beamFlyHooked, "beam_trail_installed", "launches=%d of 7 draws=%d of 3", fly, draws);
     return pointBeamCall(RVA_DOATTACK_SPELL_AREA_CALL, coe5seBeamSpellAreaStub, "doattack_spell_area") +
            pointBeamCall(RVA_DOATTACK_AREA_CALL, coe5seBeamAttackAreaStub, "doattack_area") +
            pointBeamCall(RVA_WEAPON_ATTACK_AREA_CALL, coe5seBeamHitAreaStub, "weapon_attack_area");
@@ -320,7 +349,7 @@ static int installBeamCalls(void) {
 
 static void beamWidthInit(void) {
     beamUnitAt = gameBeamUnitAt;
-    int words = apiAddModCommand("beamwidth", beamwidthLine);
+    int words = apiAddModCommand("beamwidth", beamwidthLine) + apiAddModCommand("beamlines", beamlinesLine);
     int calls = installBeamCalls();
-    writeResultLog(words == 1 && calls == 3, "beam_width_installed", "words=%d of 1 calls=%d of 3", words, calls);
+    writeResultLog(words == 2 && calls == 3, "beam_width_installed", "words=%d of 2 calls=%d of 3", words, calls);
 }

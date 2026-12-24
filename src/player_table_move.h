@@ -288,11 +288,11 @@ static int writePlayerWords(void) {
         uintptr_t page = (uintptr_t)playerMoveWrites[i].at & ~(uintptr_t)MAC_PAGE_MASK;
         int end = i;
         while (end < playerMoveWriteCount && ((uintptr_t)playerMoveWrites[end].at & ~(uintptr_t)MAC_PAGE_MASK) == page) end++;
-        if (mach_vm_protect(mach_task_self(), page, MAC_PAGE_MASK + 1, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY)) return i;
+        unsigned char *copy = copyGameCodePages(page, MAC_PAGE_MASK + 1);
+        if (!copy) return i;
         for (int k = i; k < end; k++)
-            if (!stepPointHolding(playerMoveWrites[k].at)) memcpy(playerMoveWrites[k].at, &playerMoveWrites[k].word, 4);
-        if (mach_vm_protect(mach_task_self(), page, MAC_PAGE_MASK + 1, FALSE, VM_PROT_READ | VM_PROT_EXECUTE)) return i;
-        sys_icache_invalidate((void *)page, MAC_PAGE_MASK + 1);
+            if (!stepPointHolding(playerMoveWrites[k].at)) memcpy(copy + ((uintptr_t)playerMoveWrites[k].at - page), &playerMoveWrites[k].word, 4);
+        if (!putGameCodePages(page, copy, MAC_PAGE_MASK + 1)) return i;
         i = end;
     }
     return i;

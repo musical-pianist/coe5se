@@ -13,11 +13,8 @@ static int runsNetworkChecks(void) { return isNetworkGame() && !isOfficialGame()
 // ---- The game's packets -------------------------------------------------------------------------
 #define TEXT_ONLY_SEND_WAIT_MS 1000
 static void okBoxOrLog(const char *title, const char *text) {
-    if (!isTextOnly()) {
-        okBox(title, text);
-        return;
-    }
-    writeLogWarning("box_not_shown", "reason=text_only title=%s", title);
+    okBox(title, text);
+    if (!isTextOnly()) return;
 #ifdef __APPLE__
     usleep(TEXT_ONLY_SEND_WAIT_MS * 1000);
 #else
@@ -35,7 +32,7 @@ static void sendLobbyMessage(const char *text) {
 static char readPacketByte(void) { return GAME_FN(char (*)(void), RVA_NET_GET_BYTE)(); }
 
 static void addEveryPlayerMessage(const char *text) {
-    int index = (int)((AddMessageFn)(gameBase + RVA_ADD_MESSAGE))(-1, MESSAGE_EVERY_HUMAN, -1, -1, 0, 0, NETWORK_WARNING_TITLE, "%s", text);
+    int index = (int)((AddMessageFn)(gameBase + RVA_ADD_MESSAGE))(-1, MESSAGE_EVERY_HUMAN, -1, -1, 0, 0, NETWORK_WARNING_TITLE, "%s", textToDraw(text));
     writeLog("network_check_warned", "index=%d", index);
 }
 
@@ -130,10 +127,17 @@ static void readClientUnknownPacket(int type) {
 }
 
 // ---- The compare --------------------------------------------------------------------------------
-static const char *whatModFilesDiffer(u64 hash, u64 scripts, u64 otherHash, u64 otherScripts) {
-    if (hash != otherHash && scripts != otherScripts) return "scripts, .c5m or .c5se";
-    if (hash != otherHash) return ".c5m or .c5se";
-    return scripts != otherScripts ? "scripts" : NULL;
+static const char *whatModFilesDiffer(int content, int scripts, int settingsDiffer, int maps) {
+    static char said[16][64];
+    char *what = said[(content != 0) | (scripts != 0) << 1 | (settingsDiffer != 0) << 2 | (maps != 0) << 3];
+    if (what == said[0]) return NULL;
+    size_t n = 0;
+    what[0] = '\0';
+    if (scripts) appendText(what, sizeof said[0], &n, "scripts");
+    if (settingsDiffer) appendText(what, sizeof said[0], &n, "%ssettings", n ? ", " : "");
+    if (maps) appendText(what, sizeof said[0], &n, "%sbattle maps", n ? ", " : "");
+    if (content) appendText(what, sizeof said[0], &n, "%s.c5m or .c5se", n ? ", " : "");
+    return what;
 }
 
 typedef struct { char mod[NETWORK_MOD_SHOWN_MAX + 1]; const char *what; int differ; } ModFileDifference;
@@ -147,18 +151,20 @@ static void noteModFileDifference(ModFileDifference *found, const char *name, co
     found->what = what;
 }
 
-static const char *compareModFile(const SavedModHash *saved, int free, SaveFile kind) {
+static const char *compareModFile(const SavedModHash *saved, int free, int settingsHashed, SaveFile kind) {
     int mod = modIndexExact(saved->name);
     if (kind == SAVE_FILE_TURN) {
         const ModContentNote *note = mod >= 0 && modEnabled(mod) ? findModContentNote(saved->name) : NULL;
         if (!note || !note->hashed) return free ? NULL : "not on server";
         if (free && countsAsContentFree(note->contentFree, note->hasScript, note->personal || note->noMultiplayer)) return NULL;
-        return whatModFilesDiffer(saved->hash, saved->scriptHash, note->hash, note->scriptHash);
+        return whatModFilesDiffer(saved->hash != note->hash, saved->scriptHash != note->scriptHash, settingsHashed && saved->settingsHash != note->settingsHash,
+                                  settingsHashed && saved->mapHash != note->mapHash);
     }
     ModFileScan scan;
     if (mod < 0 || !scanMod(mod, &scan)) return NULL;
     if (free && countsAsContentFree(scan.contentFree, scan.hasScript, scan.personal || scan.noMultiplayer)) return NULL;
-    return whatModFilesDiffer(saved->hash, saved->scriptHash, scan.hash, hashModScriptsIfRun(mod, scan.noMultiplayer));
+    return whatModFilesDiffer(saved->hash != scan.hash, saved->scriptHash != hashModScriptsIfRun(mod, scan.noMultiplayer),
+                              settingsHashed && saved->settingsHash != hashModSettings(mod), settingsHashed && saved->mapHash != scan.mapHash);
 }
 
 static int savedModIsContentFree(const SavedMods *mods, const char *name) {
@@ -175,7 +181,7 @@ static int savedModIsHashed(const SavedModHashes *hashes, const char *name) {
 
 static void compareModFiles(const SavedMods *mods, const SavedModHashes *hashes, SaveFile kind, ModFileDifference *found) {
     for (int i = 0; i < hashes->count; i++) {
-        const char *what = compareModFile(&hashes->mods[i], savedModIsContentFree(mods, hashes->mods[i].name), kind);
+        const char *what = compareModFile(&hashes->mods[i], savedModIsContentFree(mods, hashes->mods[i].name), hashes->settingsHashed, kind);
         if (what) noteModFileDifference(found, hashes->mods[i].name, what);
     }
     if (kind != SAVE_FILE_TURN) return;
@@ -200,8 +206,8 @@ static void checkModFiles(SaveFile kind, const char *where, const SavedMods *mod
     ModFileDifference found = {.what = NULL};
     int recorded = !strcmp(mods->result, "found") && !strcmp(hashes->result, "found");
     if (recorded) compareModFiles(mods, hashes, kind, &found);
-    writeLog("mod_files_compared", "file=%s at=%s record=%s mods=%d differ=%d mod=%s what=%s", SAVE_FILE_NAMES[kind], where, recorded ? "found" : hashes->result,
-             hashes->count, found.differ, found.differ ? found.mod : "-", found.differ ? found.what : "-");
+    writeLog("mod_files_compared", "file=%s at=%s record=%s mods=%d differ=%d mod=%s what=%s settings=%s", SAVE_FILE_NAMES[kind], where, recorded ? "found" : hashes->result,
+             hashes->count, found.differ, found.differ ? found.mod : "-", found.differ ? found.what : "-", hashes->settingsHashed ? "compared" : "not_recorded");
     if (hostOwnLoad || (recorded && !found.differ)) return;
     static char text[POPUP_TEXT_SIZE];
     if (recorded) modFilesText(text, sizeof text, &found);
@@ -216,7 +222,7 @@ static void checkLoadedSaveModFiles(void) { checkModFiles(SAVE_FILE_SAVE, "open"
 static void checkTailModFiles(SaveFile kind, const SaveChunk *modc, const SaveChunk *modh) {
     if (!runsNetworkChecks()) return;
     SavedMods mods = {"none", NULL, 0};
-    SavedModHashes hashes = {"none", NULL, 0};
+    SavedModHashes hashes = {"none", NULL, 0, 0};
     if (modc) mods.result = readModContentPayload(modc->payload, modc->size, &mods);
     if (modh) hashes.result = readModHashPayload(modh->payload, modh->size, &hashes);
     if (strcmp(mods.result, "found")) free(mods.mods), mods.mods = NULL, mods.count = 0;

@@ -82,8 +82,9 @@ static void addBadLine(const char *mod, const char *ext, int line, const Setting
     snprintf(b->mod, sizeof b->mod, "%s", mod);
     snprintf(b->file, sizeof b->file, "%.*s%s", MOD_NAME_MAX - 1, mod, ext);
     b->line = line;
-    snprintf(b->text, sizeof b->text, "%.67s line %d: %.79s", b->file, line, p->text);
+    snprintf(b->text, sizeof b->text, "%.67s line %d: %.127s", b->file, line, p->text);
     snprintf(b->source, sizeof b->source, "%.150s", source);
+    snprintf(b->what, sizeof b->what, "%s", p->text);
 }
 
 static void rejectC5mLine(const char *mod, const char *word, int line, const SettingProblem *p, const char *source) {
@@ -104,7 +105,8 @@ static void rejectSidecarLine(int in, const char *mod, const char *word, int lin
 static int pluginPageLines(const char *mod);
 
 // ---- The mod's settings files: checking and declaring ---------------------------------------------
-enum { SECTION_NONE, SECTION_ONOFF, SECTION_CHOICE, SECTION_KEY, SECTION_HEADER, SECTION_PAGE, SECTION_UNKNOWN, SECTION_SETTING };
+enum { SECTION_NONE, SECTION_ONOFF, SECTION_CHOICE, SECTION_KEY, SECTION_HEADER, SECTION_PAGE, SECTION_UNKNOWN, SECTION_SETTING,
+       SECTION_SELECT, SECTION_SELECT_PAGE };
 
 #define INI_LINE_MAX 1024
 
@@ -127,6 +129,7 @@ typedef struct {
 typedef struct {
     const char *mod;
     const char *dir;
+    int apart;
     int sidecar;
     int sidecarBlocks;
     int order;
@@ -142,6 +145,8 @@ static const char *sidecarWordOf(const char *section) {
     if (!strcmp(section, "-")) return "-";
     if (!strcmp(section, "header")) return SETTING_HEADER_WORD;
     if (!strcmp(section, "page")) return SETTING_PAGE_WORD;
+    if (!strcmp(section, "select")) return SELECT_SETTING_WORD;
+    if (!strcmp(section, "selectpage")) return SELECT_SETTING_PAGE_WORD;
     return SETTING_WORD;
 }
 
@@ -239,6 +244,7 @@ static void finishIniPage(IniParse *r, IniSection *s) {
     snprintf(page->label, sizeof page->label, "%s", s->label);
     page->line = s->line;
     page->inSidecar = r->sidecar;
+    page->ownLabel[0] = '\0';
     r->pages++;
     r->pageOpen = 1;
     r->pageLine = s->line;
@@ -474,10 +480,18 @@ static int checkIniSetting(IniParse *r, IniSection *s) {
     return optionCount;
 }
 
+static void dropOwnSetting(ModSetting *s) {
+    free(s->own);
+    s->own = NULL;
+}
+
+static int settingDeclaredDefault(const ModSetting *s) { return s->own ? s->own->defaultValue : s->defaultValue; }
+
 static void declareLeftOutSetting(IniParse *r, const IniSection *s, int optionCount) {
     int created;
     ModSetting *hidden = settingEntry(r->mod, s->name, &created);
     if (!hidden) return;
+    dropOwnSetting(hidden);
     hidden->declared = hidden->rejected = 1;
     hidden->line = s->line;
     hidden->inSidecar = r->sidecar;
@@ -494,6 +508,7 @@ static ModSetting *declareKeptSetting(IniParse *r, IniSection *s, int optionCoun
         rejectIniSection(r, s, "out_of_memory", "out of memory");
         return NULL;
     }
+    dropOwnSetting(kept);
     kept->under = parent;
     kept->underName[0] = '\0';
     kept->declared = 1;
@@ -502,7 +517,7 @@ static ModSetting *declareKeptSetting(IniParse *r, IniSection *s, int optionCoun
     kept->inSidecar = r->sidecar;
     kept->order = ++r->order;
     kept->restart = s->restart;
-    kept->defaultValue = settingDefaultHere(r->mod, s->name, s->defaultValue);
+    kept->defaultValue = r->apart ? s->defaultValue : settingDefaultHere(r->mod, s->name, s->defaultValue);
     kept->optionCount = optionCount;
     kept->isKey = isKey;
     kept->fixed = isKey && (s->fixed || s->defaultValue == KEY_ESC);
@@ -517,6 +532,7 @@ static ModSetting *declareKeptSetting(IniParse *r, IniSection *s, int optionCoun
         snprintf(kept->options[k], sizeof kept->options[k], "%s", s->options[k]);
         snprintf(kept->optionTips[k], sizeof kept->optionTips[k], "%s", s->optionTips[k]);
     }
+    if (r->apart) return kept;
     kept->value = kept->fixed ? kept->defaultValue : loadValue(kept);
     if (kept->isKey && !kept->fixed && kept->value == KEY_ESC) {
         writeLogWarning("setting_key_esc_dropped", "reason=esc_not_allowed mod=%s name=%s", kept->mod, kept->name);

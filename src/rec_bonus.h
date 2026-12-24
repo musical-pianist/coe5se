@@ -5,7 +5,9 @@
 #define REC_BONUS_NO_CAP       -1
 #define REC_BONUS_MESSAGE_BELOW 41
 
-enum { REC_BONUS_TEMPLES, REC_BONUS_LIBRARIES, REC_BONUS_ATAVI, REC_BONUS_UNITS, REC_BONUS_KINDS };
+#define TERRAIN_REC_WORD "terrainrec"
+
+enum { REC_BONUS_TEMPLES, REC_BONUS_LIBRARIES, REC_BONUS_ATAVI, REC_BONUS_TERRAIN, REC_BONUS_UNITS, REC_BONUS_KINDS };
 
 static const struct {
     const char *word;
@@ -14,6 +16,7 @@ static const struct {
     {"templerec", 0x20},
     {"libraryrec", 0x40},
     {"atavirec", 0x40000},
+    {TERRAIN_REC_WORD, 0},
     {"reclimiter", 0},
 };
 
@@ -35,6 +38,11 @@ static struct RecBonusRoll recBonusRoll;
 static int recBonusGameCount(int player, int kind, const char *name);
 static int (*recBonusCountOf)(int player, int kind, const char *name) = recBonusGameCount;
 static int installRecBonusUnitsHooks(void);
+
+static int recBonusGameSquares(int player, int terrain) {
+    return GAME_FN(int (*)(int, int, int, int), RVA_COUNT_SQUARES_OF_TERRAIN)(player, terrain, -1, 0);
+}
+static int (*recBonusSquaresOf)(int player, int terrain) = recBonusGameSquares;
 
 // ---- Reading the lines ---------------------------------------------------------------------------
 static RecBonus *findRecBonus(int cls, int offer, int kind, int slot) {
@@ -122,6 +130,20 @@ static void readRecBonusWord(int kind, const char *args, int cls, int offer, int
     if (!hooked) refuseC5mLine(word, spellModName(mod), "site_unavailable", "line=%d", G32(RVA_MOD_LINE));
 }
 
+static void readTerrainRecWord(const char *args, int cls, int offer, int mod) {
+    const char *p = args;
+    int terrain = -1, amount = 0, cap = 0;
+    if (!readInt(&p, &terrain) || terrain < 0 || terrain >= TERRAIN_TABLE_MAX || readRecBonusNumbers(p, &amount, &cap) != 1) {
+        refuseC5mLine(TERRAIN_REC_WORD, spellModName(mod), "bad_value", "line=%d text=%.40s", G32(RVA_MOD_LINE), args);
+        return;
+    }
+    if (!setRecBonus(cls, offer, REC_BONUS_TERRAIN, terrain, amount, cap)) {
+        refuseC5mLine(TERRAIN_REC_WORD, spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
+        return;
+    }
+    if (!installShopOfferHooks()) refuseC5mLine(TERRAIN_REC_WORD, spellModName(mod), "site_unavailable", "line=%d", G32(RVA_MOD_LINE));
+}
+
 static int recBonusKindOf(const char *line, size_t len) {
     int kind = 0;
     while (kind < REC_BONUS_KINDS && (strlen(REC_BONUS_WORDS[kind].word) != len || strncmp(REC_BONUS_WORDS[kind].word, line, len))) kind++;
@@ -146,6 +168,15 @@ static void recBonusLineHook(const char *line, size_t len, int mod, int level) {
     readRecBonusWord(kind, line + len, cls, offer, slot, mod);
 }
 
+static int terrainRecLineHook(const char *line, size_t len, int mod, int level) {
+    if (level != 2 || recBonusKindOf(line, len) != REC_BONUS_TERRAIN) return 0;
+    int cls = G32(RVA_CLASS_CURRENT), offer = G32(RVA_CLASS_LAST_RECRUIT);
+    if (cls < 0 || cls >= tableRecords(TABLE_CLASS_RECRUITS)) return 0;
+    if (offer < 0 || offer >= CLASS_RECRUITS_MAX) return 1;
+    readTerrainRecWord(line + len, cls, offer, mod);
+    return 1;
+}
+
 static void recBonusBeforePass(int level) {
     if (level != 2) return;
     recBonus.count = 0;
@@ -154,10 +185,9 @@ static void recBonusBeforePass(int level) {
 // ---- The shop's roll -----------------------------------------------------------------------------
 static int recBonusGameCount(int player, int kind, const char *name) {
     if (kind == REC_BONUS_LIBRARIES) return GAME_FN(int (*)(int), RVA_PLAYER_LIBRARY_TOTAL)(player);
-    if (kind == REC_BONUS_ATAVI)
-        return GAME_FN(int (*)(int, int, int, int), RVA_COUNT_SQUARES_OF_TERRAIN)(player, TERRAIN_ATAVI_VILLAGE, -1, 0);
+    if (kind == REC_BONUS_ATAVI) return recBonusGameSquares(player, TERRAIN_ATAVI_VILLAGE);
     if (kind == REC_BONUS_UNITS) return GAME_FN(int (*)(int, const char *), RVA_COUNT_PLAYER_MONSTERS)(player, name);
-    int w = G32(RVA_MAP_W), h = G32(RVA_MAP_H), temples = 0;
+    int w = G32(RVA_MAP_DEPTH), h = G32(RVA_MAP_H), temples = 0;
     for (int x = 0; x < w; x++)
         for (int y = 0; y < h; y++)
             temples += *(const signed char *)(squareRecordAt(x, y) + SQUARE_OWNER) == player &&
@@ -166,7 +196,7 @@ static int recBonusGameCount(int player, int kind, const char *name) {
 }
 
 static int recBonusFor(const RecBonus *b, int player, const char *name) {
-    int n = recBonusCountOf(player, b->kind, name);
+    int n = b->kind == REC_BONUS_TERRAIN ? recBonusSquaresOf(player, b->slot) : recBonusCountOf(player, b->kind, name);
     if (b->cap != REC_BONUS_NO_CAP && n > b->cap) n = b->cap;
     return n > 0 ? b->amount * n : 0;
 }
@@ -188,17 +218,18 @@ static int recBonusOfferOf(const unsigned char *record, int *cls, int *offer) {
 static int recBonusOfferCopy(int player, const unsigned char *record, unsigned char *copy) {
     int cls, offer;
     if (!recBonus.count || !recBonusOfferOf(record, &cls, &offer)) return 0;
-    int any = 0;
-    for (int kind = REC_BONUS_TEMPLES; kind < REC_BONUS_UNITS && !any; kind++) any = findRecBonus(cls, offer, kind, -1) != NULL;
-    if (!any || *(const int *)(record + RECRUIT_CHANCE) == -1) return 0;
-    memcpy(copy, record, CLASS_RECRUIT_SIZE);
-    int bonus = 0, *flags = (int *)(copy + RECRUIT_FLAGS);
-    for (int kind = REC_BONUS_TEMPLES; kind < REC_BONUS_UNITS; kind++) {
-        const RecBonus *b = findRecBonus(cls, offer, kind, -1);
-        if (!b) continue;
-        *flags &= ~REC_BONUS_WORDS[kind].flag;
+    if (*(const int *)(record + RECRUIT_CHANCE) == -1) return 0;
+    int any = 0, bonus = 0, flags = 0;
+    for (int i = 0; i < recBonus.count; i++) {
+        const RecBonus *b = &recBonus.list[i];
+        if (b->cls != cls || b->offer != offer || b->kind == REC_BONUS_UNITS) continue;
+        any = 1;
+        flags |= REC_BONUS_WORDS[b->kind].flag;
         bonus += recBonusFor(b, player, NULL);
     }
+    if (!any) return 0;
+    memcpy(copy, record, CLASS_RECRUIT_SIZE);
+    *(int *)(copy + RECRUIT_FLAGS) &= ~flags;
     *(int *)(copy + RECRUIT_CHANCE) += bonus;
     return 1;
 }
@@ -224,7 +255,7 @@ static void recBonusAfterRoll(int player, const unsigned char *record, const uns
     if (entry <= entryBefore || entry >= SHOP_OFFERS_MAX) return;
     PSLOT32(RVA_SHOP_OFFER_FLAGS + (size_t)entry * 4, player, PLAYER_BLOCK_SIZE) = *(const int *)(record + RECRUIT_FLAGS);
     if (*(const int *)(record + RECRUIT_CHANCE) < REC_BONUS_MESSAGE_BELOW && *(const int *)(copy + RECRUIT_CHANCE) >= REC_BONUS_MESSAGE_BELOW)
-        GAME_FN(void (*)(int), RVA_SHOP_OFFER_MESSAGE)(player);
+        ((int (*)(int))siteEntry(SITE_SHOP_OFFER_MESSAGE, GAME_PTR(RVA_SHOP_OFFER_MESSAGE)))(player);
 }
 
 // @platform-split rec_bonus_steps: Windows rewrites each lea's SIB byte, Mac each csel's first source

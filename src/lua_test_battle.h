@@ -105,6 +105,7 @@ static struct {
     int open, editor, unit, commander, spell, weapon, standIn, x, y, terrain, allowMultipleUnique, emptyEditor;
     unsigned neighbours;
     unsigned char square[SQUARE_SIZE];
+    int groundUnder;
     unsigned char plane[PLANE_SIZE];
     int planeBorrowed, lastPlane;
     char owner[MOD_NAME_MAX];
@@ -231,6 +232,7 @@ static int restoreTestFieldWorld(void) {
     short *teamA = &PSLOT16(RVA_SLOT_TEAM, 0, PLAYER_BLOCK_SIZE);
     short *teamB = &PSLOT16(RVA_SLOT_TEAM, TEST_BATTLE_ENEMY_PLAYER, PLAYER_BLOCK_SIZE);
     memcpy(testFieldSquare(), testField.square, SQUARE_SIZE);
+    swapGroundUnder(x, y, testField.groundUnder);
     *army = testField.army;
     *teamA = testField.teamA;
     *teamB = testField.teamB;
@@ -251,6 +253,15 @@ static int restoreTestFieldWorld(void) {
     testField.planar = NULL;
 #endif
     return restored;
+}
+
+static void writeTestFieldStandIn(void) {
+    memcpy(testField.spellWeaponRecord + WEAPON_NAME_MAX + 1, tableAddress(TABLE_WEAPON) + (size_t)testField.standIn * WEAPON_SIZE + WEAPON_NAME_MAX + 1,
+           WEAPON_SIZE - WEAPON_NAME_MAX - 1);
+}
+
+static void testFieldBeforePass(int level) {
+    if (level == 2) testField.spellWeaponRecord = NULL;
 }
 
 static int closeTestFieldNow(void) {
@@ -726,6 +737,7 @@ static int openTestFieldFrom(lua_State *L, const char *call, int editor) {
     testField.showFlag = testFieldShowFlag();
     unsigned char *square = testFieldSquare();
     memcpy(testField.square, square, SQUARE_SIZE);
+    testField.groundUnder = swapGroundUnder(x, y, 0);
     memset(square, 0, SQUARE_SIZE);
     *(short *)(square + (RVA_SQUARES - RVA_SQUARE_RECORDS)) = (short)terrain;
     if (!editor) clearTestBattleSquare(x, y);
@@ -811,8 +823,7 @@ static int openTestFieldFrom(lua_State *L, const char *call, int editor) {
     if (standIn >= 0) {
         testField.spellWeaponRecord = tableAddress(TABLE_WEAPON) + (size_t)spellWeapon * WEAPON_SIZE;
         memcpy(testField.spellWeaponSaved, testField.spellWeaponRecord, WEAPON_SIZE);
-        memcpy(testField.spellWeaponRecord + WEAPON_NAME_MAX + 1, tableAddress(TABLE_WEAPON) + (size_t)standIn * WEAPON_SIZE + WEAPON_NAME_MAX + 1,
-               WEAPON_SIZE - WEAPON_NAME_MAX - 1);
+        writeTestFieldStandIn();
     }
     writeLog("test_field_opened", "mod=%s monster=%lld spell=%lld friends=%d enemies=%d terrain=%d explicit_terrain=%d ground=%d empty_editor=%d editor=%d", s->mod,
              (long long)monster, (long long)spell, testFieldFriendMade, testFieldEnemyMade, terrain, explicitTerrain, *(short *)(square + SQUARE_GROUND),
@@ -990,9 +1001,7 @@ static void fireTestFieldNow(void) {
         oldRange = *range;
         if (*range > 1 && *range < TEST_FIELD_FIRE_RANGE) *range = TEST_FIELD_FIRE_RANGE;
     }
-    if (testField.spellWeaponRecord && testField.standIn >= 0)
-        memcpy(testField.spellWeaponRecord + WEAPON_NAME_MAX + 1, tableAddress(TABLE_WEAPON) + (size_t)testField.standIn * WEAPON_SIZE + WEAPON_NAME_MAX + 1,
-               WEAPON_SIZE - WEAPON_NAME_MAX - 1);
+    if (testField.spellWeaponRecord && testField.standIn >= 0) writeTestFieldStandIn();
     if (testField.spell >= 0) GAME_FN(void (*)(int, int, int), RVA_DOATTACK)(testField.unit, -1, testField.spell);
     else GAME_FN(void (*)(int, int, int), RVA_DOATTACK)(testField.unit, 0, -1);
     GAME_FN(int (*)(int), RVA_FLY_WEAPONS_STEP)(-1);
@@ -1056,7 +1065,7 @@ static int lFightTestField(lua_State *L) {
 }
 
 static int lStopTestFight(lua_State *L) {
-    if (!testFieldIsOpen(L, "coe5.stopTestFight")) return 0;
+    if (!testFieldIsOpen(L, "coe5.stopTestFieldFight")) return 0;
     *(int *)GAME_PTR(RVA_BATTLE_DELAY) = 0;
     setTestFieldShowFlag(0);
     setTestFieldBattleOver(1);
@@ -1139,7 +1148,7 @@ static int lAddTestFieldUnits(lua_State *L) {
     if (friends) testFieldFriendMade = n;
     else testFieldEnemyMade = n;
     enterTestFieldCode();
-    ((void (*)(int, int, int, int, int))siteEntry(SITE_BATTLE_SETUP_SIDE, GAME_PTR(RVA_BATTLE_SETUP_SIDE)))(player, testField.x, testField.y,
+    ((void (*)(int, int, int, int, int))siteEntry(SITE_BATTLE_DEPLOY_SIDE, GAME_PTR(RVA_BATTLE_SETUP_SIDE)))(player, testField.x, testField.y,
                                                                                                           friends ? 0 : 1, -1);
     leaveTestFieldCode();
     writeLog("test_field_units_added", "mod=%s side=%s units=%d", s->mod, side, n);
@@ -1304,8 +1313,13 @@ static int lSpellInfo(lua_State *L) {
     return 1;
 }
 
-static int lLookName(lua_State *L) {
+static int lVfxName(lua_State *L) {
     lua_Integer look = luaL_checkinteger(L, 1);
+    const CustomLook *mods = customLookOf(look);
+    if (mods) {
+        lua_pushstring(L, mods->name);
+        return 1;
+    }
     if (look < 0 || look >= VISUAL_FX_ROWS) {
         lua_pushnil(L);
         return 1;

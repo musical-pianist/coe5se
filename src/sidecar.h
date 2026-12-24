@@ -1,6 +1,8 @@
 #pragma once
 
 static void finishSpellBlock(void);
+static void finishSpritePack(void);
+static void finishCorpseBlock(void);
 static void noteAfflictionHeaderLine(const char *line);
 static void maxdataReadingAt(int mod, int start);
 static const char *findModFile(const char *folder, const char *spec, const char *const endings[2], const char *const reasons[4], char *path,
@@ -47,6 +49,13 @@ static int readingPrefixedLine(void) {
 
 static unsigned int modFileNow(void) {
     return sidecar.file;
+}
+
+static void finishFileBlocks(void) {
+    finishSpellBlock();
+    finishLookBlock();
+    finishSpritePack();
+    finishCorpseBlock();
 }
 
 static const char *includingModName(void) {
@@ -118,12 +127,28 @@ static PRINTF_FORMAT(5, 6) void refuseIncludeLine(int mod, int ahead, const char
     G32(RVA_MOD_LINE) = line;
 }
 
+static void includeProblemText(const char *reason, const char *file, char *out, size_t size) {
+    if (!strcmp(reason, "bad_include_line")) snprintf(out, size, "Include needs one quoted file: include \"folder/file%s\"", SIDECAR_SUFFIX);
+    else if (!strcmp(reason, "include_in_event")) snprintf(out, size, "Include inside an event");
+    else if (!strcmp(reason, "own_file")) snprintf(out, size, "Include of %.120s, which is read already", file);
+    else if (!strcmp(reason, "file_not_found")) snprintf(out, size, "Include file '%.120s' not found", file);
+    else if (!strcmp(reason, "file_wrong_case")) snprintf(out, size, "Include file '%.120s' not found (case differs)", file);
+    else if (!strcmp(reason, "file_link")) snprintf(out, size, "Include file '%.120s' is a link", file);
+    else if (!strcmp(reason, "duplicate_include")) snprintf(out, size, "Include file '%.120s' included already", file);
+    else snprintf(out, size, "Bad include file '%.120s': a %s or %s in the mod's folder, letters, digits, _ - . and / only, no ..", file, SIDECAR_SUFFIX, MOD_FILE_SUFFIX);
+}
+static void refuseIncludeFor(int mod, const char *reason, const char *file) {
+    char text[300];
+    includeProblemText(reason, file, text, sizeof text);
+    refuseIncludeLine(mod, 1, reason, file, "%s", text);
+}
+
 static void readIncludedFile(int mod, int level, const char *file) {
     char outer[GAME_PATH_SIZE];
     memcpy(outer, GAME_PTR(RVA_EVENT_FILE), sizeof outer);
     int line = G32(RVA_MOD_LINE), reading = sidecar.reading, owner = sidecar.mod;
     LanguageBlockKept block = keepLanguageBlock();
-    finishSpellBlock();
+    finishFileBlocks();
     sidecar.reading = sidecar.including = 1;
     sidecar.mod = mod;
     sidecar.includeLabel = includeLabelIndex(file);
@@ -132,7 +157,7 @@ static void readIncludedFile(int mod, int level, const char *file) {
     sidecar.file++;
     resumeLanguageBlock(&block);
     int read = nextRunOneMod(mod, level);
-    finishSpellBlock();
+    finishFileBlocks();
     sidecar.reading = reading, sidecar.including = sidecar.includeC5m = 0, sidecar.mod = owner;
     sidecar.file++;
     resumeLanguageBlock(&block);
@@ -144,35 +169,22 @@ static void readIncludedFile(int mod, int level, const char *file) {
 static void takeIncludeLine(int mod, int level, int kind, const char *file) {
     char path[MAX_PATH];
     if (kind < 0) {
-        refuseIncludeLine(mod, 1, "bad_include_line", "-", "Include needs one quoted file: include \"folder/file%s\"", SIDECAR_SUFFIX);
+        refuseIncludeFor(mod, "bad_include_line", "-");
         return;
     }
     const char *name = includeFileName(file);
     if (G32(RVA_EVENT_STATE)) {
-        refuseIncludeLine(mod, 1, "include_in_event", file, "Include inside an event");
+        refuseIncludeFor(mod, "include_in_event", file);
         return;
     }
     const char *reason = findIncludedFile(mod, file, path, sizeof path);
-    if (reason && !strcmp(reason, "own_file")) {
-        refuseIncludeLine(mod, 1, reason, file, "Include of %.120s, which is read already", file);
-        return;
-    }
-    if (reason && (!strcmp(reason, "file_not_found") || !strcmp(reason, "file_wrong_case"))) {
-        refuseIncludeLine(mod, 1, reason, file, "Include file '%.120s' not found%s", file, !strcmp(reason, "file_wrong_case") ? " (case differs)" : "");
-        return;
-    }
-    if (reason && !strcmp(reason, "file_link")) {
-        refuseIncludeLine(mod, 1, reason, file, "Include file '%.120s' is a link", file);
-        return;
-    }
     if (reason) {
-        refuseIncludeLine(mod, 1, reason, file, "Bad include file '%.120s': a %s or %s in the mod's folder, letters, digits, _ - . and / only, no ..",
-                          file, SIDECAR_SUFFIX, MOD_FILE_SUFFIX);
+        refuseIncludeFor(mod, reason, file);
         return;
     }
     for (int i = 0; i < sidecar.includedCount; i++)
         if (!strcmp(sidecar.included[i].file, name)) {
-            refuseIncludeLine(mod, 1, "duplicate_include", file, "Include file '%.120s' included already", file);
+            refuseIncludeFor(mod, "duplicate_include", file);
             return;
         }
     if (growList((void **)&sidecar.included, &sidecar.includedCapacity, sidecar.includedCount + 1, sizeof *sidecar.included))
@@ -186,6 +198,7 @@ static char *modLineReadHook(char *buf, int size, void *file) {
     if (!got) return got;
     if (!sidecar.prefixedLines) {
         noteAfflictionHeaderLine(buf);
+        if (languageLevelOneLine(buf)) snprintf(buf, (size_t)size, "\n");
         return got;
     }
     const char *text = buf;
@@ -247,12 +260,12 @@ static int readModAndSidecar(int mod, int level) {
         if (capped) maxdataReadingAt(mod, 0);
         return result;
     }
-    finishSpellBlock();
+    finishFileBlocks();
     sidecar.reading = 1;
     sidecar.mod = mod;
     sidecar.file++;
     int read = nextRunOneMod(mod, level);
-    finishSpellBlock();
+    finishFileBlocks();
     sidecar.reading = 0;
     if (capped) maxdataReadingAt(mod, 0);
     if (read > 0) announceSidecar(mod);

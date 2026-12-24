@@ -9,7 +9,7 @@ static const AfflictionStat AFFLICTION_STATS[AFFLICTION_SITE_STATS] = {
     {SITE_UNIT_STRENGTH_BONUS, 0}, {SITE_UNIT_MORALE, 0}, {SITE_UNIT_MR, 0}, {SITE_UNIT_BATTLE_RANK, 0}, {SITE_UNIT_MAX_HP, 0},
     {SITE_UNIT_PATH_BONUS, 0}, {SITE_UNIT_BLINDNESS, 0}, {SITE_UNIT_INCAPACITATED, 0}, {SITE_UNIT_FIRE_RESISTANCE, 0},
     {SITE_UNIT_ARMOR, 0}, {SITE_UNIT_TRAIT_FLAGS, 0}, {SITE_UNIT_MOVE_FLAGS, 0}, {SITE_UNIT_BATTLE_STRENGTH, 0}, {SITE_UNIT_STATE_FLAGS, 0},
-    {SITE_BATTLE_ATTACK, 1}, {SITE_BATTLE_ADVANCE_UNIT, 1}, {SITE_ATTACK_INIT, 0},
+    {SITE_BATTLE_ATTACK, 1}, {SITE_BATTLE_ADVANCE_UNIT, 1}, {SITE_BATTLE_ATTACK_INITIATIVE, 0},
 };
 
 typedef struct {
@@ -24,6 +24,8 @@ static int afflictionEffectFirst[CUSTOM_AFFLICTIONS_MAX][AFFLICTION_STAT_COUNT];
 static int afflictionStatDepth[AFFLICTION_STAT_COUNT];
 static int afflictionStatInstalled[AFFLICTION_STAT_COUNT];
 typedef u64 (*AfflictionStatFn)(u64, u64, u64, u64, u64, u64, u64, u64);
+static u64 addAfflictionWordStat(int unit, int k, int stat, u64 value);
+static void noteAfflictionWordStats(int k);
 static AfflictionStatFn nextAfflictionStat[AFFLICTION_SITE_STATS];
 
 static int afflictionStatNamed(const char *site) {
@@ -74,11 +76,10 @@ static u64 runAfflictionEffect(const AfflictionEffect *e, int unit, u64 value, c
     const LuaSite *ls = afflictionStatSite(e->stat);
     if (!ls) return value;
     AfflictionEffectCall c = {e, ls, unit, value, args};
-    CallSite outerSite = luaRunningSite;
-    luaRunningSite = site;
+    LuaSiteBefore before = enterLuaSite(site);
     noteBattleScriptCall(s);
     int ok = callLuaProtected(s, pushAfflictionEffect, &c, 1);
-    luaRunningSite = outerSite;
+    leaveLuaSite(before);
     if (!ok) return value;
     lua_State *L = s->L;
     lua_Integer n = 0;
@@ -89,7 +90,7 @@ static u64 runAfflictionEffect(const AfflictionEffect *e, int unit, u64 value, c
     } else if (luaWholeNumber(L, -1, &n)) {
         value = skipOrTest ? (u64)(n != 0) : siteResult(ls) == 'i' ? (u64)(long long)(int)n : (u64)n;
     } else {
-        refuseLuaCall(s->mod, "coe5.afflictionEffect", "not_a_number", "site=%s name=%.63s type=%s", ls->name, customAfflictions[e->kind].name,
+        refuseLuaCall(s->mod, "coe5.modAfflictionEffect", "not_a_number", "site=%s name=%.63s type=%s", ls->name, customAfflictions[e->kind].name,
                       luaL_typename(L, -1));
     }
     lua_pop(L, 1);
@@ -118,11 +119,13 @@ static u64 applyAfflictionEffects(int stat, const u64 *args, u64 value) {
     afflictionStatDepth[stat]++;
     int effectUnitWas = afflictionEffectUnit;
     afflictionEffectUnit = unit;
-    for (int i = 0; i < n; i++)
+    for (int i = 0; i < n; i++) {
+        value = addAfflictionWordStat(unit, kinds[i], stat, value);
         for (int r = afflictionEffectFirst[kinds[i]][stat]; r; r = afflictionEffects[r - 1].next) {
             value = runAfflictionEffect(&afflictionEffects[r - 1], unit, value, args);
             if (AFFLICTION_STATS[stat].skip && !value) break;
         }
+    }
     afflictionEffectUnit = effectUnitWas;
     afflictionStatDepth[stat]--;
     return value;
@@ -149,11 +152,10 @@ static lua_Integer runAfflictionAbility(const AfflictionEffect *e, int unit, int
     LuaScript *s = e->s;
     if (!s || s->dead || !s->L || !luaSiteOpenNow(s, AFFLICTION_ABILITY_RUNS_AS)) return value;
     AfflictionAbilityCall c = {e, unit, ability, value};
-    CallSite outerSite = luaRunningSite;
-    luaRunningSite = AFFLICTION_ABILITY_RUNS_AS;
+    LuaSiteBefore before = enterLuaSite(AFFLICTION_ABILITY_RUNS_AS);
     noteBattleScriptCall(s);
     int ok = callLuaProtected(s, pushAfflictionAbility, &c, 1);
-    luaRunningSite = outerSite;
+    leaveLuaSite(before);
     if (!ok) return value;
     lua_State *L = s->L;
     lua_Integer n = 0;
@@ -161,7 +163,7 @@ static lua_Integer runAfflictionAbility(const AfflictionEffect *e, int unit, int
     } else if (luaWholeNumber(L, -1, &n)) {
         value = n < INT_MIN ? INT_MIN : n > INT_MAX ? INT_MAX : n;
     } else {
-        refuseLuaCall(s->mod, "coe5.afflictionEffect", "not_a_number", "site=%s name=%.63s type=%s", AFFLICTION_ABILITY_NAME,
+        refuseLuaCall(s->mod, "coe5.modAfflictionEffect", "not_a_number", "site=%s name=%.63s type=%s", AFFLICTION_ABILITY_NAME,
                       customAfflictions[e->kind].name, luaL_typename(L, -1));
     }
     lua_pop(L, 1);
@@ -188,8 +190,16 @@ static int afflictionAbilityAmount(int unit, int ability) {
     afflictionEffectUnit = unit;
     lua_Integer value = 0;
     for (int i = 0; i < n; i++)
-        for (int r = afflictionEffectFirst[kinds[i]][AFFLICTION_STAT_ABILITY]; r; r = afflictionEffects[r - 1].next)
-            value = runAfflictionAbility(&afflictionEffects[r - 1], unit, ability, value);
+        for (int r = afflictionEffectFirst[kinds[i]][AFFLICTION_STAT_ABILITY]; r; r = afflictionEffects[r - 1].next) {
+            const AfflictionEffect *e = &afflictionEffects[r - 1];
+            lua_Integer given = runAfflictionAbility(e, unit, ability, value), min, max;
+            if (given && unitOffsetRange(ability, unit, &min, &max) && (given < min || given > max)) {
+                refuseLuaCall(e->s ? e->s->mod : "?", "coe5.modAfflictionEffect", "out_of_range", "site=%s name=%.63s ability=%d value=%lld min=%lld max=%lld",
+                              AFFLICTION_ABILITY_NAME, customAfflictions[e->kind].name, ability, (long long)given, (long long)min, (long long)max);
+                continue;
+            }
+            value = given;
+        }
     afflictionEffectUnit = effectUnitWas;
     afflictionStatDepth[AFFLICTION_STAT_ABILITY]--;
     return (int)value;
@@ -250,7 +260,7 @@ static void linkAfflictionEffect(int r) {
 static int lAfflictionEffect(lua_State *L) {
     const char *name = luaL_checkstring(L, 1), *siteName = luaL_checkstring(L, 2);
     luaL_checktype(L, 3, LUA_TFUNCTION);
-    if (refuseFromDeadLuaScript(L, "coe5.afflictionEffect")) return lua_pushnil(L), 1;
+    if (refuseFromDeadLuaScript(L, "coe5.modAfflictionEffect")) return lua_pushnil(L), 1;
     LuaScript *s = luaScriptOf(L);
     const char *mod = s ? s->mod : "?";
     int stat = afflictionStatNamed(siteName);
@@ -262,17 +272,26 @@ static int lAfflictionEffect(lua_State *L) {
     if (!reason && !growList((void **)&afflictionEffects, &afflictionEffectCapacity, afflictionEffectCount + 1, sizeof afflictionEffects[0]))
         reason = "out_of_memory";
     if (reason) {
-        refuseLuaCall(mod, "coe5.afflictionEffect", reason, "name=%.63s site=%.63s", name, siteName);
+        refuseLuaCall(mod, "coe5.modAfflictionEffect", reason, "name=%.63s site=%.63s", name, siteName);
         return lua_pushnil(L), 1;
     }
     lua_pushvalue(L, 3);
     int r = afflictionEffectCount++;
     afflictionEffects[r] = (AfflictionEffect){s, luaL_ref(L, LUA_REGISTRYINDEX), k, stat, 0};
     linkAfflictionEffect(r);
+    if (stat == AFFLICTION_STAT_ABILITY) setWallWords();
     writeLog("affliction_effect_added", "mod=%s name=%.63s site=%s declared=%d", mod, customAfflictions[k].name, afflictionStatName(stat),
              customAfflictionDeclared(k));
     lua_pushboolean(L, 1);
     return 1;
+}
+
+static void recountAfflictionStats(void) {
+    memset(afflictionEffectFirst, 0, sizeof afflictionEffectFirst);
+    memset(afflictionStatHolders, 0, sizeof afflictionStatHolders);
+    for (int k = 0; k < customAfflictionCount; k++) customAfflictions[k].effectStats = 0;
+    for (int r = 0; r < afflictionEffectCount; r++) linkAfflictionEffect(r);
+    for (int k = 0; k < customAfflictionCount; k++) noteAfflictionWordStats(k);
 }
 
 static void dropAfflictionEffects(const LuaScript *s) {
@@ -281,8 +300,6 @@ static void dropAfflictionEffects(const LuaScript *s) {
         if (afflictionEffects[r].s != s) afflictionEffects[kept++] = afflictionEffects[r];
     if (kept == afflictionEffectCount) return;
     afflictionEffectCount = kept;
-    memset(afflictionEffectFirst, 0, sizeof afflictionEffectFirst);
-    memset(afflictionStatHolders, 0, sizeof afflictionStatHolders);
-    for (int k = 0; k < customAfflictionCount; k++) customAfflictions[k].effectStats = 0;
-    for (int r = 0; r < afflictionEffectCount; r++) linkAfflictionEffect(r);
+    recountAfflictionStats();
+    setWallWords();
 }

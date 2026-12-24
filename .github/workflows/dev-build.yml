@@ -120,6 +120,19 @@ jobs:
           {
             echo "CoE5SE $VERSION, built from dev at $GITHUB_SHA."
             echo
+            # latest: the installer takes the newer of this dev build and the latest release.
+            echo "Windows (PowerShell):"
+            echo
+            echo '```'
+            echo '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/musical-pianist/coe5se-installer/main/install.ps1))) latest'
+            echo '```'
+            echo
+            echo "Mac (Terminal):"
+            echo
+            echo '```'
+            echo 'curl -fsSL https://raw.githubusercontent.com/musical-pianist/coe5se-installer/main/install.sh | bash -s latest'
+            echo '```'
+            echo
             # What dev has gained since the last release: .github/DEV_NOTES.md below its --- line, when it has any.
             if sed '1,/^---$/d' .github/DEV_NOTES.md | grep -q '[^[:space:]]'; then
               sed '1,/^---$/d' .github/DEV_NOTES.md | sed '/[^[:space:]]/,$!d'

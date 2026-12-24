@@ -97,19 +97,15 @@ static int flagOffLineHook(const char *line, size_t len, int mod, int level) {
         setMonsterFlag(flag->bit, 0);
         return 1;
     }
-    int taken = clearRecordFlagWord(monsterAt, RECORD_MONSTER, line, len) + clearRecordFlagWord(itemAt, RECORD_ITEM, line, len) +
-                clearRecordFlagWord(weapon >= 0 && weapon < tableRecords(TABLE_WEAPON) ? tableAddress(TABLE_WEAPON) + (size_t)weapon * WEAPON_SIZE : NULL, RECORD_WEAPON, line, len) +
+    int weaponTaken = clearRecordFlagWord(weapon >= 0 && weapon < tableRecords(TABLE_WEAPON) ? tableAddress(TABLE_WEAPON) + (size_t)weapon * WEAPON_SIZE : NULL, RECORD_WEAPON, line, len);
+    if (weaponTaken) clearKillWordRules(weapon, line, len);
+    int taken = clearRecordFlagWord(monsterAt, RECORD_MONSTER, line, len) + clearRecordFlagWord(itemAt, RECORD_ITEM, line, len) + weaponTaken +
                 clearRecordFlagWord(terrain >= 0 && terrain < TERRAIN_TABLE_MAX ? GAME_PTR(RVA_TERRAIN_TABLE) + (size_t)terrain * TERRAIN_SIZE : NULL, RECORD_TERRAIN, line, len) +
                 clearRecordFlagWord(ritual >= 0 && ritual < ritualSlotCount() ? gameBase + ritualTableRva() + (size_t)ritual * RITUAL_SIZE : NULL, RECORD_RITUAL, line, len);
     if (taken) return 1;
     if (!flag) return 0;
     monsterFlagLine(flag->word, flag->bit, 0, mod);
     return 1;
-}
-
-static int declinedFlagOffLine(const char *line) {
-    size_t len = strcspn(line, " \t");
-    return gameFlagWord(line, len) && isFlagOff(line + len);
 }
 
 static void monsterFlagWordsInit(void) {

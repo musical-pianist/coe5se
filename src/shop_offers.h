@@ -127,7 +127,7 @@ static int shopAddFlags(int kind, int importance) {
 
 // ---- The game's numbers the chance rules read ---------------------------------------------------
 static int shopPlayerAbility(int player, int ability) {
-    return GAME_FN(int (*)(int, int, int), RVA_PLAYER_ABILITY)(player, ability, 1);
+    return playerAbilityThroughSite(player, ability, 1);
 }
 static int shopGuildCount(int player, int kind, int where) {
     return GAME_FN(int (*)(int, int, int, int), RVA_ENCHANT_COUNT)(player, kind, where, where);
@@ -152,7 +152,7 @@ static unsigned long long shopSquareTerrainFlags(int x, int y) {
     return *(const unsigned long long *)(gameBase + RVA_TERRAIN_TABLE + (size_t)t * TERRAIN_SIZE + TERRAIN_FLAGS);
 }
 static int shopTownPoints(int player) {
-    int w = G32(RVA_MAP_W), h = G32(RVA_MAP_H), towns = 0, cities = 0;
+    int w = G32(RVA_MAP_DEPTH), h = G32(RVA_MAP_H), towns = 0, cities = 0;
     for (int x = 0; x < w; x++)
         for (int y = 0; y < h; y++) {
             if (*(const signed char *)(squareRecordAt(x, y) + SQUARE_OWNER) != player) continue;
@@ -164,11 +164,11 @@ static int shopTownPoints(int player) {
     return n < 10 ? n : 10;
 }
 static int shopHasCitadelIn(int player, int group) {
-    int w = G32(RVA_MAP_W), h = G32(RVA_MAP_H);
+    int w = G32(RVA_MAP_DEPTH), h = G32(RVA_MAP_H);
     for (int x = 0; x < w; x++)
         for (int y = 0; y < h; y++)
             if (*(const signed char *)(squareRecordAt(x, y) + SQUARE_OWNER) == player &&
-                GAME_FN(int (*)(int, int, int), RVA_SQUARE_IS_CITADEL_FOR)(player, x, y) &&
+                squareCitadelFor(player, x, y) &&
                 GAME_FN(int (*)(int, int, int), RVA_TERRAIN_MATCH)(group, x, y))
                 return 1;
     return 0;
@@ -328,7 +328,7 @@ static void rollShopRow(const ShopRow *r, int player) {
     const char *name = r->name;
     int gold;
     if (r->count == -1) {
-        int item = GAME_FN(int (*)(int, int, int, int, int), RVA_RANDOM_ITEM_PICK)(-1, -1, 0, 0, 0);
+        int item = ((int (*)(int, int, int, int, int))siteEntry(SITE_RANDOM_ITEM_PICK, GAME_PTR(RVA_RANDOM_ITEM_PICK)))(-1, -1, 0, 0, 0);
         if (item < 0) return;
         int dice = GAME_FN(int (*)(int), RVA_DIE_OPEN_ENDED)(r->goldDie) + GAME_FN(int (*)(int), RVA_DIE_OPEN_ENDED)(r->goldDie);
         int mult = shopPlayerAbility(player, SHOP_ABILITY_MERCPRICE);
@@ -343,7 +343,7 @@ static void rollShopRow(const ShopRow *r, int player) {
     int entry = GAME_FN(ShopAddFn, RVA_SHOP_ADD)(r->count, name, gold, r->iron, r->named, r->kind, player, r->importance,
                                                 r->xcostType >= 0 ? xcost : NULL, r->terrain, r->limiter);
     if (entry < 0) return;
-    if (r->message) GAME_FN(int (*)(int), RVA_SHOP_OFFER_MESSAGE)(player);
+    if (r->message) ((int (*)(int))siteEntry(SITE_SHOP_OFFER_MESSAGE, GAME_PTR(RVA_SHOP_OFFER_MESSAGE)))(player);
     writeLog("shop_row_offered", "mod=%s offer=%s player=%d gold=%d", r->owner->mod, name, player, gold);
 }
 
@@ -373,27 +373,46 @@ static const char *shopOfferLine(int player, int e, char *line, size_t size) {
     return "Recruitment Offer";
 }
 
-static int dropShopOfferLine(int player, const char *title, const char *line) {
+static char *findShopOfferLine(int player, const char *title, const char *line, unsigned char **message) {
     size_t n = strlen(line);
     for (int m = 0; m <= G32(RVA_MESSAGE_LAST); m++) {
         unsigned char *msg = shopMessage(m);
         if (*(const short *)(msg + MESSAGE_TO) != player || strcmp((const char *)msg + MESSAGE_TITLE, title)) continue;
-        char *text = (char *)msg + MESSAGE_TEXT;
-        for (char *at = text; *at;) {
+        for (char *at = (char *)msg + MESSAGE_TEXT; *at;) {
             char *end = strchr(at, '\n');
             size_t len = end ? (size_t)(end - at) : strlen(at);
             if (len == n && !memcmp(at, line, n)) {
-                if (end) memmove(at, end + 1, strlen(end + 1) + 1);
-                else if (at > text) at[-1] = 0;
-                else at[0] = 0;
-                if (!text[0]) *(short *)(msg + MESSAGE_TO) = -1;
-                return 1;
+                *message = msg;
+                return at;
             }
             if (!end) break;
             at = end + 1;
         }
     }
-    return 0;
+    return NULL;
+}
+
+static int dropShopOfferLine(int player, const char *title, const char *line) {
+    unsigned char *msg;
+    char *at = findShopOfferLine(player, title, line, &msg), *text = at ? (char *)msg + MESSAGE_TEXT : NULL;
+    if (!at) return 0;
+    char *end = strchr(at, '\n');
+    if (end) memmove(at, end + 1, strlen(end + 1) + 1);
+    else if (at > text) at[-1] = 0;
+    else at[0] = 0;
+    if (!text[0]) *(short *)(msg + MESSAGE_TO) = -1;
+    return 1;
+}
+
+static int replaceShopOfferLine(int player, const char *title, const char *line, const char *with) {
+    unsigned char *msg;
+    char *at = findShopOfferLine(player, title, line, &msg);
+    if (!at) return 0;
+    size_t n = strlen(line), w = strlen(with), rest = strlen(at + n) + 1, before = (size_t)(at - ((char *)msg + MESSAGE_TEXT));
+    if (before + w + rest > ADD_MESSAGE_TEXT_SIZE) return 0;
+    memmove(at + w, at + n, rest);
+    memcpy(at, with, w);
+    return 1;
 }
 
 static void mergeShopMessages(int player) {
@@ -453,14 +472,17 @@ static void shopProcessOfferHook(int player, void *record, int temples, int libr
 #endif
     int entry = PSLOT32(RVA_SHOP_LAST, player, PLAYER_BLOCK_SIZE);
     unsigned char copy[CLASS_RECRUIT_SIZE];
-    int bonus = recBonusOfferCopy(player, record, copy);
-    recBonusRoll.record = record, recBonusRoll.rolled = bonus ? copy : record;
+    int bonus = recBonusOfferCopy(player, record, copy), count = mixedRecruitRollCount(record), copied = bonus || count;
+    if (copied && !bonus) memcpy(copy, record, sizeof copy);
+    if (count) *(int *)(copy + RECRUIT_COUNT) = count;
+    recBonusRoll.record = record, recBonusRoll.rolled = copied ? copy : record;
 #ifndef __APPLE__
     uintptr_t result =
 #endif
-        GAME_FN(ShopProcessOfferFn, RVA_SHOP_PROCESS_OFFER)(player, bonus ? copy : record, temples, libraries, terrain);
+        GAME_FN(ShopProcessOfferFn, RVA_SHOP_PROCESS_OFFER)(player, copied ? copy : record, temples, libraries, terrain);
     recBonusRoll.record = recBonusRoll.rolled = NULL;
     if (bonus) recBonusAfterRoll(player, record, copy, entry);
+    mixedRecruitAfterRoll(player, record, entry);
     if (shopBuild.active && shopBuild.player == player) {
         for (int e = entry + 1; e <= PSLOT32(RVA_SHOP_LAST, player, PLAYER_BLOCK_SIZE) && e < SHOP_OFFERS_MAX; e++) shopBuild.entryFromRecords[e] = 1;
     }
@@ -477,6 +499,7 @@ static void shopBuildHook(int player) {
     carriedSitesShopBuild(player, 1);
     if ((!rows && !cut) || player < 0 || player >= PLAYER_SLOTS) {
         GAME_FN(void (*)(int), RVA_SHOP_BUILD)(player);
+        restoreMixedRecruitCounts(player);
         carriedSitesShopBuild(player, 0);
         drawClassHero(player);
         return;
@@ -485,6 +508,7 @@ static void shopBuildHook(int player) {
     shopBuild.active = 1, shopBuild.player = player;
     GAME_FN(void (*)(int), RVA_SHOP_BUILD)(player);
     shopBuild.active = 0;
+    restoreMixedRecruitCounts(player);
     emptyBuiltinOffers(player, rows, cut);
     for (int i = 0; rows && i < shopRowCount; i++)
         if (shopRowLive(shopRows[i])) rollShopRow(shopRows[i], player);
@@ -622,9 +646,13 @@ static int readShopRowFields(lua_State *L, const char *call, ShopRow *r) {
     int aiImportant = r->importance > 0, aiNever = r->importance < 0, explodes = r->dieKind == DIE_EXPLODES;
     if (!shopRowIntField(L, call, "count", &r->count, 1, 1000) || !shopRowIntField(L, call, "gold", &r->gold, 0, 1000000) ||
         !shopRowIntField(L, call, "goldDie", &r->goldDie, 0, 100000) || !shopRowIntField(L, call, "iron", &r->iron, 0, 1000000) ||
-        !shopRowIntField(L, call, "terrain", &r->terrain, TERRAIN_MATCH_CODE_MIN, 11999) ||
+        !shopRowIntField(L, call, "terrain", &r->terrain, TERRAIN_MATCH_CODE_MIN, TERRAIN_MATCH_NOT + TERRAIN_TABLE_MAX - 1) ||
         !shopRowIntField(L, call, "outOf", &r->outOf, 1, 1000000))
         return 0;
+    if (!isTerrainMatchCode(r->terrain)) {
+        refuseLuaCall(runningLuaMod(), call, "bad_field", "field=%s", "terrain");
+        return 0;
+    }
     shopRowBoolField(L, "commander", &r->named);
     shopRowBoolField(L, "oncePerOffer", &once);
     shopRowBoolField(L, "extra", &extra);

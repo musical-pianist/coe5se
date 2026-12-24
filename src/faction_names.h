@@ -1,7 +1,7 @@
 #pragma once
 
 #define FACTION_REF_PLACEHOLDER 2000000
-#define FACTION_LINE_MAX        PLANE_LINE_MAX
+#define FACTION_LINE_MAX        50000
 
 enum { FACTION_REF_RITUAL, FACTION_REF_MONSTER };
 
@@ -17,7 +17,7 @@ static const struct { const char *word; int texts; } FACTION_EVENT_CONDITIONS[] 
     {"hasitem", 1},     {"hasitemhere", 1}, {"hasaffunithere", 0}, {"minunits", 1}, {"minunitshere", 1},
 };
 static const struct { const char *word; int texts; } FACTION_EVENT_COMMANDS[] = {
-    {"playercolor", 0}, {"addresources", 0}, {"message", 1}, {"newunits", 1}, {"promoteunits", 2}, {"reveal", 0}, {"changeowner", 0},
+    {"addresources", 0}, {"message", 1}, {"newunits", 1}, {"promoteunits", 2}, {"reveal", 0}, {"changeowner", 0},
 };
 
 typedef struct {
@@ -69,11 +69,30 @@ static const char *factionNumberWordLine(const char *line, size_t len, const cha
     return putPlayerNumber(line, args, rest, number, factionNameLine, word, spellModName(mod)) ? factionNameLine : NULL;
 }
 
+static const char *playercolorNameLine(const char *line, const char *args, int mod) {
+    char name[FACTION_NAME_SIZE + 2];
+    const char *rest = args;
+    int nameLen = readSpellQuoted(&rest, name, sizeof name);
+    Faction *f = nameLen > 0 && nameLen < FACTION_NAME_SIZE ? findFaction(name) : NULL;
+    if (f && f->fromPass != FACTION_EARLIER_PASS) {
+        for (int i = 0; i < 3; i++) f->colour[i] = (float)(terrainRecruitIntArg(rest, i) * (1.0 / 255));
+        f->hasColour = 1;
+        return NULL;
+    }
+    int player = nameLen > 0 && nameLen < FACTION_NAME_SIZE ? factionPresetNamed(name) : -1;
+    if (player < 0) {
+        refuseC5mLine("playercolor", spellModName(mod), nameLen <= 0 ? "no_name" : "unknown_faction", "line=%d faction=%.40s", G32(RVA_MOD_LINE), name);
+        return NULL;
+    }
+    return putPlayerNumber(line, args, rest, player, factionNameLine, "playercolor", spellModName(mod)) ? factionNameLine : NULL;
+}
+
 static const char *factionNameLineHook(const char *line, size_t len, int mod, int level) {
     if (level != 2) return line;
     const char *args = line + len;
     while (*args == ' ' || *args == '\t') args++;
     if (*args != '"') return line;
+    if (spellWordIs(line, len, "playercolor")) return playercolorNameLine(line, args, mod);
     for (size_t i = 0; i < sizeof FACTION_PLAYER_WORDS / sizeof FACTION_PLAYER_WORDS[0]; i++)
         if (spellWordIs(line, len, FACTION_PLAYER_WORDS[i].word))
             return factionNumberWordLine(line, len, args, mod, FACTION_PLAYER_WORDS[i].kind, FACTION_PLAYER_WORDS[i].id);
@@ -205,6 +224,7 @@ static int declinedFactionNameLine(const char *line, size_t len) {
     if (*args != '"') return 0;
     for (size_t i = 0; i < sizeof FACTION_PLAYER_WORDS / sizeof FACTION_PLAYER_WORDS[0]; i++)
         if (spellWordIs(line, len, FACTION_PLAYER_WORDS[i].word)) return 1;
+    if (spellWordIs(line, len, "playercolor")) return 1;
     int kind;
     return factionEventNameAt(line, len, &kind) != NULL;
 }

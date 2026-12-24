@@ -5,6 +5,8 @@
 #define SETTING_WORD        "newsetting"
 #define SETTING_PAGE_WORD   "newsettingpage"
 #define SETTING_HEADER_WORD "newsettingheader"
+#define SELECT_SETTING_WORD      "selectsetting"
+#define SELECT_SETTING_PAGE_WORD "selectsettingpage"
 
 #define SETTINGS_IN_INI   0
 #define SETTINGS_IN_C5SE  1
@@ -26,6 +28,14 @@ static const char *settingsFileSuffix(int in) {
 #define ID_KEY        20000
 _Static_assert(ID_SCREEN_END <= ID_SUBPAGE && ID_SUBPAGE + SETTING_PAGES_MAX <= ID_ONOFF, "a mod page's id ranges overlap");
 #define SETTING_NAME_SIZE 64
+
+typedef struct {
+    int defaultValue, defaultBefore;
+    int changed;
+    char label[SETTING_TEXT_MAX + 1], tip[SETTING_TIP_MAX + 1];
+    char options[SETTING_OPTIONS_MAX][SETTING_TEXT_MAX + 1];
+    char optionTips[SETTING_OPTIONS_MAX][SETTING_TIP_MAX + 1];
+} OwnSetting;
 
 typedef struct ModSetting {
     int entry;
@@ -54,20 +64,23 @@ typedef struct ModSetting {
     char underName[SETTING_NAME_SIZE];
     int underLine, underIn;
     char underWord[16], underSource[160];
+    OwnSetting *own;
 } ModSetting;
 
 typedef struct {
     char mod[MOD_NAME_MAX];
     char name[SETTING_NAME_MAX + 1], label[SETTING_TEXT_MAX + 1];
     int line, inSidecar;
+    char ownLabel[SETTING_TEXT_MAX + 1];
 } ModPage;
 
 typedef struct {
     char mod[MOD_NAME_MAX];
     int line;
-    char text[192];
+    char text[256];
     char file[MOD_NAME_MAX + INCLUDE_FILE_MAX + 2];
     char source[160];
+    char what[128];
 } BadLine;
 
 typedef struct {
@@ -419,12 +432,20 @@ static void sidecarRefusalFile(int in, const char *mod, const char **name, const
     *suffix = in >= SETTINGS_IN_INCLUDED ? includeLabelText(in - SETTINGS_IN_INCLUDED) + 1 : SIDECAR_SUFFIX;
 }
 
+static void noteConsoleC5mRefusal(const char *word, const char *mod, const char *reason, const char *details);
+static void noteLineError(const char *word, const char *mod, const char *reason, const char *details);
+#define CAUSE_ALL_MODS "all_mods"
 static PRINTF_FORMAT(4, 5) void refuseC5mLine(const char *word, const char *mod, const char *reason, const char *fmt, ...) {
+    if (refusalsQuiet) return;
     va_list ap;
+    char details[512];
+    va_start(ap, fmt);
+    vsnprintf(details, sizeof details, fmt, ap);
+    va_end(ap);
+    noteConsoleC5mRefusal(word, mod, reason, details);
+    noteLineError(word, mod, reason, details);
     va_start(ap, fmt);
     if (readingSidecarNow()) {
-        char details[512];
-        vsnprintf(details, sizeof details, fmt, ap);
         int label = includedLabelNow();
         const char *name, *suffix;
         sidecarRefusalFile(label >= 0 ? SETTINGS_IN_INCLUDED + label : SETTINGS_IN_C5SE, mod, &name, &suffix);
@@ -436,6 +457,7 @@ static PRINTF_FORMAT(4, 5) void refuseC5mLine(const char *word, const char *mod,
 }
 
 static PRINTF_FORMAT(5, 6) void refuseSidecarLine(int in, const char *word, const char *mod, const char *reason, const char *fmt, ...) {
+    if (refusalsQuiet) return;
     char details[512];
     va_list ap;
     va_start(ap, fmt);
@@ -447,6 +469,7 @@ static PRINTF_FORMAT(5, 6) void refuseSidecarLine(int in, const char *word, cons
     }
     const char *name, *suffix;
     sidecarRefusalFile(in, mod, &name, &suffix);
+    noteLineError(word, mod, reason, details);
     logSidecarRefusal(word, mod, reason, details, name, suffix);
 }
 
@@ -466,19 +489,6 @@ static int modIndexByName(const char *name) {
 static int modEnabledByName(const char *name) {
     int m = modIndexByName(name);
     return m >= 0 && modEnabled(m);
-}
-
-static int isInLocalModsFolder(const char *name) {
-    int m = modIndexByName(name);
-    if (m < 0) return 0;
-    char dir[MAX_PATH];
-    if (!buildPath(dir, sizeof dir, __func__, "%s" USER_DIR_SEP "mods" USER_DIR_SEP, userDir())) return 0;
-    const char *a = modFolder(m), *b = dir;
-    for (; *a && *b; a++, b++) {
-        char x = *a == '\\' ? '/' : (char)tolower((unsigned char)*a), y = *b == '\\' ? '/' : (char)tolower((unsigned char)*b);
-        if (x != y) return 0;
-    }
-    return !*b;
 }
 
 // ---- Reading a .c5m line -------------------------------------------------------------------------

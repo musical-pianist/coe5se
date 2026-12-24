@@ -10,5 +10,9 @@ kern_return_t mach_vm_protect(vm_map_t target_task, mach_vm_address_t address, m
 kern_return_t mach_vm_region(vm_map_read_t target_task, mach_vm_address_t *address, mach_vm_size_t *size,
                              vm_region_flavor_t flavor, vm_region_info_t info, mach_msg_type_number_t *infoCnt,
                              mach_port_t *object_name);
+kern_return_t mach_vm_remap(vm_map_t target_task, mach_vm_address_t *target_address, mach_vm_size_t size,
+                            mach_vm_offset_t mask, int flags, vm_map_t src_task, mach_vm_address_t src_address,
+                            boolean_t copy, vm_prot_t *cur_protection, vm_prot_t *max_protection,
+                            vm_inherit_t inheritance);
 
 #endif

@@ -12,6 +12,7 @@
 #define LUA_STEP_LIMIT      20000000
 #define LUA_STEP_LIMIT_TEXT "20000000"
 #define LUA_HOOK_STEPS      10000
+#define CONSOLE_HOOK_STEPS  100
 
 static const PluginApi *const luaApi = &API;
 
@@ -46,8 +47,12 @@ typedef struct {
     int stopLogged;
     long long stepsLeft;
     unsigned long stepsFrame;
+    long long stepsLeftAside;
+    unsigned long stepsFrameAside;
+    int hookStepsAside;
     int depth;
     int stopping;
+    int callEnds;
     size_t memory;
     int noticesDue, noticesShown;
     const char *lanStopReason;
@@ -63,24 +68,60 @@ typedef struct {
     unsigned unorderedKeysWarned;
 } LuaScript;
 static CallSite luaRunningSite = SITE_COUNT;
+static int luaDrawingFrom;
+static int luaDrawingNow(void) { return luaDrawingFrom && luaCodeRunning >= luaDrawingFrom; }
+
+static int gameDrawingFight;
+static int markGameDrawing(void) {
+    int before = gameDrawingFight;
+    gameDrawingFight = 1;
+    return before;
+}
+static int markScriptScreen(const char *call) {
+    return *(const unsigned char *)GAME_PTR(RVA_IN_BATTLE) && luaCallWaitsForPlayer(call) ? markGameDrawing() : gameDrawingFight;
+}
+
+typedef struct { CallSite site; int drawingFrom; } LuaSiteBefore;
+static LuaSiteBefore enterLuaSite(CallSite site) {
+    LuaSiteBefore before = {luaRunningSite, luaDrawingFrom};
+    if (!luaDrawingNow()) luaDrawingFrom = site == SITE_COUNT || isPersonalSite(site) ? luaCodeRunning + 1 : 0;
+    luaRunningSite = site;
+    return before;
+}
+static void leaveLuaSite(LuaSiteBefore before) { luaRunningSite = before.site, luaDrawingFrom = before.drawingFrom; }
 static void noteBattleScriptCall(const LuaScript *s);
+static void noteConsoleRefusal(const char *mod, const char *call, const char *reason, const char *detail);
+static void noteConsoleError(const char *mod, const char *error);
+
+static struct {
+    LuaScript *script;
+    int spent;
+} consoleLine;
+enum { CONSOLE_STOP_NONE, CONSOLE_STOP_STEPS, CONSOLE_STOP_ESC, CONSOLE_STOP_WINDOW, CONSOLE_STOP_KINDS };
+static char consoleStopKeys[CONSOLE_STOP_KINDS];
+static int consoleLineRuns(const LuaScript *s) { return s && consoleLine.script == s; }
+static int luaHookSteps(const LuaScript *s) { return consoleLineRuns(s) ? CONSOLE_HOOK_STEPS : LUA_HOOK_STEPS; }
 
 static int netReplayRunning(void) {
     return *(const unsigned char *)GAME_PTR(RVA_IN_BATTLE) && *(const unsigned char *)GAME_PTR(RVA_BATTLE_IS_REPLAY);
 }
 static int luaSiteOpenNow(const LuaScript *s, CallSite site) {
+    if (consoleBusyFrame && consoleLineRuns(s)) return 0;
     NetRole role = netRoleNow();
     return role == NET_ROLE_SINGLE || luaSiteOpenFor(role, modClassNow(s->mod), site, netClientLoading);
 }
 static int luaCallbackOpenNow(const LuaScript *s) {
+    if (consoleBusyFrame && consoleLineRuns(s)) return 0;
     NetRole role = netRoleNow();
     return role == NET_ROLE_SINGLE || luaCallbackOpenFor(role, modClassNow(s->mod), netClientLoading);
 }
 static int luaObserverOpenNow(const LuaScript *s, CallSite site) {
+    if (consoleBusyFrame && consoleLineRuns(s)) return 0;
     NetRole role = netRoleNow();
     return role == NET_ROLE_SINGLE || luaObserverOpenFor(role, modClassNow(s->mod), site, netClientLoading);
 }
 static int luaGameLogicOpenNow(const LuaScript *s) {
+    if (consoleBusyFrame && consoleLineRuns(s)) return 0;
     NetRole role = netRoleNow();
     return role == NET_ROLE_SINGLE || luaGameLogicOpenFor(role, modClassNow(s->mod), netClientLoading, netClientInTurn);
 }
@@ -148,6 +189,15 @@ static PRINTF_FORMAT(4, 5) void refuseLuaCall(const char *mod, const char *call,
     }
     va_list ap;
     va_start(ap, fmt);
+    char detail[160 + 16];
+    va_list copy;
+    va_copy(copy, ap);
+    int whole = vsnprintf(detail, 160, fmt, copy);
+    va_end(copy);
+    endAtWholeLetter(detail, 160);
+    int kept = (int)strlen(detail);
+    if (whole > kept) snprintf(detail + kept, sizeof detail - (size_t)kept, "...+%d", whole - kept);
+    noteConsoleRefusal(mod ? mod : "?", call, reason, detail);
     logRefusal("lua_refused", call, "mod", mod ? mod : "?", reason, fmt, ap);
     va_end(ap);
 }
@@ -178,6 +228,34 @@ static int noteLanScriptStop(LuaScript *s, const char *reason) {
 }
 
 static void luaStepHook(lua_State *L, lua_Debug *ar);
+
+// ---- A console line's own budget (lua_console.h) ------------------------------------------------
+static int consoleLineSpent(const LuaScript *s) { return consoleLineRuns(s) && consoleLine.spent; }
+static int raiseConsoleStop(lua_State *L) {
+    lua_sethook(L, luaStepHook, LUA_MASKCOUNT, 1);
+    lua_rawgetp(L, LUA_REGISTRYINDEX, &consoleStopKeys[consoleLine.spent]);
+    return lua_error(L);
+}
+static int spendConsoleLine(lua_State *L, LuaScript *s, int why) {
+    consoleLine.spent = why;
+    if (s->L) lua_sethook(s->L, luaStepHook, LUA_MASKCOUNT, 1);
+    return raiseConsoleStop(L);
+}
+static void watchConsoleLine(lua_State *L, LuaScript *s);
+
+// ---- A call CoE5SE ends, its script kept --------------------------------------------------------
+static char callEndKey;
+static int raiseLuaCallEnd(lua_State *L) {
+    lua_sethook(L, luaStepHook, LUA_MASKCOUNT, 1);
+    lua_pushlightuserdata(L, &callEndKey);
+    return lua_error(L);
+}
+static int endLuaCall(lua_State *L, LuaScript *s) {
+    s->callEnds = 1;
+    if (s->L) lua_sethook(s->L, luaStepHook, LUA_MASKCOUNT, 1);
+    return raiseLuaCallEnd(L);
+}
+
 static void stopLuaScript(LuaScript *s, int why, const char *detail) {
     if (s->stopping) return;
     s->stopping = why;
@@ -210,8 +288,25 @@ static void luaStepHook(lua_State *L, lua_Debug *ar) {
     LuaScript *s = luaScriptOf(L);
     if (!s) return;
     if (!s->stopping) {
-        s->stepsLeft -= LUA_HOOK_STEPS;
-        if (s->stepsLeft > 0) return;
+        if (consoleLineSpent(s)) {
+            raiseConsoleStop(L);
+            return;
+        }
+        if (s->callEnds) {
+            raiseLuaCallEnd(L);
+            return;
+        }
+        int steps = lua_gethookcount(L), wanted = luaHookSteps(s);
+        if (steps != wanted) lua_sethook(L, luaStepHook, LUA_MASKCOUNT, wanted);
+        s->stepsLeft -= steps;
+        if (s->stepsLeft > 0) {
+            if (consoleLine.script) watchConsoleLine(L, s);
+            return;
+        }
+        if (consoleLineRuns(s)) {
+            spendConsoleLine(L, s, CONSOLE_STOP_STEPS);
+            return;
+        }
         stopLuaScriptForSteps(L, s);
     }
     raiseLuaStop(L, s);
@@ -221,8 +316,20 @@ void coe5seChargeLuaSteps(lua_State *L, size_t steps) {
     LuaScript *s = luaScriptOf(L);
     if (!s) return;
     if (!s->stopping) {
+        if (consoleLineSpent(s)) {
+            raiseConsoleStop(L);
+            return;
+        }
+        if (s->callEnds) {
+            raiseLuaCallEnd(L);
+            return;
+        }
         s->stepsLeft -= steps < LUA_STEP_LIMIT ? (long long)steps : LUA_STEP_LIMIT;
         if (s->stepsLeft > 0) return;
+        if (consoleLineRuns(s)) {
+            spendConsoleLine(L, s, CONSOLE_STOP_STEPS);
+            return;
+        }
         stopLuaScriptForSteps(L, s);
     }
     raiseLuaStop(L, s);
@@ -269,6 +376,10 @@ static void closeDeadLuaScript(LuaScript *s) {
 
 static int luaMemoryFits(LuaScript *s, size_t grow) {
     char detail[128 + MOD_NAME_MAX];
+    if (consoleLineRuns(s) && (s->memory + grow > luaMemoryScriptMax || luaMemoryTotal + grow > luaMemoryTotalMax)) {
+        refuseLuaCall(s->mod, "console", "memory_cap", "bytes=%zu max=%zu total=%zu", s->memory + grow, luaMemoryScriptMax, luaMemoryTotal + grow);
+        return 0;
+    }
     if (s->memory + grow > luaMemoryScriptMax) {
         snprintf(detail, sizeof detail, "bytes=%zu max=%zu", s->memory + grow, luaMemoryScriptMax);
         stopLuaScript(s, LUA_STOP_MEMORY, detail);
@@ -322,6 +433,28 @@ static int runLuaProtectedCall(lua_State *L) {
     return c->nresults;
 }
 
+static const char *formatLuaErrorValue(lua_State *L, char *out, size_t size) {
+    int type = lua_type(L, -1);
+    if (type == LUA_TSTRING) snprintf(out, size, "%s", lua_tostring(L, -1));
+    else if (type == LUA_TNUMBER && lua_isinteger(L, -1)) snprintf(out, size, "%lld", (long long)lua_tointeger(L, -1));
+    else if (type == LUA_TNUMBER) snprintf(out, size, "%.14g", (double)lua_tonumber(L, -1));
+    else snprintf(out, size, "(error object is a %s value)", lua_typename(L, type));
+    endAtWholeLetter(out, size);
+    return out;
+}
+
+static int consoleTakesScriptError(const char *mod, const char *error);
+
+static void failLuaScript(LuaScript *s, const char *line) {
+    writeLogError("lua_error", "mod=%s error=%s", s->mod, line);
+    if (!consoleTakesScriptError(s->mod, line)) noteConsoleError(s->mod, line);
+    previewScriptNote(s->mod, "", 0, "", "", PREVIEW_SCRIPT_ERROR, line);
+    s->dead = 1;
+    noteLanScriptStop(s, LUA_STOP_REASON_ERROR);
+    if (!s->stopLogged) writeLogError("lua_script_stopped", "mod=%s reason=script_error", s->mod);
+    s->stopLogged = 1;
+}
+
 static int callLuaProtected(LuaScript *s, LuaPushFn push, void *ctx, int nresults) {
     if (!lua_checkstack(s->L, 2)) {
         refuseLuaCall(s->mod, "script", "out_of_memory", "stack=full");
@@ -340,23 +473,27 @@ static int callLuaProtected(LuaScript *s, LuaPushFn push, void *ctx, int nresult
     luaCodeRunning--;
     luaRunning = outer;
     s->depth--;
+    if (s->callEnds) {
+        s->callEnds = 0;
+        if (!s->stopping) {
+            lua_sethook(s->L, luaStepHook, LUA_MASKCOUNT, luaHookSteps(s));
+            lua_pop(s->L, rc == LUA_OK ? nresults : 1);
+            closeDeadLuaScript(s);
+            return 0;
+        }
+    }
     if (rc == LUA_OK) {
         if (!nresults) closeDeadLuaScript(s);
         return 1;
     }
+    if (consoleLineSpent(s)) {
+        lua_pop(s->L, 1);
+        return 0;
+    }
     char line[600];
-    int type = lua_type(s->L, -1);
-    if (type == LUA_TSTRING) snprintf(line, sizeof line, "%s", lua_tostring(s->L, -1));
-    else if (type == LUA_TNUMBER && lua_isinteger(s->L, -1)) snprintf(line, sizeof line, "%lld", (long long)lua_tointeger(s->L, -1));
-    else if (type == LUA_TNUMBER) snprintf(line, sizeof line, "%.14g", (double)lua_tonumber(s->L, -1));
-    else snprintf(line, sizeof line, "(error object is a %s value)", lua_typename(s->L, type));
-    writeLogError("lua_error", "mod=%s error=%s", s->mod, line);
-    previewScriptNote(s->mod, "", 0, "", "", PREVIEW_SCRIPT_ERROR, line);
+    formatLuaErrorValue(s->L, line, sizeof line);
     lua_pop(s->L, 1);
-    s->dead = 1;
-    noteLanScriptStop(s, LUA_STOP_REASON_ERROR);
-    if (!s->stopLogged) writeLogError("lua_script_stopped", "mod=%s reason=script_error", s->mod);
-    s->stopLogged = 1;
+    failLuaScript(s, line);
     closeDeadLuaScript(s);
     return 0;
 }
@@ -375,7 +512,10 @@ static int runLuaCallback(int i, int wantResult, int fallback) {
     if (i < 0 || i >= luaCallbackCount) return fallback;
     LuaCallback c = luaCallbacks[i];
     if (!c.s || c.s->dead || !luaCallbackOpenNow(c.s)) return fallback;
-    if (!callLuaProtected(c.s, pushLuaRef, &c.ref, 1)) return fallback;
+    LuaSiteBefore before = enterLuaSite(SITE_COUNT);
+    int ok = callLuaProtected(c.s, pushLuaRef, &c.ref, 1);
+    leaveLuaSite(before);
+    if (!ok) return fallback;
     int r = wantResult ? (lua_isnumber(c.s->L, -1) ? (int)lua_tointeger(c.s->L, -1) : lua_toboolean(c.s->L, -1)) : fallback;
     lua_pop(c.s->L, 1);
     closeDeadLuaScript(c.s);
@@ -389,7 +529,10 @@ static int runLuaVisible(int i) {
     LuaCallback c = luaCallbacks[i];
     if (!c.s || c.s->dead || !luaCallbackOpenNow(c.s)) return 0;
     if (c.refVisible == LUA_NOREF) return 1;
-    if (!callLuaProtected(c.s, pushLuaRef, &c.refVisible, 1)) return 0;
+    LuaSiteBefore before = enterLuaSite(SITE_COUNT);
+    int ok = callLuaProtected(c.s, pushLuaRef, &c.refVisible, 1);
+    leaveLuaSite(before);
+    if (!ok) return 0;
     int r = lua_toboolean(c.s->L, -1);
     lua_pop(c.s->L, 1);
     closeDeadLuaScript(c.s);

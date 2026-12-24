@@ -57,13 +57,6 @@ static void keepweaponsLine(const char *args, int mod, int level) {
 }
 
 // ---- The rows ------------------------------------------------------------------------------------------------------
-#define ATTACK_TYPE_MELEE 1
-
-typedef struct {
-    int type, weapon;
-    long long value;
-} UnitAttackRow;
-
 static int weaponDealsDamage(int weapon) {
     if (weapon < 0 || weapon >= tableRecords(TABLE_WEAPON)) return 0;
     return *(const long long *)(tableAddress(TABLE_WEAPON) + (size_t)weapon * WEAPON_SIZE + WEAPON_DMG) != 0;
@@ -73,7 +66,7 @@ static int weaponUnitMonster(int unit) { return (short)G16(RVA_UNIT_MONSTER + (s
 
 static int unitWeaponRowsDiffer(int unit) {
     if (unit < 0 || unit >= UNIT_TABLE_MAX) return 0;
-    return unitNeedsItemSlots(unit) || monsterKeepsWeapons(weaponUnitMonster(unit));
+    return unitNeedsItemSlots(unit) || monsterKeepsWeapons(weaponUnitMonster(unit)) || unitPathsDiffer(unit);
 }
 
 static unsigned char weaponsDroppedLogged[UNIT_TABLE_MAX / 8 + 1];
@@ -82,14 +75,8 @@ static int buildUnitAttackRows(int unit, UnitAttackRow rows[MONSTER_ATTACK_MAX],
     *dropped = 0;
     const unsigned char *record = monsterRecord(weaponUnitMonster(unit));
     if (!record) return -1;
-    int count = 0;
-    for (; count < MONSTER_ATTACK_MAX; count++) {
-        const unsigned char *row = record + MONSTER_ATTACKS + (size_t)count * MONSTER_ATTACK_SIZE;
-        if (*(const int *)row < 1) break;
-        rows[count].type = *(const int *)row;
-        rows[count].weapon = *(const int *)(row + MONSTER_ATTACK_WEAPON);
-        rows[count].value = *(const long long *)(row + MONSTER_ATTACK_VALUE);
-    }
+    int count = readMonsterAttackRows(record, rows);
+    applyTaughtPaths(unit, rows, &count);
     int own[MONSTER_ATTACK_MAX], damaging[MONSTER_ATTACK_MAX], damagingCount = 0;
     long long firstValue = 0;
     for (int r = 0; r < count; r++) {

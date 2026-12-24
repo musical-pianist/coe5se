@@ -1,16 +1,20 @@
-// @platform-split copy_hooks_mac: Mac hooks the copies of five sites' functions (Windows calls the functions)
+// @platform-split copy_hooks_mac: Mac hooks the copies of six sites' functions (Windows calls the functions)
 #pragma once
 #ifdef __APPLE__
 
-enum { COPY_COUNT, COPY_LIBRARY, COPY_TEST, COPY_UNIT_TEST };
+enum { COPY_COUNT, COPY_LIBRARY, COPY_TEST, COPY_UNIT_TEST, COPY_ABILITY, COPY_ABILITY_OF };
 typedef struct {
     CallSite site;
     int kind;
     unsigned start;
     unsigned exits[2];
-    unsigned char args[3];
+    unsigned short args[3];
     unsigned char result;
 } CopyHookMac;
+
+#define STARS_ABILITY_COPY(p) \
+    {SITE_PLAYER_ABILITY, COPY_ABILITY_OF, RVA_STARS_ABILITY_1_START + ((p) - 1) * STARS_ABILITY_STRIDE, \
+     {RVA_STARS_ABILITY_1_END + ((p) - 1) * STARS_ABILITY_STRIDE}, {p, 0x1ea, 1}, 20}
 
 static const CopyHookMac COPY_HOOKS_MAC[] = {
     {SITE_AI_COUNT_CITADELS, COPY_COUNT, RVA_CITADELS_MOVE_COPY_START, {RVA_CITADELS_MOVE_COPY_END}, {19}, 26},
@@ -33,6 +37,21 @@ static const CopyHookMac COPY_HOOKS_MAC[] = {
     {SITE_UNIT_INCAPACITATED, COPY_UNIT_TEST, RVA_INCAP_WEAPON_ATTACK_B_TEST, {RVA_INCAP_WEAPON_ATTACK_B_ACTS, RVA_INCAP_WEAPON_ATTACK_B_HELD}, {19}, 0},
     {SITE_UNIT_INCAPACITATED, COPY_UNIT_TEST, RVA_INCAP_WEAPON_HIT_TEST, {RVA_INCAP_WEAPON_HIT_RESUME}, {20}, 8},
     {SITE_UNIT_INCAPACITATED, COPY_UNIT_TEST, RVA_INCAP_TOKEN_DRAW, {RVA_INCAP_TOKEN_DRAW_ACTS, RVA_INCAP_TOKEN_DRAW_HELD}, {9}, 0},
+    {SITE_PLAYER_ABILITY, COPY_ABILITY, RVA_SHOP_ABILITY_1_START, {RVA_SHOP_ABILITY_1_END}, {19, 0xde, 1}, 24},
+    {SITE_PLAYER_ABILITY, COPY_ABILITY, RVA_SHOP_ABILITY_2_START, {RVA_SHOP_ABILITY_2_END}, {19, 0xf1, 1}, 24},
+    {SITE_PLAYER_ABILITY, COPY_ABILITY, RVA_SHOP_ABILITY_3_START, {RVA_SHOP_ABILITY_3_END}, {19, 0xe9, 1}, 24},
+    {SITE_PLAYER_ABILITY, COPY_ABILITY, RVA_SHOP_ABILITY_4_START, {RVA_SHOP_ABILITY_4_END}, {19, 0xea, 1}, 24},
+    {SITE_PLAYER_ABILITY, COPY_ABILITY, RVA_SHOP_ABILITY_5_START, {RVA_SHOP_ABILITY_5_END}, {19, 0xe0, 1}, 24},
+    {SITE_PLAYER_ABILITY, COPY_ABILITY, RVA_SHOP_ABILITY_6_START, {RVA_SHOP_ABILITY_6_END}, {19, 0xdf, 1}, 24},
+    {SITE_PLAYER_ABILITY, COPY_ABILITY, RVA_SHOP_ABILITY_7_START, {RVA_SHOP_ABILITY_7_END}, {19, 0xe1, 1}, 23},
+    {SITE_PLAYER_ABILITY, COPY_ABILITY, RVA_SHOP_ABILITY_8_START, {RVA_SHOP_ABILITY_8_END}, {19, 0xe9, 1}, 20},
+    {SITE_PLAYER_ABILITY, COPY_ABILITY, RVA_OFFER_ABILITY_1_START, {RVA_OFFER_ABILITY_1_END}, {19, 0x20d, 0}, 24},
+    {SITE_PLAYER_ABILITY, COPY_ABILITY, RVA_OFFER_ABILITY_2_START, {RVA_OFFER_ABILITY_2_END}, {19, 0x20d, 0}, 25},
+    {SITE_PLAYER_ABILITY, COPY_ABILITY_OF, RVA_STARS_ABILITY_0_START, {RVA_STARS_ABILITY_0_END}, {0, 0x1ea, 1}, 20},
+    STARS_ABILITY_COPY(1), STARS_ABILITY_COPY(2), STARS_ABILITY_COPY(3), STARS_ABILITY_COPY(4), STARS_ABILITY_COPY(5), STARS_ABILITY_COPY(6),
+    STARS_ABILITY_COPY(7), STARS_ABILITY_COPY(8), STARS_ABILITY_COPY(9), STARS_ABILITY_COPY(10), STARS_ABILITY_COPY(11), STARS_ABILITY_COPY(12),
+    STARS_ABILITY_COPY(13), STARS_ABILITY_COPY(14), STARS_ABILITY_COPY(15), STARS_ABILITY_COPY(16), STARS_ABILITY_COPY(17), STARS_ABILITY_COPY(18),
+    STARS_ABILITY_COPY(19), STARS_ABILITY_COPY(20), STARS_ABILITY_COPY(21), STARS_ABILITY_COPY(22), STARS_ABILITY_COPY(23),
 };
 static const unsigned FIRE_COPY_CALLS_MAC[] = {
     RVA_FIRE_COPY_1_CALL, RVA_FIRE_COPY_2_CALL, RVA_FIRE_COPY_3_CALL, RVA_FIRE_COPY_4_CALL, RVA_FIRE_COPY_5_CALL, RVA_FIRE_COPY_6_CALL,
@@ -41,7 +60,7 @@ static const unsigned FIRE_COPY_CALLS_MAC[] = {
 };
 #define FIRE_COPY_CALL_COUNT ((int)(sizeof FIRE_COPY_CALLS_MAC / sizeof FIRE_COPY_CALLS_MAC[0]))
 #define COPY_HOOK_COUNT ((int)(sizeof COPY_HOOKS_MAC / sizeof COPY_HOOKS_MAC[0]))
-#define COPY_EXITS_MAX 40
+#define COPY_EXITS_MAX 72
 
 typedef struct {
     StepHook step;
@@ -60,14 +79,16 @@ static void copyHookRun(StepContext *ctx, const StepHook *hook) {
     const CopyHookState *h = (const CopyHookState *)hook;
     const CopyHookMac *m = h->row;
     StubData *data = &coe5seStubData[m->site];
-    data->sp = (uintptr_t)ctx->sp;
+    data->sp = (uintptr_t)ctx->sp, data->returnTo = 0;
     memcpy(&data->d8, &ctx->q[8], 8);
     memcpy(&data->d9, &ctx->q[9], 8);
     void *head = *siteHead(m->site);
-    int a = (int)ctx->x[m->args[0]];
+    int a = m->kind == COPY_ABILITY_OF ? m->args[0] : (int)ctx->x[m->args[0]];
     int exit = 0;
     if (m->kind == COPY_COUNT) {
         ctx->x[m->result] = (uint32_t)((int (*)(int))head)(a);
+    } else if (m->kind == COPY_ABILITY || m->kind == COPY_ABILITY_OF) {
+        ctx->x[m->result] = (uint32_t)((int (*)(int, int, int))head)(a, m->args[1], m->args[2]);
     } else if (m->kind == COPY_LIBRARY) {
         int b = (int)ctx->x[m->args[1]], c = (int)ctx->x[m->args[2]];
         uint32_t enchant = (uint32_t)libraryEnchantOf(a, b, c), own = (uint32_t)libraryLevelOf(a, b, c);

@@ -56,9 +56,9 @@ static void drawCommanderLine(const CommanderLine *line, int id, float x, float 
     float *textColour = (float *)GAME_PTR(RVA_TEXT_COLOUR), saved[4] = {0};
     if (line->coloured) memcpy(saved, textColour, sizeof saved), memcpy(textColour, line->colour, sizeof saved);
     CALL_WITH_TEXT_LOOKED_UP(GAME_FN(void (*)(int, float, float, float, const char *, ...), RVA_DRAW_BUTTON_PLAIN)(
-        id, iconX + COMMANDER_LABEL_INSET * scale, y, size, "%s", translatedText(line->label)));
+        id, iconX + COMMANDER_LABEL_INSET * scale, y, size, "%s", shownText(translatedText(line->label))));
     if (line->coloured) memcpy(textColour, saved, sizeof saved);
-    if (line->tip[0]) CALL_WITH_TEXT_LOOKED_UP(GAME_FN(GameTextFn, RVA_TEXT)("%s", translatedText(line->tip)));
+    if (line->tip[0]) CALL_WITH_TEXT_LOOKED_UP(GAME_FN(GameTextFn, RVA_TEXT)("%s", shownText(translatedText(line->tip))));
 }
 
 typedef struct {
@@ -170,7 +170,7 @@ static void keepCommanderLinePress(int clicked) {
 
 static int luaCallbackRetired(int i);
 static int addCommanderLineFor(void *caller, const char *label, const char *tip, int icon, const float *colour, int lua) {
-    if (!label || !label[0]) {
+    if (!label || !textDraws(label, strlen(label))) {
         refuseApiCall(caller, "addCommanderLine", "no_label", "tooltip=%s", tip ? tip : "");
         return -1;
     }

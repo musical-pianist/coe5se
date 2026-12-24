@@ -1,6 +1,7 @@
 #pragma once
 
 #define LANGUAGE_WORD        "language"
+#define LANGUAGENAME_WORD    "languagename"
 #define LANGUAGE_TAG_MAX     35
 #define LANGUAGE_SUBTAG_MAX  8
 #define LANGUAGE_NAME_MAX    48
@@ -18,6 +19,8 @@ static const char *includingModName(void);
 static int pickLettersWithoutFont(void);
 static void noteTranslatorLine(const char *word, const char *args, int mod, int level, int inBlock, int rank, int taken);
 static int isLanguageRecordWord(const char *word);
+static int isSettingBlockStart(const char *word);
+static int isSettingBlockWord(const char *word);
 static int languageRecordLine(const char *word, const char *args, int mod);
 static int addBlockTranslation(const char *args);
 static void forgetLanguageRecordLines(void);
@@ -32,6 +35,7 @@ typedef struct {
     int pickReached;
     int openReached;
     int pickShut;
+    int included, settingsOpen;
     char tag[LANGUAGE_TAG_MAX + 1];
 } LanguageScan;
 
@@ -52,6 +56,8 @@ static struct {
     unsigned int rankHash[LANGUAGE_RANK_SLOTS];
     unsigned char rankOf[LANGUAGE_RANK_SLOTS];
     int rankCount;
+    int included;
+    int settingsOpen;
 } languages;
 
 static struct {
@@ -279,6 +285,7 @@ static void openLanguageBlock(const char *args, int mod, int level) {
     else if (tagLength > LANGUAGE_TAG_MAX || !isLanguageTag(tag)) problem = "bad_language_tag";
     languages.open = 1;
     languages.file = modFileNow();
+    languages.included = languages.settingsOpen = 0;
     blockRecord.kind = BLOCK_RECORD_NONE;
     snprintf(languages.tag, sizeof languages.tag, "%.*s", LANGUAGE_TAG_MAX, problem ? "-" : tag);
     languages.rank = problem ? 0 : languageBlockRank(tag, mod);
@@ -298,6 +305,28 @@ static void openLanguageBlock(const char *args, int mod, int level) {
     }
     if (report && !isLineEnd(p)) refuseC5mLine(LANGUAGE_WORD, modName(mod), "text_after_language", "line=%d tag=%s text=%.40s", lineNo, tag, p);
     if (report) declareLanguage(mod, tag, name);
+}
+
+static void languageNameLine(const char *args, int mod) {
+    char line[LANGUAGE_NAME_MAX + 64], name[LANGUAGE_NAME_MAX + 2];
+    skipSpaces(&args);
+    snprintf(line, sizeof line, "%.*s", (int)languageLineLength(args), args);
+    if (mod < 0 || mod > G32(RVA_MOD_LAST_INDEX) || !strcmp(languages.tag, "-")) return;
+    const char *p = line;
+    int length = readLanguageQuoted(&p, name, sizeof name);
+    const char *reason = length <= 0 || length > LANGUAGE_NAME_MAX ? "bad_language_name" : !isLineEnd(p) ? "text_after_languagename" : NULL;
+    if (reason) refuseC5mLine(LANGUAGENAME_WORD, modName(mod), reason, "line=%d tag=%s max=%d text=%.40s", G32(RVA_MOD_LINE) + 1, languages.tag, LANGUAGE_NAME_MAX, line);
+    if (length > 0 && length <= LANGUAGE_NAME_MAX) declareLanguage(mod, languages.tag, name);
+}
+
+static int translationDrawsNothing(const char *args) {
+    const char *p = args;
+    char first[2];
+    if (readLanguageQuoted(&p, first, sizeof first) < 0) return 0;
+    skipSpaces(&p);
+    if (*p != '"') return 0;
+    size_t n = strcspn(p + 1, "\"");
+    return n && !textDraws(p + 1, n);
 }
 
 static int takesLanguageKey(const char *key);
@@ -336,6 +365,14 @@ static int takesLanguageKey(const char *key) {
     return 1;
 }
 
+static int includedSettingLine(const char *word, int *open) {
+    if (isSettingBlockStart(word)) return *open = 1;
+    if (!*open) return 0;
+    if (isSettingBlockWord(word)) return 1;
+    *open = 0;
+    return !strcmp(word, END_WORD);
+}
+
 static int languageLineHook(const char *text, int own, int mod, int level) {
     const char *at = text;
     while (*at == ' ' || *at == '\t' || *at == '\r' || *at == '\n') at++;
@@ -355,19 +392,37 @@ static int languageLineHook(const char *text, int own, int mod, int level) {
         noteTranslatorLine(word, at + n, mod, level, 0, 0, 1);
         return 0;
     }
+    if (languages.included && includedSettingLine(word, &languages.settingsOpen)) {
+        noteTranslatorLine(word, at + n, mod, level, 0, 0, 1);
+        return 1;
+    }
+    if (!strcmp(word, END_WORD)) {
+        languages.open = 0;
+        blockRecord.kind = BLOCK_RECORD_NONE;
+        return 1;
+    }
     if (level != 2) return 1;
     if (!strcmp(word, INCLUDE_WORD)) {
         if (!own || includingModName()) return 0;
         return !languages.rank;
     }
     if (!strcmp(word, "translation") || !strcmp(word, "fontfile")) {
+        if (word[0] == 't' && languages.rank && translationDrawsNothing(at + n)) {
+            if (mod >= 0 && mod <= G32(RVA_MOD_LAST_INDEX))
+                refuseC5mLine(word, modName(mod), "text_draws_nothing", "line=%d language=%s", G32(RVA_MOD_LINE) + 1, languages.tag);
+            return 1;
+        }
         int taken = languages.rank && takesLanguageLine(word, at + n);
         noteTranslatorLine(word, at + n, mod, level, 1, languages.rank, taken);
         if (taken && word[0] == 't') notePickLetters(at + n);
         if (taken && word[0] == 't' && addBlockTranslation(at + n)) return 1;
         return !taken;
     }
-    if (!strcmp(word, "fallbackfont")) return !languages.rank;
+    if (!strcmp(word, "fallbackfont") || !strcmp(word, "fontlanguage")) return !languages.rank;
+    if (!strcmp(word, LANGUAGENAME_WORD)) {
+        languageNameLine(at + n, mod);
+        return 1;
+    }
     if (isLanguageRecordWord(word)) {
         if (languages.rank && mod >= 0 && mod <= G32(RVA_MOD_LAST_INDEX)) languageRecordLine(word, at + n, mod);
         return 1;
@@ -377,9 +432,30 @@ static int languageLineHook(const char *text, int own, int mod, int level) {
     return 1;
 }
 
+static int levelOneBlockOpen;
+
+static int languageLevelOneLine(const char *line) {
+    if (G32(RVA_MOD_LINE) == 0) levelOneBlockOpen = 0;
+    const char *own = sidecarLineText(line), *at = own ? own : line;
+    at += strspn(at, " \t\r\n");
+    size_t n = strcspn(at, " \t\r\n\"#");
+    if (n == sizeof LANGUAGE_WORD - 1 && !strncmp(at, LANGUAGE_WORD, n)) {
+        levelOneBlockOpen = own != NULL;
+        return 0;
+    }
+    if (!levelOneBlockOpen || !n) return 0;
+    if (n == sizeof END_WORD - 1 && !strncmp(at, END_WORD, n)) levelOneBlockOpen = 0;
+    return !own;
+}
+
 static void languageWordLine(const char *args, int mod, int level) {
     if (level != 2 || mod < 0 || mod > G32(RVA_MOD_LAST_INDEX)) return;
     refuseC5mLine(LANGUAGE_WORD, modName(mod), "language_not_here", "line=%d text=%.60s", G32(RVA_MOD_LINE), args);
+}
+
+static void languagenameWordLine(const char *args, int mod, int level) {
+    if (level != 2 || mod < 0 || mod > G32(RVA_MOD_LAST_INDEX)) return;
+    refuseC5mLine(LANGUAGENAME_WORD, modName(mod), "no_language_block", "line=%d text=%.60s", G32(RVA_MOD_LINE), args);
 }
 
 typedef struct { int open, rank; char tag[LANGUAGE_TAG_MAX + 1]; } LanguageBlockKept;
@@ -394,13 +470,20 @@ static void resumeLanguageBlock(const LanguageBlockKept *k) {
     languages.open = k->open;
     languages.file = modFileNow();
     languages.rank = k->rank;
+    languages.included = k->open && includingModName() != NULL;
+    languages.settingsOpen = 0;
     memcpy(languages.tag, k->tag, sizeof languages.tag);
 }
 
 // ---- Content-free lines (ADR 0017) ------------------------------------------------------------
 static int scanLanguageLine(const char *word, const char *args, int mayDeclare, LanguageScan *scan) {
+    if (scan->open && !strcmp(word, END_WORD)) {
+        scan->open = scan->openReached = 0;
+        return 1;
+    }
     if (strcmp(word, LANGUAGE_WORD)) return scan->open;
     scan->open = mayDeclare;
+    scan->included = 0;
     scan->openReached = 0;
     char line[LANGUAGE_TAG_MAX + 64], tag[LANGUAGE_TAG_MAX + 2];
     snprintf(line, sizeof line, "%.*s", (int)languageLineLength(args), args);
@@ -467,5 +550,5 @@ static void applyLanguagePick(void) {
 }
 
 static int languageInit(void) {
-    return apiAddModCommand("language", languageWordLine);
+    return apiAddModCommand("language", languageWordLine) + apiAddModCommand("languagename", languagenameWordLine) == 2;
 }

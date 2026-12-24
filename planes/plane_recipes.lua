@@ -150,8 +150,8 @@ recipes.Sky = {
         gen.marksToTerrainChance(UNSTABLE_CLOUDS, CLOUDS, 100)
       end
     end
-    for i = 0, p.w - 1 do
-      for j = 0, p.h - 1 do
+    for j = 0, p.h - 1 do
+      for i = 0, p.w - 1 do
         local t = get("squareTerrain", p.x + i, p.y + j)
         if (t == CLOUDS or t == UNSTABLE_CLOUDS or t == DISPERSING_CLOUDS) and i < p.elysiumW and j < p.elysiumH
             and get("squareGround", i, j) == 4 then
@@ -159,8 +159,8 @@ recipes.Sky = {
         end
       end
     end
-    for i = 0, p.w - 1 do
-      for j = 0, p.h - 1 do
+    for j = 0, p.h - 1 do
+      for i = 0, p.w - 1 do
         local x, y = p.x + i, p.y + j
         local t = get("squareTerrain", x, y)
         if t == CLOUDS then
@@ -404,13 +404,10 @@ recipes.Inferno = {
       gen.marksToTerrainChance(r[2], r[3], 100)
     end
     for _ = 1, gen.random(6) + 1 do
-      for _ = 1, 1000 do
-        local x, y = X + gen.random(w), Y + gen.random(h)
-        local m = gen.markAt(x, y)
-        if m == 2 or m == 3 or m == 4 then
-          fillRect(p, x, y, 2, 2, CAVE_WALL)
-          break
-        end
+      local x, y = gen.randomMarkedSquare(gen.random(3) + 2, -1)
+      if x and y then
+        gen.markRect(x, y, 2, 2, 50)
+        gen.marksToTerrainChance(50, CAVE_WALL, 100)
       end
     end
     gen.markRiver(cx, top + 10, cx, mid - 6, 11, 1)
@@ -431,22 +428,24 @@ recipes.Inferno = {
       gen.markWalk(x, y, CAVE_WALL, size, 9)
       caves[#caves + 1] = {x, y}
     end
-    local joined = {}
+    local taken = {}
     for a, c in ipairs(caves) do
       local best, bestD
       for b, d in ipairs(caves) do
-        local dist = math.abs(c[1] - d[1]) + math.abs(c[2] - d[2])
+        local dist = (c[1] - d[1]) ^ 2 + (c[2] - d[2]) ^ 2
         if b ~= a and (not bestD or dist < bestD) then best, bestD = b, dist end
       end
-      if best and not joined[best .. ":" .. a] then
-        joined[a .. ":" .. best] = true
-        gen.markRiver(c[1], c[2], caves[best][1], caves[best][2], 10, 1)
+      if best then
+        if not taken[a] then gen.markRiver(c[1], c[2], caves[best][1], caves[best][2], 10, 1) end
+        taken[best] = true
       end
     end
     gen.marksToTerrain(9, CAVE_WALL, ASH_FIELD)
     gen.marksToTerrain(10, CAVE_WALL, ROCK_GROUND)
-    for _, c in ipairs(caves) do gen.markRiver(c[1], c[2], cx, mid, 12, 2) end
-    gen.marksToTerrain(12, CAVE_WALL, ROCK_GROUND)
+    for _, c in ipairs(caves) do
+      gen.markRiver(c[1], c[2], cx, mid, 12, 2)
+      gen.marksToTerrain(12, CAVE_WALL, ROCK_GROUND)
+    end
     gen.markNearTerrain(SHALLOW_SEA, MAGMA_RIVER, 8)
     gen.markNearTerrain(SHALLOW_SEA, MAGMA, 8)
     gen.marksToTerrain(8, SHALLOW_SEA, HOT_SEA)
@@ -528,7 +527,7 @@ local function hadesBase(t)
 end
 
 local HADES_SITES = {}
-for _, t in ipairs({12, 13, 14, 15, 19, 29, 30, 73, 74, 88, 104, 105, 153, 332, 97, 107}) do HADES_SITES[t] = t end
+for _, t in ipairs({12, 13, 14, 15, 19, 33, 34, 73, 74, 88, 104, 105, 153, 332, 97, 107}) do HADES_SITES[t] = t end
 local function hadesSites(list, to) for _, t in ipairs(list) do HADES_SITES[t] = to end end
 hadesSites({4}, 37)
 hadesSites({5, 6}, 144)
@@ -545,7 +544,12 @@ for k = 0, 3 do
 end
 
 local function landSquare()
-  return gen.randomSquareOfTerrain(-42)
+  for _ = 1, 100000 do
+    local x, y = gen.randomSquareOfTerrain(-42)
+    if not x or not y then return nil end
+    if get("squareOpenLand", x, y) then return x, y end
+  end
+  return nil
 end
 
 recipes.Hades = {
@@ -597,9 +601,10 @@ recipes.Elemental = {
       gen.markBlob(X + 20, Y + 26, 33, 2)
       for _ = 1, gen.random(6) + 4 do
         local bx, by = X + 13 + gen.random(14), Y + 13 + gen.random(14)
-        gen.markBlob(bx, by, gen.random(4) + 1, 2)
+        gen.markBlob(bx, by, gen.random(4) + 1, 8)
       end
       gen.marksToTerrainChance(2, MAGMA, 100)
+      gen.marksToTerrainChance(8, MAGMA, 100)
       gate("fire", X + 20, Y + 20)
     end
     if gen.planeIsBigEnough("elemental air", 45, 31) then
@@ -654,8 +659,8 @@ recipes.Elemental = {
         if x and y then coe5.set("squareTerrain", x, y, citadel) end
       end
     end
-    for i = 0, p.w - 1 do
-      for j = 0, p.h - 1 do
+    for j = 0, p.h - 1 do
+      for i = 0, p.w - 1 do
         local x, y = p.x + i, p.y + j
         local t = get("squareTerrain", x, y)
         if t == CLOUDS then
@@ -670,8 +675,10 @@ recipes.Elemental = {
             coe5.set("squareTerrain", x, y, 196)
           elseif gen.random(100) < 2 then
             coe5.set("squareTerrain", x, y, 174 + gen.random(4))
+          elseif gen.random(100) < 2 then
+            coe5.set("squareTerrain", x, y, 186 + gen.random(2))
           elseif gen.random(100) < 1 then
-            coe5.set("squareTerrain", x, y, gen.random(100) < 2 and 186 + gen.random(2) or 179)
+            coe5.set("squareTerrain", x, y, 179)
           end
         elseif t == CAVE_WALL then
           if gen.random(100) < 4 then coe5.set("squareTerrain", x, y, 333) end

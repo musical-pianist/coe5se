@@ -47,6 +47,7 @@ static void noteSpellPathsNetworkGame(const char *from) {
 
 // ---- Transforms ----------------------------------------------------------------------------------
 static int (*unitSpellWeaponLevel)(int unit, int path);
+static int startSpellsRunning;
 static void (*learnPromotionSpells)(int unit, int path, int level);
 static void (*chooseMemorized)(int unit);
 

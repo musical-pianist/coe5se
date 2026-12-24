@@ -51,6 +51,29 @@ static void dropPlaneShapeWords(void) {
     planeShapeDeclarationCount = kept;
 }
 
+static void clearMonsterPlaneShapes(int monster) {
+    if (monster < 0) return;
+    int kept = 0;
+    for (int i = 0; i < planeShapeDeclarationCount; i++)
+        if (planeShapeDeclarations[i].monsterIndex != monster) planeShapeDeclarations[kept++] = planeShapeDeclarations[i];
+    planeShapeDeclarationCount = kept;
+}
+
+static int copyMonsterPlaneShapes(int source, int target, const char *mod, int line) {
+    const unsigned char *record = monsterRecord(target);
+    clearMonsterPlaneShapes(target);
+    if (source < 0 || !record) return 1;
+    char name[MONSTER_NAME_SIZE + 1];
+    snprintf(name, sizeof name, "%.*s", MONSTER_NAME_SIZE, (const char *)record);
+    int count = planeShapeDeclarationCount;
+    for (int i = 0; i < count; i++) {
+        if (planeShapeDeclarations[i].monsterIndex != source) continue;
+        PlaneShapeDeclaration from = planeShapeDeclarations[i];
+        if (addPlaneShape(mod, name, target, from.plane, from.shape, line)) return 0;
+    }
+    return 1;
+}
+
 static PRINTF_FORMAT(3, 4) void refusePlaneShape(const PlaneShapeDeclaration *d, const char *reason, const char *fmt, ...) {
     char details[256];
     va_list ap;

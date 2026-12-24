@@ -86,8 +86,8 @@ static long long playerRitualFlagsCopy(int player) {
     for (int c = 0; c <= G32(RVA_LAST_COMMANDER) && c < COMMANDER_TABLE_MAX; c++) {
         int u = G32(RVA_COMMANDERS + (size_t)c * COMMANDER_SIZE);
         if (u < 0 || (short)G16(RVA_UNIT_HP + readCopyUnitAt(u)) <= 0 || readCopyUnitPlayer(u) != player) continue;
-        for (int i = 0; i < 64; i++) {
-            int slot = (short)G16(RVA_COMMANDER_KNOWN_RITUALS + (size_t)c * COMMANDER_SIZE + (size_t)i * 2);
+        for (int i = 0; i < knownRitualsMax(); i++) {
+            int slot = *knownRitualEntry(c, i);
             if (slot < 1) break;
             flags |= *(const unsigned long long *)(readCopyRitual(slot) + RITUAL_FLAGS);
         }
@@ -166,11 +166,11 @@ static int squareLifeforceCopy(int x, int y) {
 
 static int aiUnitStaysCopy(int u) {
     if (u < 0) return 0;
-    if (GAME_FN(ReadCopyFlagsFn, RVA_UNIT_STATE_FLAGS)(u) >> 39 & 1) return 1;
+    if (unitStateThroughSite(u) >> 39 & 1) return 1;
     size_t at = readCopyUnitAt(u);
     int x = G32(RVA_UNIT_X + at), y = G32(RVA_UNIT_X + 4 + at);
     if (x < 0 || u > G32(RVA_UNIT_COUNT) || (short)G16(RVA_UNIT_MONSTER + at) < 0) return 0;
-    return readCopyAbilitySum(u, READ_COPY_ABILITY_GUARD, 0) == 1 && GAME_FN(unsigned (*)(int, int), RVA_SQUARE_FORT_PARTS)(x, y) >> 9 & 1;
+    return readCopyAbilitySum(u, READ_COPY_ABILITY_GUARD, 0) == 1 && squareFortParts(x, y) >> 9 & 1;
 }
 static int aiRitualMasterCopy(int player, int ability) {
     int best = 0, master = -1;
@@ -264,28 +264,6 @@ static int aiPlanSquareBonusCopy(int c, int x, int y) {
     int level = *(const int *)(r + RITUAL_LEVEL), levelup = ritualFirstFx(r, READ_COPY_RITUAL_FX_LEVELUP, 0);
     return (level < levelup ? levelup : level) * 250;
 }
-static int readCopyRememberedStrength(int player, int x, int y) {
-    if (x < 0 || y < 0) return 0;
-    int (*strength)(int, int, int) = GAME_FN(int (*)(int, int, int), RVA_SQUARE_STRENGTH);
-    if (player < 0) return strength(-1, x, y);
-    int *memory = (int *)GAME_PTR(copySquareAt(x, y) + SQUARE_AI_STRENGTH + (size_t)player * 4);
-    if (*memory < 0) *memory = strength(-1, x, y);
-    return *memory;
-}
-static int readCopyTeam(int p) { return *(const short *)playerSlotAddress(RVA_SLOT_TEAM, p, PLAYER_BLOCK_SIZE); }
-static int aiThreatNearCopy(int player, int x, int y, int comstr) {
-    for (int sx = x - 3; sx <= x + 3; sx++)
-        for (int sy = y - 3; sy <= y + 3; sy++) {
-            if (sx < 0 || sy < 0 || sx >= G32(RVA_MAP_DEPTH) || sy >= G32(RVA_MAP_H)) continue;
-            int owner = (short)G16(copySquareAt(sx, sy) + SQUARE_ARMY_OWNER);
-            if (owner < 0) continue;
-            int enemy = player < 0 || owner > 31 || player > 31 ||
-                        (owner != player && (readCopyTeam(owner) < 1 || readCopyTeam(player) < 1 || readCopyTeam(owner) != readCopyTeam(player)));
-            if (enemy && owner < 24 && comstr * 15 < readCopyRememberedStrength(player, sx, sy) * 10) return 1;
-        }
-    return 0;
-}
-
 // ---- Battle -----------------------------------------------------------------------------------------
 
 static int readCopyCellUnit(int x, int y, int layer) { return G32(RVA_BATTLE_GRID + (size_t)x * COPY_BATTLE_COLUMN + (size_t)y * COPY_BATTLE_CELL + (size_t)layer); }
@@ -438,7 +416,7 @@ static int readCopySideWater(int x, int y, int sx, int sy) {
     if (x <= 0 || x >= G32(RVA_MAP_W) - 1 || y <= 0 || y >= G32(RVA_MAP_H) - 1 || !readCopySquareIsSea(x, y)) return 0;
     unsigned terrain = (unsigned)copySquareTerrain(x, y);
     if (terrain - 10u <= 1 || terrain - 0x84u <= 1 || !readCopySquareDry(x + sx, y + sy)) return 0;
-    return !GAME_FN(int (*)(int, int), RVA_SQUARE_WATERLIKE)(x + sx, y + sy);
+    return !squareWaterlike(x + sx, y + sy);
 }
 static int squareSideWaterCopy(int x, int y) {
     return readCopySideWater(x, y, 0, -1) || readCopySideWater(x, y, 0, 1) || readCopySideWater(x, y, 1, 0) || readCopySideWater(x, y, -1, 0);
@@ -449,12 +427,11 @@ static int squareSideWaterCopy(int x, int y) {
 static unsigned long long readCopyUnitSpellFlags(int u) {
     unsigned long long flags = 0;
     if (u < 0) return 0;
-    int (*pathLevel)(int, int) = GAME_FN(int (*)(int, int), RVA_UNIT_PATH_LEVEL);
     for (int i = 0; i < 60; i++) {
         int spell = (short)G16(RVA_UNIT_KNOWN_SPELLS + readCopyUnitAt(u) + (size_t)i * 2);
         if (spell < 0) return flags;
         const SpellRecord *r = spellSlot(spell);
-        if (r->path >= 0 && r->level <= pathLevel(u, r->path)) flags |= (unsigned long long)(long long)(int)r->flags;
+        if (r->path >= 0 && r->level <= unitPathLevelThroughSite(u, r->path)) flags |= (unsigned long long)(long long)(int)r->flags;
     }
     return flags;
 }
@@ -478,10 +455,12 @@ static int armyBurnValueCopy(int c) {
 // ---- Rows both builds run --------------------------------------------------------------------------
 
 static int unitBattleCell(int unit, int *x, int *y);
+static int wallWordOffWallSum(int x, int y, int ability, int *sum);
 // @platform-split battle_square_ability: Windows calls RVA_BATTLE_SQUARE_ABILITY for the unit's cell, Mac runs CoE5SE's copy of it
 static int battleSquareAbilityOfUnit(int unit, int ability) {
-    int x, y;
+    int x, y, sum;
     if (!unitBattleCell(unit, &x, &y)) return 0;
+    if (wallWordOffWallSum(x, y, ability, &sum)) return sum;
 #ifdef __APPLE__
     return battleSquareAbilityCopy(x, y, ability);
 #else

@@ -99,7 +99,7 @@ static int prepareSiteCode(CallSite site) {
         return installComputedHook(site);
     if (site == SITE_GAME_SAVE) return hookSaveFileOpens();
     if (site == SITE_UNIT_HEAL_RATE) return healRateHooksIn;
-    if (site == SITE_ATTACK_INIT) return installAttackInitHooks();
+    if (site == SITE_BATTLE_ATTACK_INITIATIVE) return installAttackInitHooks();
     if (site == SITE_GAME_START) return checkGameStartOnceCode();
     if (site == SITE_AI_SPLIT_ARMY) return checkSplitMinUnitsCode();
     if (site == SITE_SEAL_EVENT) return patchSealEventStep();

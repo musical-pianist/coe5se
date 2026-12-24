@@ -159,6 +159,18 @@ LUA_API int lua_gethookcount (lua_State *L) {
 }
 
 
+/*
+** CoE5SE: sets the steps left until the count hook runs next and returns
+** what they were, so a call can be made without moving the hook
+** (lua_console_busy.h).
+*/
+LUA_API int coe5seSwapHookSteps (lua_State *L, int left) {
+  int old = L->hookcount;
+  L->hookcount = left;
+  return old;
+}
+
+
 LUA_API int lua_getstack (lua_State *L, int level, lua_Debug *ar) {
   int status;
   CallInfo *ci;

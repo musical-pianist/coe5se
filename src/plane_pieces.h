@@ -40,6 +40,7 @@ typedef struct {
 static PlaneProblem *planeProblems[2];
 static int planeProblemCount[2], planeProblemCapacity[2];
 
+static int consoleTakesLineProblem(const char *mod, int line, const char *text), isRefusalLogOnly(const char *mod, int line);
 static PRINTF_FORMAT(5, 6) void addPlaneProblem(int script, const char *mod, const char *file, int line, const char *fmt, ...) {
     if (previewLinesReading()) return;
     PlaneProblem one;
@@ -48,6 +49,8 @@ static PRINTF_FORMAT(5, 6) void addPlaneProblem(int script, const char *mod, con
     va_start(ap, fmt);
     vsnprintf(one.text, sizeof one.text, fmt, ap);
     va_end(ap);
+    if (!script && consoleTakesLineProblem(mod, line, one.text)) return;
+    if (!script && isRefusalLogOnly(mod, line)) return;
     snprintf(one.mod, sizeof one.mod, "%s", mod);
     snprintf(one.file, sizeof one.file, "%s", file);
     one.line = line, one.script = script;
@@ -61,15 +64,6 @@ static PRINTF_FORMAT(5, 6) void addPlaneProblem(int script, const char *mod, con
 }
 
 static void dropPassPlaneProblems(void) { planeProblemCount[0] = 0; }
-
-static void appendPlaneProblems(char *text, size_t size, size_t *n, int *count) {
-    for (int k = 0; k < 2; k++)
-        for (int i = 0; i < planeProblemCount[k]; i++) {
-            const PlaneProblem *p = &planeProblems[k][i];
-            if ((*count)++ >= MISSING_PLANE_ENTRIES) continue;
-            appendText(text, size, n, "%sError in %s '%s' at line %d\n\n%s", *n ? "\n\n" : "", p->script ? "script" : "mod", p->file, p->line, p->text);
-        }
-}
 
 // ---- Declarations: the words' and coe5.addPlane's ----------------------------------------------------
 static const char *findPieceFile(const char *folder, const char *spec, char *path, size_t size) {
@@ -734,6 +728,86 @@ static int squareIsWater(int x, int y) {
     return (terrainFlags & TERRAIN_FLAG_WATER) || (G32(RVA_SQUARE_FLAGS + square * SQUARE_SIZE) & SQUARE_FLAG_FLOODED);
 }
 
+typedef struct {
+    int monster, itemCount, items[PARSER_STARTITEM_MAX];
+    int water, plane;
+    unsigned long long moves;
+} StockedMonster;
+
+static int stockedAbility(const StockedMonster *m, int form, int ability) {
+    int value = monsterAbility(form, ability);
+    for (int i = 0; i < m->itemCount; i++) {
+        const int *pairs = (const int *)(tableAddress(TABLE_ITEM) + (size_t)m->items[i] * ITEM_SIZE + ITEM_ABILITIES);
+        for (int k = 0; k < ITEM_ABILITY_PAIRS && pairs[2 * k]; k++) {
+            if (pairs[2 * k] != ability) continue;
+            if (pairs[2 * k + 1] && (!value || pairs[2 * k + 1] > value)) value = pairs[2 * k + 1];
+            break;
+        }
+    }
+    return value;
+}
+
+static int stockedItemMaySwap(int monster, int item) {
+    const unsigned char *r = monsterRecord(monster);
+    int boosts = itemStatPair(item, ITEM_PATHBOOST), path = -1;
+    if (boosts <= 0 || *(const short *)(r + MONSTER_RANK) == 1) return 0;
+    for (int i = 0; i < MONSTER_ATTACK_MAX; i++) {
+        const int *row = (const int *)(r + MONSTER_ATTACKS + (size_t)i * MONSTER_ATTACK_SIZE);
+        if (row[0] <= 0) break;
+        if (row[0] != 3 && row[0] != 6 && row[0] != 14 && row[0] != 15 && row[0] != 19) continue;
+        if (path < 0) path = row[2];
+        if (row[2] == boosts && row[4] > 0) return 0;
+    }
+    for (int i = 0, last = G32(RVA_ITEM_COUNT); path >= 0 && i <= last && i < tableRecords(TABLE_ITEM); i++) {
+        const unsigned char *other = tableAddress(TABLE_ITEM) + (size_t)i * ITEM_SIZE;
+        if (*other && *(const short *)(other + ITEM_RARITY) <= ITEM_RARITY_PICKED_MAX && itemStatBoostsPath(i, path)) return 1;
+    }
+    return 0;
+}
+
+static StockedMonster readStockedMonster(int monster) {
+    StockedMonster m = {.monster = monster, .plane = -2};
+    const MonsterItemSlots *own = monsterItemSlotsOf(monster);
+    unsigned long long flags;
+    memcpy(&flags, monsterRecord(monster) + (RVA_MONSTER_FLAGS - RVA_MONSTER_TABLE), sizeof flags);
+    unsigned char taken[ITEM_POSITION_MAX] = {0};
+    int firstPosition = ITEM_POSITION_MAX, first = -1;
+    for (int n = 0; n < PARSER_STARTITEM_MAX; n++) {
+        int item = monsterAbility(monster, MONSTER_ABILITY_STARTITEM + n);
+        if (item <= 0 || item >= tableRecords(TABLE_ITEM)) continue;
+        short type;
+        memcpy(&type, tableAddress(TABLE_ITEM) + (size_t)item * ITEM_SIZE + (RVA_ITEM_SLOT_TYPE - RVA_ITEM_TABLE), sizeof type);
+        for (int p = 0; p < (own ? own->total : UNIT_ITEM_SLOTS); p++) {
+            if (taken[p] || (own ? own->kinds[p] : gameItemSlotKind(flags, p)) != type) continue;
+            if (p < firstPosition) firstPosition = p, first = m.itemCount;
+            taken[p] = 1, m.items[m.itemCount++] = item;
+            break;
+        }
+    }
+    if (first >= 0 && stockedItemMaySwap(monster, m.items[first])) m.items[first] = m.items[--m.itemCount];
+    return m;
+}
+
+static unsigned long long stockedMonsterMoves(StockedMonster *m, int water, int plane) {
+    if (m->plane == plane && m->water == water) return m->moves;
+    int form = m->monster;
+    if (stockedAbility(m, form, MONSTER_ABILITY_SECONDSHAPE) > 0 && monsterRecord(form - 1)) form--;
+    int shape = form + stockedAbility(m, form, MONSTER_ABILITY_LANDSHAPE + (water ? 1 : 0));
+    if (monsterRecord(shape)) form = shape;
+    if (plane >= 0) {
+        shape = form + (plane < MONSTER_PLANE_SHAPES ? stockedAbility(m, form, MONSTER_ABILITY_ELYSIUMSHAPE + plane) : modPlaneShapeOffset(form, plane));
+        if (monsterRecord(shape)) form = shape;
+    }
+    m->water = water, m->plane = plane;
+    memcpy(&m->moves, monsterRecord(form) + MONSTER_MOVE_FLAGS, sizeof m->moves);
+    for (int i = 0; i < m->itemCount; i++) {
+        unsigned long long item;
+        memcpy(&item, tableAddress(TABLE_ITEM) + (size_t)m->items[i] * ITEM_SIZE + ITEM_MOVE_FLAGS, sizeof item);
+        m->moves |= item;
+    }
+    return m->moves;
+}
+
 static int monsterFitsSquare(unsigned long long moves, int water) {
     return water ? (moves & MONSTER_MOVE_WATER) != 0 : !(moves & MONSTER_MOVE_NOLAND);
 }
@@ -742,10 +816,10 @@ static void stockPlaneArea(const CustomPlane *p, int area, const PlaneUnitList *
     const PlaneLayout *layout = &p->layout;
     int wilder = G32(RVA_WILDER) > 0 ? G32(RVA_WILDER) : 1, lines = list->count ? list->count : 1;
     int *valid = calloc((size_t)lines * 4, sizeof *valid);
-    unsigned long long *moves = calloc((size_t)lines, sizeof *moves);
-    if (!valid || !moves) {
+    StockedMonster *stocked = calloc((size_t)lines, sizeof *stocked);
+    if (!valid || !stocked) {
         free(valid);
-        free(moves);
+        free(stocked);
         writeLogError("plane_units_skipped", "mod=%s name=%s reason=out_of_memory lines=%d", p->mod, p->name, list->count);
         return;
     }
@@ -754,8 +828,7 @@ static void stockPlaneArea(const CustomPlane *p, int area, const PlaneUnitList *
         int monster = monsterByName(list->units[i].monster);
         rows[i] = previewLineRowOf(p, list->units[i].line);
         valid[i] = monster >= 0;
-        moves[i] = 0;
-        if (valid[i]) memcpy(&moves[i], monsterRecord(monster) + MONSTER_MOVE_FLAGS, sizeof moves[i]);
+        if (valid[i]) stocked[i] = readStockedMonster(monster);
         if (!valid[i]) {
             writeLog("plane_units_skipped", "mod=%s name=%s area=%s monster=%s line=%d reason=no_such_monster", p->mod, p->name,
                      area >= 0 ? layout->zones[area].name : "-", list->units[i].monster, list->units[i].line);
@@ -773,7 +846,7 @@ static void stockPlaneArea(const CustomPlane *p, int area, const PlaneUnitList *
             squares++;
             int water = squareIsWater(x, y), here = 0;
             for (int i = 0; i < list->count; i++) {
-                if (!valid[i] || !monsterFitsSquare(moves[i], water)) continue;
+                if (!valid[i] || !monsterFitsSquare(stockedMonsterMoves(&stocked[i], water, p->index), water)) continue;
                 previewRestartDiceSquare(list->units[i].monster, area, x - x0, y - y0);
                 rolls[i]++;
                 if (t->random(100) >= list->units[i].chance) continue;
@@ -789,7 +862,7 @@ static void stockPlaneArea(const CustomPlane *p, int area, const PlaneUnitList *
     writeLog("plane_units_stocked", "mod=%s name=%s area=%s squares=%d groups=%d units=%d wilder=%d", p->mod, p->name, area >= 0 ? layout->zones[area].name : "-",
              squares, groups, units, wilder);
     free(valid);
-    free(moves);
+    free(stocked);
 }
 
 static int hideZoneSquares(const CustomPlane *p, int **hidden) {

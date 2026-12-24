@@ -147,7 +147,7 @@ static void uiScreenBegin(const char *title) {
     else translateText(title, translated, sizeof translated);
     noteApiCut(__builtin_return_address(0), "ui.screenBegin", "title", translated, SCREEN_TITLE_TEXT_SIZE - 1);
     translated[textCutLength(translated, SCREEN_TITLE_TEXT_SIZE - 1)] = '\0';
-    CALL_WITH_TEXT_LOOKED_UP(GAME_FN(void (*)(FMT_ARGS), RVA_SCREEN_TITLE)("%s", translated));
+    CALL_WITH_TEXT_LOOKED_UP(GAME_FN(void (*)(FMT_ARGS), RVA_SCREEN_TITLE)("%s", shownText(translated)));
     screenWidth(setupScreenWidth());
 }
 static void uiSectionBegin(const char *header) {

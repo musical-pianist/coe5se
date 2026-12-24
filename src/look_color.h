@@ -1,8 +1,11 @@
 #pragma once
 
-#define LOOK_COLOR_WORD       "lookcolor"
-#define FLY_LOOK_COLOR_WORD   "flylookcolor"
-#define LOOK_COLOR_SMOKE_WORD "smoke"
+#define LOOK_COLOR_WORD             "vfxcolor"
+#define FLY_LOOK_COLOR_WORD         "flyvfxcolor"
+#define SMOKE_COLOR_WORD            "vfxsmokecolor"
+#define FLY_SMOKE_COLOR_WORD        "flyvfxsmokecolor"
+#define LOOK_COLOR_FIRST_WORD       "lookcolor"
+#define FLY_LOOK_COLOR_FIRST_WORD   "flylookcolor"
 #define LOOK_COLOR_SLOTS      8192
 #define VISUAL_FX_TRACER      222
 #define PARTICLE_FLAG_SMOKE   0x1
@@ -29,6 +32,12 @@ static const LookColor *lookColorOf(int weapon, int fly) {
     return c->set ? c : NULL;
 }
 
+static void clearLookColors(int weapon) {
+    if (weapon < 0 || weapon >= lookColors.size) return;
+    memset(&lookColors.look[weapon], 0, sizeof(LookColor));
+    memset(&lookColors.fly[weapon], 0, sizeof(LookColor));
+}
+
 static int lookColorsGrow(int records) {
     if (lookColors.size >= records) return 1;
     LookColor *look = realloc(lookColors.look, (size_t)records * sizeof(LookColor));
@@ -42,23 +51,18 @@ static int lookColorsGrow(int records) {
     return 1;
 }
 
-static void lookColorWordLine(const char *word, int fly, const char *args, int mod) {
+enum { SMOKE_NEVER, SMOKE_FIRST_FORM, SMOKE_WORD };
+
+static void lookColorWordLine(const char *word, int fly, int smokeAs, const char *args, int mod) {
     const char *p = args;
-    char part[16];
-    int weapon = G32(RVA_WEAPON_CURRENT), records = tableRecords(TABLE_WEAPON), smoke = 0, bad = 0;
+    int weapon = G32(RVA_WEAPON_CURRENT), records = tableRecords(TABLE_WEAPON), named = readLookSmoke(&p), smoke = named || smokeAs == SMOKE_WORD;
     long rgb[3];
-    skipSpaces(&p);
-    const char *afterPart = p;
-    int len = readWord(&afterPart, part, sizeof part);
-    if (len > 0 && (size_t)len < sizeof part && !strcmp(part, LOOK_COLOR_SMOKE_WORD)) smoke = 1, p = afterPart;
-    for (int i = 0; i < 3; i++) {
-        char value[16], *end = NULL;
-        skipSpaces(&p);
-        int n = readWord(&p, value, sizeof value);
-        rgb[i] = n > 0 && (size_t)n < sizeof value ? strtol(value, &end, 10) : -1;
-        if (!end || *end || rgb[i] < 0 || rgb[i] > 255) bad = 1;
+    int bad = !readLookRgb(&p, rgb) || (named && smokeAs == SMOKE_WORD);
+    if (named && smokeAs == SMOKE_NEVER) {
+        refuseC5mLine(word, spellModName(mod), fly ? "use_flyvfxsmokecolor" : "use_vfxsmokecolor", "line=%d write=%s%.40s", G32(RVA_MOD_LINE), fly ? FLY_SMOKE_COLOR_WORD : SMOKE_COLOR_WORD,
+                      args + strspn(args, " \t") + sizeof LOOK_COLOR_SMOKE_WORD - 1);
+        return;
     }
-    skipSpaces(&p);
     if (weapon < 0 || weapon >= records) {
         refuseC5mLine(word, spellModName(mod), "no_weapon", "line=%d", G32(RVA_MOD_LINE));
         return;
@@ -78,27 +82,32 @@ static void lookColorWordLine(const char *word, int fly, const char *args, int m
     writeLog("look_color_set", "mod=%s word=%s weapon=%d part=%s red=%ld green=%ld blue=%ld line=%d", spellModName(mod), word, weapon,
              smoke ? "smoke" : "all", rgb[0], rgb[1], rgb[2], G32(RVA_MOD_LINE));
 }
+static void vfxcolorLine(const char *args, int mod, int level) {
+    if (level == 2) lookColorWordLine(LOOK_COLOR_WORD, 0, SMOKE_NEVER, args, mod);
+}
+static void flyvfxcolorLine(const char *args, int mod, int level) {
+    if (level == 2) lookColorWordLine(FLY_LOOK_COLOR_WORD, 1, SMOKE_NEVER, args, mod);
+}
+static void vfxsmokecolorLine(const char *args, int mod, int level) {
+    if (level == 2) lookColorWordLine(SMOKE_COLOR_WORD, 0, SMOKE_WORD, args, mod);
+}
+static void flyvfxsmokecolorLine(const char *args, int mod, int level) {
+    if (level == 2) lookColorWordLine(FLY_SMOKE_COLOR_WORD, 1, SMOKE_WORD, args, mod);
+}
 static void lookcolorLine(const char *args, int mod, int level) {
-    if (level == 2) lookColorWordLine(LOOK_COLOR_WORD, 0, args, mod);
+    if (level == 2) lookColorWordLine(LOOK_COLOR_FIRST_WORD, 0, SMOKE_FIRST_FORM, args, mod);
 }
 static void flylookcolorLine(const char *args, int mod, int level) {
-    if (level == 2) lookColorWordLine(FLY_LOOK_COLOR_WORD, 1, args, mod);
+    if (level == 2) lookColorWordLine(FLY_LOOK_COLOR_FIRST_WORD, 1, SMOKE_FIRST_FORM, args, mod);
 }
 
 static int lookParticlesMax(int row) {
     int total = 0;
     while (row > 0 && row < VISUAL_FX_ROWS) {
         const unsigned char *r = GAME_PTR(RVA_VISUAL_FX_TABLE) + (size_t)row * VISUAL_FX_SIZE;
-        int flags = *(const int *)(r + VISUAL_FX_FLAGS), count = *(const int *)(r + VISUAL_FX_COUNT), each = 1;
-        switch (flags & 0xff) {
-        case 12: case 16: case 19: each = 128; break;
-        case 17: each = 256; break;
-        case 18: case 22: each = 16; break;
-        case 23: each = 32; break;
-        case 20: each = 2; break;
-        }
-        if (count > 0) total += count * each;
-        if (total >= LOOK_COLOR_SLOTS || !(flags & 0x2000)) break;
+        int flags = *(const int *)(r + VISUAL_FX_FLAGS), count = *(const int *)(r + VISUAL_FX_COUNT);
+        if (count > 0) total += count * visualFxEach(flags & LOOK_ROW_KIND);
+        if (total >= LOOK_COLOR_SLOTS || !(flags & LOOK_ROW_NEXT)) break;
         row++;
     }
     return total < LOOK_COLOR_SLOTS ? total : LOOK_COLOR_SLOTS;
@@ -127,12 +136,27 @@ static void lookColorPaint(const LookColor *c, const int *slots, int n) {
     }
 }
 
-static void lookColorDraw(const LookColor *c, int most, void (*draw)(void *), void *arg) {
-    static int slots[LOOK_COLOR_SLOTS];
-    int n = c && most > 0 ? lookFreeSlots(most, slots) : 0;
-    draw(arg);
-    if (n) lookColorPaint(c, slots, n);
+static void lookSizePaint(const CustomLook *k, const int *slots, int n) {
+    unsigned char *particles = GAME_PTR(RVA_PARTICLES);
+    for (int i = 0; i < n; i++) {
+        unsigned char *p = particles + (size_t)slots[i] * PARTICLE_SIZE;
+        unsigned short flags = *(unsigned short *)(p + PARTICLE_FLAGS);
+        if (flags != 0xffff) *(float *)(p + PARTICLE_SIZE_PX) *= (float)lookPartSize(k, flags & PARTICLE_FLAG_SMOKE) / 100.0f;
+    }
 }
+
+static int lookHasPictures(const CustomLook *k);
+static void lookPicturesMark(const CustomLook *k, const int *slots, int n);
+static void lookDraw(const CustomLook *k, const LookColor *c, int most, void (*draw)(void *), void *arg) {
+    static int slots[LOOK_COLOR_SLOTS];
+    int sized = k && (lookPartSize(k, 0) != 100 || lookPartSize(k, 1) != 100), pictured = k && lookHasPictures(k);
+    int n = (c || sized || pictured) && most > 0 ? lookFreeSlots(most, slots) : 0;
+    draw(arg);
+    if (n && sized) lookSizePaint(k, slots, n);
+    if (n && pictured) lookPicturesMark(k, slots, n);
+    if (n && c) lookColorPaint(c, slots, n);
+}
+static void lookColorDraw(const LookColor *c, int most, void (*draw)(void *), void *arg) { lookDraw(NULL, c, most, draw, arg); }
 
 static const unsigned char *lookWeaponRecord(int weapon) {
     return weapon >= 0 && weapon < tableRecords(TABLE_WEAPON) ? tableAddress(TABLE_WEAPON) + (size_t)weapon * WEAPON_SIZE : NULL;
@@ -148,6 +172,22 @@ static void lookColorFlyDraw(int index, void (*draw)(int index)) {
     int weapon = index >= 0 && index < FLY_WEAPONS_MAX ? *(const int *)(GAME_PTR(RVA_FLY_WEAPONS) + (size_t)index * FLY_WEAPON_SIZE + FLY_WEAPON_WEAPON) : -1;
     weapon = chainFlyWeapon(index, weapon);
     const LookColor *c = lookColorOf(weapon, 1);
+    LookFlyCall call = {draw, index};
+    unsigned char *entry = index >= 0 && index < FLY_WEAPONS_MAX ? GAME_PTR(RVA_FLY_WEAPONS) + (size_t)index * FLY_WEAPON_SIZE : NULL;
+    int *look = entry ? (int *)(entry + FLY_WEAPON_LOOK) : NULL, *mode = entry ? (int *)(entry + FLY_WEAPON_MODE) : NULL;
+    int drawn = !entry ? 0 : *mode == 1 ? VISUAL_FX_TRACER : *look;
+    const CustomLook *k = drawnLookOf(drawn);
+    if (k || drawn >= LOOK_NUMBER_BASE) {
+        int number = *look, flymode = *mode, row = k ? lookScratchFill(k, 1) : 0;
+        if (!row) return;
+        int made = lookParticlesMax(row) * beamFlyDraws(index);
+        *look = row;
+        if (flymode == 1) *mode = 2;
+        lookDraw(k, c, made < LOOK_COLOR_SLOTS ? made : LOOK_COLOR_SLOTS, lookFlyCall, &call);
+        *look = number, *mode = flymode;
+        lookScratchClear();
+        return;
+    }
     if (!c) {
         draw(index);
         return;
@@ -155,8 +195,17 @@ static void lookColorFlyDraw(int index, void (*draw)(int index)) {
     const unsigned char *w = lookWeaponRecord(weapon);
     int flyLook = w ? *(const int *)(w + WEAPON_FLYLOOK) : 0, most = lookParticlesMax(VISUAL_FX_TRACER), own = lookParticlesMax(flyLook);
     most = (own > most ? own : most) * beamFlyDraws(index);
-    LookFlyCall call = {draw, index};
     lookColorDraw(c, most < LOOK_COLOR_SLOTS ? most : LOOK_COLOR_SLOTS, lookFlyCall, &call);
+}
+
+static void lookFlyLaunched(int weapon) {
+    const unsigned char *w = lookWeaponRecord(weapon);
+    if (!w || *(const int *)(w + WEAPON_FLYMODE) != 1 || *(const int *)(w + WEAPON_FLYLOOK) < LOOK_NUMBER_BASE) return;
+    for (int i = G32(RVA_FLY_WEAPONS_LAST) < FLY_WEAPONS_MAX ? G32(RVA_FLY_WEAPONS_LAST) : FLY_WEAPONS_MAX - 1; i >= 0; i--) {
+        unsigned char *e = GAME_PTR(RVA_FLY_WEAPONS) + (size_t)i * FLY_WEAPON_SIZE;
+        int *mode = (int *)(e + FLY_WEAPON_MODE), look = *(const int *)(e + FLY_WEAPON_LOOK);
+        if (*(const int *)(e + FLY_WEAPON_WEAPON) == weapon) *mode = lookFlyMode(*mode, look);
+    }
 }
 
 // ---- The game's side -----------------------------------------------------------------------------
@@ -176,10 +225,19 @@ static void lookStrikeGame(void *arg) {
     GAME_FN(void (*)(int, float, float), RVA_DRAW_VISUAL_FX)(s->look, s->x, s->y);
 }
 #endif
+static void (*lookStrikeDraw)(void *) = lookStrikeGame;
 static void lookColorStrike(int look, int weapon, float x, float y) {
     LookStrikeCall call = {look, x, y};
     const LookColor *c = lookColorOf(weapon, 0);
-    lookColorDraw(c, c ? lookParticlesMax(look) : 0, lookStrikeGame, &call);
+    const CustomLook *k = drawnLookOf(look);
+    if (k || look >= LOOK_NUMBER_BASE) {
+        call.look = k ? lookScratchFill(k, 0) : 0;
+        if (!call.look) return;
+        lookDraw(k, c, lookParticlesMax(call.look), lookStrikeDraw, &call);
+        lookScratchClear();
+        return;
+    }
+    lookColorDraw(c, c ? lookParticlesMax(look) : 0, lookStrikeDraw, &call);
 }
 
 #ifndef __aarch64__
@@ -220,8 +278,46 @@ static int installLookColorCall(void) {
 }
 #endif
 
+// ---- The game's looks everywhere else ------------------------------------------------------------
+
+typedef struct {
+    int look;
+    float x, y;
+} LookPlacedCall;
+static void (*gameDrawVisualFx)(int look, float x, float y);
+static void lookPlacedGame(void *arg) { gameDrawVisualFx(((LookPlacedCall *)arg)->look, ((LookPlacedCall *)arg)->x, ((LookPlacedCall *)arg)->y); }
+static void drawVisualFxHook(int look, float x, float y) {
+    const CustomLook *k = changedGameLook(look);
+    LookPlacedCall call = {k ? lookScratchFill(k, 0) : look, x, y};
+    if (!k) {
+        gameDrawVisualFx(look, x, y);
+        return;
+    }
+    if (!call.look) return;
+    lookDraw(k, NULL, lookParticlesMax(call.look), lookPlacedGame, &call);
+    lookScratchClear();
+}
+
+static int lookGameDraws;
+static int installLookGameDraws(void) {
+    void *target = gameBase + RVA_DRAW_VISUAL_FX;
+    if (!lookGameDraws) {
+        lookGameDraws = fanpatchHookCreate(target, (void *)drawVisualFxHook, (void **)&gameDrawVisualFx) && fanpatchHookEnable(target, 1) ? 1 : -1;
+        writeResultLog(lookGameDraws > 0, "look_game_draws_installed", "ok=%d", lookGameDraws > 0);
+    }
+    return lookGameDraws > 0;
+}
+
+static int beamFlyHooked;
+
 static void lookColorInit(void) {
-    int words = apiAddModCommand("lookcolor", lookcolorLine) + apiAddModCommand("flylookcolor", flylookcolorLine);
+    int words = apiAddModCommand("vfxcolor", vfxcolorLine) + apiAddModCommand("flyvfxcolor", flyvfxcolorLine) +
+                apiAddModCommand("vfxsmokecolor", vfxsmokecolorLine) + apiAddModCommand("flyvfxsmokecolor", flyvfxsmokecolorLine) +
+                apiAddModCommand("lookcolor", lookcolorLine) + apiAddModCommand("flylookcolor", flylookcolorLine);
     int calls = installLookColorCall();
-    writeResultLog(words == 2 && calls == 1, "look_color_installed", "words=%d of 2 calls=%d of 1", words, calls);
+    int lookWords = customLookWordsInit(), rows = makeGameDataWritable(GAME_PTR(RVA_VISUAL_FX_TABLE), VISUAL_FX_ROWS * VISUAL_FX_SIZE);
+    customLooks.ready = calls == 1 && beamFlyHooked && rows;
+    writeResultLog(lookWords == 18 && customLooks.ready, "custom_looks_installed", "words=%d of 18 strike=%d flight=%d rows=%d", lookWords, calls,
+                   beamFlyHooked, rows);
+    writeResultLog(words == 6 && calls == 1, "look_color_installed", "words=%d of 6 calls=%d of 1", words, calls);
 }

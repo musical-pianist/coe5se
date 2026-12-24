@@ -117,8 +117,12 @@ static int unitGroundSquare(int unit, int *x, int *y) {
     return 0;
 }
 
+static int isBattleSummon(int unit) {
+    return (*(const unsigned long long *)GAME_PTR(RVA_UNITS + (size_t)unit * UNIT_SIZE) & UNIT_STATE_BATTLE_SUMMON) != 0;
+}
+
 static int groundUnitKeptItemsAt(int unit, int x, int y, int have, const char *why) {
-    if (unit < 0 || unit >= UNIT_TABLE_MAX) return 0;
+    if (unit < 0 || unit >= UNIT_TABLE_MAX || isBattleSummon(unit)) return 0;
     int moved = 0;
     for (int p = 0; p < ITEM_POSITION_MAX; p++) {
         int item = unitItemAt(unit, p);
@@ -140,7 +144,7 @@ static int groundUnitKeptItems(int unit, const char *why) { return groundUnitKep
 
 static void keptItemsBefore(int unit, short kept[ITEM_POSITION_MAX]) {
     for (int p = 0; p < ITEM_POSITION_MAX; p++) {
-        int item = indestructibleState > 0 ? unitItemAt(unit, p) : -1;
+        int item = indestructibleState > 0 && !isBattleSummon(unit) ? unitItemAt(unit, p) : -1;
         kept[p] = (short)(itemKept(item) ? item : -1);
     }
 }
@@ -276,18 +280,26 @@ static void monthDeadStepMac(StepContext *ctx, const StepHook *hook) {
     groundDeadKeptItems();
 }
 
-static const struct { unsigned int rva; int unitReg; const char *name; } clearStepsMac[] = {
-    {RVA_RECYCLE_CLEAR_STEP, 19, "indestructible_recycle"},
-    {RVA_ELIMINATE_CLEAR_STEP, 25, "indestructible_eliminate"},
-    {RVA_OVERPOP_CLEAR_STEP_A, 20, "indestructible_overpop_a"},
-    {RVA_OVERPOP_CLEAR_STEP_B, 20, "indestructible_overpop_b"},
+// @platform-split indestructible_removes: Windows wraps every RVA_REMOVE_UNIT call, Mac also step-hooks the inlined copies that can take a unit with items
+static const struct { unsigned int rva; int unitReg; const char *name, *why; } clearStepsMac[] = {
+    {RVA_RECYCLE_CLEAR_STEP, 19, "indestructible_recycle", "record_cleared"},
+    {RVA_ELIMINATE_CLEAR_STEP, 25, "indestructible_eliminate", "record_cleared"},
+    {RVA_OVERPOP_CLEAR_STEP_A, 20, "indestructible_overpop_a", "record_cleared"},
+    {RVA_OVERPOP_CLEAR_STEP_B, 20, "indestructible_overpop_b", "record_cleared"},
+    {RVA_REMOVE_MONSTERS_STEP, 26, "indestructible_remove_monsters", "removed"},
+    {RVA_UNSWALLOW_REMOVE_STEP, 24, "indestructible_unswallow", "removed"},
+    {RVA_SHIP_PART_REMOVE_STEP, 0, "indestructible_ship_part", "removed"},
+    {RVA_SUNKEN_SHIP_REMOVE_STEP, 19, "indestructible_sunken_ship", "removed"},
+    {RVA_UNIMPORTANT_REMOVE_STEP, 26, "indestructible_unimportant", "removed"},
+    {RVA_CRUSADER_REMOVE_STEP, 12, "indestructible_crusader", "removed"},
+    {RVA_CRUSADE_LEADER_REMOVE_STEP, 11, "indestructible_crusade_leader", "removed"},
 };
 #define CLEAR_STEPS_MAC (int)(sizeof clearStepsMac / sizeof clearStepsMac[0])
 static StepHook clearStepHooksMac[CLEAR_STEPS_MAC];
 
 static void clearRecordStepMac(StepContext *ctx, const StepHook *hook) {
     int i = (int)(hook - clearStepHooksMac);
-    groundUnitKeptItems((int)(uint32_t)ctx->x[clearStepsMac[i].unitReg], "record_cleared");
+    groundUnitKeptItems((int)(uint32_t)ctx->x[clearStepsMac[i].unitReg], clearStepsMac[i].why);
 }
 
 static int installClearRecordsMac(void) {
@@ -475,22 +487,6 @@ static __attribute__((unused)) uint64_t indestructibleSave2hHook(uint64_t player
 #ifdef __APPLE__
 // ---- Mac: the client's 2h --------------------------------------------------------------------------------------
 
-static int twoHUnitIncludedMac(int player, int unit) {
-    if (unit < 0 || unit > G32(RVA_UNIT_COUNT) || unit >= UNIT_TABLE_MAX || player < 0) return 0;
-    size_t at = (size_t)unit * UNIT_SIZE;
-    if ((short)G16(RVA_UNIT_HP + at) <= 0) return 0;
-    if ((short)G16(RVA_UNIT_PLAYER + at) == player) return 1;
-    int x = G32(RVA_UNIT_X + at), y = G32(RVA_UNIT_X + 4 + at);
-    if (!squareOnMap(x, y)) return 0;
-    size_t square = (size_t)x * MAP_COLUMN_SQUARES + (size_t)y;
-    if ((short)G16(RVA_SQUARE_ARMY + square * 2) >= 0) return 0;
-    const unsigned char *record = gameBase + RVA_SQUARE_RECORDS + square * SQUARE_SIZE;
-    short owner, holder;
-    memcpy(&owner, record + SQUARE_ARMY_OWNER, 2);
-    memcpy(&holder, record + SQUARE_HOLDER, 2);
-    return owner == player || holder == player;
-}
-
 static StepHook save2hHookMac;
 static void save2hStepMac(StepContext *ctx, const StepHook *hook) {
     (void)hook;
@@ -548,7 +544,7 @@ static int installIndestructible(void) {
 #ifndef __APPLE__
     indestructibleTwoHIncludes = GAME_FN(TwoHIncludesFn, RVA_2H_UNIT_INCLUDED);
 #else
-    indestructibleTwoHIncludes = twoHUnitIncludedMac;
+    indestructibleTwoHIncludes = turnFileCarriesUnit;
 #endif
     indestructibleSendUnit = GAME_FN(SendUnitFn, RVA_NET_SEND_UNIT);
     static const struct { unsigned int rva; void *hook; void **game; } lan[] = {
@@ -569,7 +565,7 @@ static int installIndestructible(void) {
     }
     int sites = wrapSite(SITE_REMOVE_UNIT, (void *)indestructibleRemoveUnitHook, (void **)&nextIndestructibleRemoveUnit) +
                 wrapSite(SITE_PROMOTE_UNIT, (void *)indestructiblePromoteHook, (void **)&nextIndestructiblePromote) +
-                wrapSite(SITE_FIGHT_THE_FIGHT, (void *)indestructibleFightHook, (void **)&nextIndestructibleFight) +
+                wrapSite(SITE_BATTLE_RESOLVE, (void *)indestructibleFightHook, (void **)&nextIndestructibleFight) +
                 wrapSite(SITE_DAMAGE_UNIT, (void *)indestructibleDamageHook, (void **)&nextIndestructibleDamage) +
 #ifndef __APPLE__
                 wrapSite(SITE_RECYCLE_UNITS, (void *)indestructibleRecycleHook, (void **)&nextIndestructibleRecycle) +

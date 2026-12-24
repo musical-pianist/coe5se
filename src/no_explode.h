@@ -151,8 +151,6 @@ static void noexplodeRangeLine(int start, int mod) {
 }
 
 static void endOpenNoExplodeRange(void) {
-    if (noExplode.rangeMod < 0) return;
-    refuseC5mLine(NO_EXPLODE_WORD, spellModName(noExplode.rangeMod), "no_end", "start=%d", noExplode.rangeLine);
     noExplode.rangeMod = -1;
 }
 

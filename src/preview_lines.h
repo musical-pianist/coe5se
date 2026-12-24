@@ -559,8 +559,10 @@ static void previewZoneOverlapped(const CustomPlane *p, int z) {
     if (row < 0 || z == 0) return;
     for (int i = 0; i < layout->placedCount; i++) {
         if (!placedInZone(layout, i, z)) continue;
+        int by = planeZoneAt(layout, layout->placed[i].x, layout->placed[i].y);
+        if (by < 0 || by >= z) continue;
         snprintf(previewLineRows[row].reason, sizeof previewLineRows[row].reason, "zone_overlap");
-        previewLineRows[row].by = layout->zones[z - 1].line;
+        previewLineRows[row].by = layout->zones[by].line;
         return;
     }
 }

@@ -7,7 +7,6 @@
 #define RESIST_FASTHEAL_BIT (1ULL << 9)
 #define ABILITY_FALSELIFE   0x1e9
 
-enum { HEAL_ARMY_SPELL, HEAL_ARMY_MONSTER, HEAL_ARMY_ITEM };
 static const char *const HEAL_ARMY_SOURCE_WORDS[] = {"spell", "monster", "item"};
 
 typedef struct {
@@ -43,10 +42,30 @@ static void healArmyBeforePass(void) {
 
 static void healArmyBlockStored(int slot) {
     for (int i = 0; i < healArmy.count; i++)
-        if (healArmy.rules[i].source == HEAL_ARMY_SPELL && !healArmy.rules[i].slot) healArmy.rules[i].slot = slot;
+        if (healArmy.rules[i].source == HEAL_ARMY_SPELL && healArmy.rules[i].slot == SPELL_SLOT_NONE) healArmy.rules[i].slot = slot;
 }
 
-static void healArmyDropPending(void) { dropHealArmyRules(HEAL_ARMY_SPELL, 0); }
+static void healArmyDropPending(void) { dropHealArmyRules(HEAL_ARMY_SPELL, SPELL_SLOT_NONE); }
+
+static struct {
+    HealArmyRule *rules;
+    int count, capacity;
+} healArmyKept;
+
+static int keepHealArmyRules(int slot) {
+    healArmyKept.count = 0;
+    for (int i = 0; i < healArmy.count; i++) {
+        if (healArmy.rules[i].source != HEAL_ARMY_SPELL || healArmy.rules[i].slot != slot) continue;
+        if (!growList((void **)&healArmyKept.rules, &healArmyKept.capacity, healArmyKept.count + 1, sizeof *healArmyKept.rules)) return 0;
+        healArmyKept.rules[healArmyKept.count++] = healArmy.rules[i];
+    }
+    return 1;
+}
+
+static void putHealArmyRulesBack(int slot) {
+    dropHealArmyRules(HEAL_ARMY_SPELL, slot);
+    for (int i = 0; i < healArmyKept.count && healArmy.count < healArmy.capacity; i++) healArmy.rules[healArmy.count++] = healArmyKept.rules[i];
+}
 
 static void clearHealArmyRules(int item, int record) {
     if (record < 0) return;
@@ -70,10 +89,10 @@ static int addHealArmyRule(int source, int slot, int kind, unsigned long long va
         HealArmyRule *r = &healArmy.rules[i];
         if (r->source == source && r->slot == slot && r->trait.kind == kind && r->trait.value == value) {
             r->bypassNoheal |= bypassNoheal;
-            return 1;
+            return i;
         }
     }
-    if (!growList((void **)&healArmy.rules, &healArmy.capacity, healArmy.count + 1, sizeof *healArmy.rules)) return 0;
+    if (!growList((void **)&healArmy.rules, &healArmy.capacity, healArmy.count + 1, sizeof *healArmy.rules)) return -1;
     HealArmyRule *r = &healArmy.rules[healArmy.count++];
     memset(r, 0, sizeof *r);
     r->source = source;
@@ -82,7 +101,7 @@ static int addHealArmyRule(int source, int slot, int kind, unsigned long long va
     r->trait.kind = kind;
     r->trait.value = value;
     snprintf(r->trait.word, sizeof r->trait.word, "%s", word);
-    return 1;
+    return healArmy.count - 1;
 }
 
 static int healArmyWordTrait(const char *line, size_t len, char *trait, size_t size) {
@@ -122,7 +141,7 @@ static int healArmyLineSource(const char *word, int mod, int level, int *slot) {
     if (monsterRecord(monster)) return *slot = monster, HEAL_ARMY_MONSTER;
     if (item >= 0 && item < tableRecords(TABLE_ITEM)) return *slot = item, HEAL_ARMY_ITEM;
     refuseC5mLine(word, spellModName(mod), "no_block", "line=%d", G32(RVA_MOD_LINE));
-    noteSpellProblem(mod, G32(RVA_MOD_LINE), "%s outside a newspell, monster or item block", word);
+    noteSpellProblem(mod, G32(RVA_MOD_LINE), "%s only after a spell, a monster or an item", word);
     return -1;
 }
 
@@ -151,21 +170,38 @@ static void healArmyRuleLine(const char *word, const char *trait, const char *p,
         wordShown = name;
     } else if (!findWeaponTrait(trait, &kind, &value)) {
         refuseC5mLine(word, spellModName(mod), "unknown_trait", "line=%d trait=%.40s", line, trait);
-        HEAL_ARMY_PROBLEM(source, mod, line, "%.40s isn't a monster trait", trait);
+        HEAL_ARMY_PROBLEM(source, mod, line, "No trait called '%.40s'", trait);
         return;
     }
     int bypassNoheal = readHealArmyBypass(p);
     if (bypassNoheal < 0) {
         refuseC5mLine(word, spellModName(mod), "bad_value", "line=%d text=%.40s", line, p);
-        HEAL_ARMY_PROBLEM(source, mod, line, "only " HEAL_ARMY_BYPASS_WORD " can follow %s", word);
+        HEAL_ARMY_PROBLEM(source, mod, line, "%s takes nothing after the trait", word);
         return;
     }
-    if (!addHealArmyRule(source, slot, kind, value, wordShown, bypassNoheal)) {
+    int rule = addHealArmyRule(source, slot, kind, value, wordShown, bypassNoheal);
+    if (rule < 0) {
         refuseC5mLine(word, spellModName(mod), "out_of_memory", "line=%d", line);
         return;
     }
     writeLog("heal_army_rule", "mod=%s source=%s slot=%d trait=%s bypassnoheal=%d line=%d", spellModName(mod), HEAL_ARMY_SOURCE_WORDS[source], slot,
              wordShown, bypassNoheal, line);
+    openFirstLine(SECOND_HEAL, rule, HEAL_ARMY_WORD, p, mod);
+}
+
+static void bypassnohealLine(const char *args, int mod, int level) {
+    if (level != 2) return;
+    if (spellBlock.open && !spellBlockTakes(HEAL_ARMY_BYPASS_WORD, mod, level)) return;
+    int line = G32(RVA_MOD_LINE), source = spellBlock.open ? HEAL_ARMY_SPELL : HEAL_ARMY_MONSTER;
+    const char *reason = !isUnderFirstLine(SECOND_HEAL, mod) ? "no_heal_line" : !isLineEnd(args) ? "bad_value" : NULL;
+    if (reason) {
+        refuseC5mLine(HEAL_ARMY_BYPASS_WORD, spellModName(mod), reason, "line=%d text=%.40s", line, args);
+        HEAL_ARMY_PROBLEM(source, mod, line, *reason == 'n' ? HEAL_ARMY_BYPASS_WORD " needs a healarmy line right above it" : "nothing can follow " HEAL_ARMY_BYPASS_WORD);
+        return;
+    }
+    HealArmyRule *r = &healArmy.rules[firstLine.index];
+    r->bypassNoheal = 1;
+    writeLog("heal_army_rule", "mod=%s source=%s slot=%d trait=%s bypassnoheal=1 line=%d", spellModName(mod), HEAL_ARMY_SOURCE_WORDS[r->source], r->slot, r->trait.word, line);
 }
 
 static void healarmyLine(const char *args, int mod, int level) {
@@ -214,7 +250,7 @@ static int healArmyHealsFast(int unit, int rate) {
     if ((short)G16(RVA_UNIT_HP + at) >= healArmyMaxHp(unit) || (healArmyUnitState(unit) & HEAL_ARMY_DISEASED)) return 0;
     int match = 0;
     for (int i = 0; i < healArmy.count && !match; i++)
-        if ((healArmy.rules[i].slot || healArmy.rules[i].source != HEAL_ARMY_SPELL) && (rate >= 1 || healArmy.rules[i].bypassNoheal) &&
+        if ((healArmy.rules[i].slot != SPELL_SLOT_NONE || healArmy.rules[i].source != HEAL_ARMY_SPELL) && (rate >= 1 || healArmy.rules[i].bypassNoheal) &&
             unitHasWeaponTrait(unit, &healArmy.rules[i].trait))
             match = 1;
     if (!match) return 0;
@@ -225,7 +261,7 @@ static int healArmyHealsFast(int unit, int rate) {
         if (!playerSameTeam(player, (short)G16(RVA_UNIT_PLAYER + cat))) continue;
         for (int i = 0; i < healArmy.count; i++) {
             const HealArmyRule *r = &healArmy.rules[i];
-            if ((!r->slot && r->source == HEAL_ARMY_SPELL) || (rate < 1 && !r->bypassNoheal) || !unitHasWeaponTrait(unit, &r->trait) ||
+            if ((r->slot == SPELL_SLOT_NONE && r->source == HEAL_ARMY_SPELL) || (rate < 1 && !r->bypassNoheal) || !unitHasWeaponTrait(unit, &r->trait) ||
                 !healArmyGiverHas(c, r))
                 continue;
             writeLog("heal_army_heals", "unit=%d caster=%d %s=%d trait=%s rate=%d", unit, c, HEAL_ARMY_SOURCE_WORDS[r->source], r->slot, r->trait.word, rate);
@@ -239,7 +275,7 @@ static void healArmyInfoLines(int spell) {
     char line[160];
     for (int i = 0; i < healArmy.count; i++) {
         const HealArmyRule *r = &healArmy.rules[i];
-        if (r->source != HEAL_ARMY_SPELL || r->slot != spell || !spell) continue;
+        if (r->source != HEAL_ARMY_SPELL || r->slot != spell || spell < 0) continue;
         snprintf(line, sizeof line, "Knowing this spell grants increased healing rate for all %s beings in the army%s.", r->trait.word,
                  r->bypassNoheal ? ", even never healing ones" : "");
         textButton(0, line);
@@ -250,8 +286,6 @@ static void healArmyInfoLines(int spell) {
 static int healRateHooksIn;
 
 // ---- The game's side -----------------------------------------------------------------------------
-static int gameHealArmyPathLevel(int unit, int path) { return GAME_FN(int (*)(int, int), RVA_UNIT_PATH_LEVEL)(unit, path); }
-static unsigned long long gameHealArmyUnitState(int unit) { return GAME_FN(unsigned long long (*)(int), RVA_UNIT_STATE_FLAGS)(unit); }
 static int gameHealArmyMaxHp(int unit) { return GAME_FN(int (*)(int), RVA_UNIT_MAX_HP)(unit); }
 static int gameHealArmyFalselife(int unit) {
     return GAME_FN(int (*)(int, int, int, char *, int, int *), RVA_UNIT_ABILITY_TOTAL)(unit, ABILITY_FALSELIFE, 1, NULL, 0, NULL);
@@ -381,8 +415,8 @@ static int installHealArmyCalls(void) {
 #endif
 
 static void healArmyInit(void) {
-    healArmyPathLevel = gameHealArmyPathLevel;
-    healArmyUnitState = gameHealArmyUnitState;
+    healArmyPathLevel = unitPathLevelThroughSite;
+    healArmyUnitState = unitStateThroughSite;
     healArmyMaxHp = gameHealArmyMaxHp;
     healArmyFalselife = gameHealArmyFalselife;
     if (!weaponTraitUnitFlags) {
@@ -391,7 +425,7 @@ static void healArmyInit(void) {
         weaponTraitUnitAbility = gameUnitAbility;
         weaponTraitUnitMaxHp = gameTraitUnitMaxHp;
     }
-    int words = apiAddModCommand("healarmy", healarmyLine);
+    int words = apiAddModCommand("healarmy", healarmyLine) + apiAddModCommand("bypassnoheal", bypassnohealLine);
     int calls = installHealArmyCalls();
-    writeResultLog(words == 1 && calls, "heal_army_installed", "words=%d of 1 calls=%d", words, calls);
+    writeResultLog(words == 2 && calls, "heal_army_installed", "words=%d of 2 calls=%d", words, calls);
 }

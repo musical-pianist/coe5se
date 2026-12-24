@@ -7,9 +7,12 @@ static int luaScriptLogOn(void) {
     return set ? settingValueNow(set) != 0 : SCRIPT_LOG_DEFAULT;
 }
 
+static void consoleCaptureText(const LuaScript *s, const char *text, size_t length);
 static int lLog(lua_State *L) {
     LuaScript *s = luaScriptOf(L);
-    const char *text = luaL_checkstring(L, 1);
+    size_t length;
+    const char *text = luaL_checklstring(L, 1, &length);
+    consoleCaptureText(s, text, length);
     if (luaScriptLogOn()) writeLog("lua_log", "mod=%s text=%s", s ? s->mod : "?", text);
     return 0;
 }
@@ -160,10 +163,15 @@ static int pushLuaModCommand(lua_State *L, void *ctx) {
     return 3;
 }
 
+static void noteConsoleCommandStopped(const char *mod);
+
 static void runLuaModCommand(int callback, const char *args, int mod, int level) {
     if (callback < 0 || callback >= luaCallbackCount) return;
     LuaCallback c = luaCallbacks[callback];
-    if (!c.s || c.s->dead) return;
+    if (!c.s || c.s->dead) {
+        noteConsoleCommandStopped(c.s ? c.s->mod : "");
+        return;
+    }
     NetRole role = netRoleNow();
     if (role != NET_ROLE_SINGLE && !luaModCommandOpenFor(role, modClassNow(c.s->mod), level)) return;
     LuaModCommandCall call = {c.ref, args, mod >= 0 && mod <= G32(RVA_MOD_LAST_INDEX) ? modName(mod) : NULL, level};
@@ -212,7 +220,8 @@ static const char *findModFile(const char *folder, const char *spec, const char 
 static const char *findModImage(const char *folder, const char *spec, char *path, size_t size) {
     static const char *const ENDINGS[2] = {".tga", ".png"};
     static const char *const REASONS[4] = {"bad_icon", "icon_not_found", "icon_wrong_case", "icon_link"};
-    return findModFile(folder, spec, ENDINGS, REASONS, path, size);
+    const char *reason = findModFile(folder, spec, ENDINGS, REASONS, path, size);
+    return !reason && !isDrawableModPicture(path) ? "bad_picture" : reason;
 }
 
 #include "plane_build.h"
@@ -254,7 +263,6 @@ static int lAddPlane(lua_State *L) {
         reason = !luaScriptsLoading ? "not_at_load"
                : w < 1 || w >= MAP_COLUMNS_MAX || h < 1 || h >= MAP_COLUMN_SQUARES ? "bad_size"
                : fill < 0 || fill > SHRT_MAX ? "bad_terrain"
-               : icon && luaRunning ? findModImage(luaRunning->folder, icon, iconPath, sizeof iconPath)
                : NULL;
     }
     if (!reason && f.recipe >= 0 && !planeRecipesLoaded(L, mod ? mod : "?", "coe5.addPlane")) reason = "recipes_not_loaded";
@@ -264,7 +272,10 @@ static int lAddPlane(lua_State *L) {
         readLuaPlaneLayout(L, 11, 12, 13, &layout, mod ? mod : "?", luaRunning ? luaRunning->folder : "", luaRunning ? luaRunning->path : "?", line);
         finishPlaneLayout(&layout, (int)w, (int)h, mod ? mod : "?");
     }
+    const char *iconReason = !reason && icon && luaRunning ? findModImage(luaRunning->folder, icon, iconPath, sizeof iconPath) : NULL;
+    if (iconReason) iconPath[0] = 0;
     if (!reason) reason = declareCustomPlane(mod ? mod : "?", name, (int)w, (int)h, (int)fill, iconPath);
+    if (!reason && iconReason) refuseLuaCall(mod, "coe5.addPlane", iconReason, "name=%.40s icon=%.80s", name, icon);
     lua_Debug declaring;
     int declaredLine = lua_getstack(L, 1, &declaring) && lua_getinfo(L, "l", &declaring) ? declaring.currentline : 0;
     if (reason) {
@@ -312,6 +323,13 @@ static int lAddBattleMap(lua_State *L);
 static int lAddTransport(lua_State *L);
 static int lGiveAffliction(lua_State *L), lCureAffliction(lua_State *L), lHasAffliction(lua_State *L), lUnitAfflictions(lua_State *L);
 static int lBolsterBlessing(lua_State *L);
+static int lSetBlessPool(lua_State *L);
+static int lSetClassBlessed(lua_State *L);
+static int lSetMonsterBlessPool(lua_State *L);
+static int lBlessPool(lua_State *L);
+static int lBlessPoolAmount(lua_State *L);
+static int lMonsterBlessPools(lua_State *L);
+static int lClassBlessed(lua_State *L);
 static int lAfflictedUnits(lua_State *L), lAfflictionTurn(lua_State *L), lAfflictionValue(lua_State *L), lSetAfflictionTurn(lua_State *L);
 static int lSetAfflictionValue(lua_State *L), afflictionArgIsGame(lua_State *L);
 static int lAfflictionEffect(lua_State *L);
@@ -641,7 +659,25 @@ static int lSquareUnits(lua_State *L) {
 }
 
 #define SIGHT_REDRAW_CONTROLLERS 0x109
+static void revealMapForFaction(int player, int plane) {
+    int box[4] = {0, 0, G32(RVA_MAP_DEPTH), G32(RVA_MAP_H)};
+    if (plane >= 0) {
+        static const int FIELDS[4] = {PLANE_X, PLANE_Y, PLANE_W, PLANE_H};
+        for (int i = 0; i < 4; i++) memcpy(&box[i], planeRecord(plane) + FIELDS[i], 4);
+    }
+    for (int x = box[0]; x < box[0] + box[2]; x++)
+        for (int y = box[1]; y < box[1] + box[3]; y++) {
+            if (x < 0 || y < 0 || x >= MAP_COLUMNS_MAX || y >= MAP_COLUMN_SQUARES) continue;
+            size_t at = factionSquareIndex(x, y, player);
+            factionSquareSeen[at] = 2, factionSquareSeenMark[at] = 0xff;
+        }
+    sightUpdate(player, 0, 0, G32(RVA_MAP_DEPTH) - 1, G32(RVA_MAP_H) - 1);
+}
 static void revealMapForPlayer(int player, int plane) {
+    if (factionSlot(player)) {
+        revealMapForFaction(player, plane);
+        return;
+    }
     GAME_FN(void (*)(int, int), RVA_REVEAL_MAP_FOR)(player, plane);
     int controller = (*(short *)playerSlotAddress(RVA_SLOT_CONTROLLER, player, 2));
     if (controller >= -3 && controller < 29 && (SIGHT_REDRAW_CONTROLLERS >> (controller + 3) & 1))
@@ -707,8 +743,9 @@ static int lViewArmy(lua_State *L) {
         return 1;
     }
 #ifndef __APPLE__
-    int randomIndex = G32(RVA_RANDOM_INDEX), randomShift = G32(RVA_RANDOM_SHIFT), randomXor = G32(RVA_RANDOM_XOR);
+    int randomIndex = G32(RVA_RANDOM_INDEX), randomShift = G32(RVA_RANDOM_SHIFT), randomXor = G32(RVA_RANDOM_XOR), before = markScriptScreen("coe5.viewArmy");
     GAME_FN(int (*)(int, int, int, int), RVA_VIEW_ARMY_SCREEN)(active, (int)x, (int)y, 0);
+    gameDrawingFight = before;
     G32(RVA_RANDOM_INDEX) = randomIndex, G32(RVA_RANDOM_SHIFT) = randomShift, G32(RVA_RANDOM_XOR) = randomXor;
 #endif
     writeLog("lua_army_viewed", "mod=%s x=%lld y=%lld", runningLuaMod(), (long long)x, (long long)y);

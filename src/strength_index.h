@@ -5,8 +5,13 @@
 typedef int (*SquareStrengthFn)(int, int, int);
 typedef void (*StrengthMemoryFn)(int);
 typedef uint64_t (*StrengthProgressFn)(uint64_t, uint64_t);
+#ifdef __APPLE__
 typedef uint64_t (*WaytogoFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                               uint64_t, uint64_t);
+#else
+typedef uint64_t (*WaytogoFn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                              uint64_t, uint64_t, uint64_t);
+#endif
 
 static SquareStrengthFn strengthGame;
 
@@ -132,6 +137,7 @@ static uint64_t strengthMemoryProgress(uint64_t mode, uint64_t text) {
     return result;
 }
 
+#ifdef __APPLE__
 static uint64_t strengthWaytogoWindow(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h,
                                       uint64_t i, uint64_t j, uint64_t k, uint64_t l) {
     strengthWindowOpen();
@@ -139,6 +145,15 @@ static uint64_t strengthWaytogoWindow(uint64_t a, uint64_t b, uint64_t c, uint64
     strengthWindowClose();
     return result;
 }
+#else
+static uint64_t strengthWaytogoWindow(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h,
+                                      uint64_t i, uint64_t j, uint64_t k, uint64_t l, uint64_t m) {
+    strengthWindowOpen();
+    uint64_t result = GAME_FN(WaytogoFn, RVA_WAYTOGO)(a, b, c, d, e, f, g, h, i, j, k, l, m);
+    strengthWindowClose();
+    return result;
+}
+#endif
 
 typedef struct {
     unsigned int siteRva, targetRva;

@@ -81,15 +81,17 @@ static int pushMakeSplitThread(lua_State *L, void *level) {
 
 static void stopSplitScript(LuaScript *s, lua_State *co) {
     char line[600];
-    int type = lua_type(co, -1);
-    if (type == LUA_TSTRING) snprintf(line, sizeof line, "%s", lua_tostring(co, -1));
-    else snprintf(line, sizeof line, "(error object is a %s value)", lua_typename(co, type));
-    writeLogError("lua_error", "mod=%s error=%s", s->mod, line);
-    previewScriptNote(s->mod, "", 0, "", "", PREVIEW_SCRIPT_ERROR, line);
+    formatLuaErrorValue(co, line, sizeof line);
+    LuaScript *outer = luaRunning;
+    luaRunning = s;
+    luaCodeRunning++;
+    if (lua_closethread(co, s->L) != LUA_OK) formatLuaErrorValue(co, line, sizeof line);
+    unitsChangeEpoch++;
+    luaCodeRunning--;
+    luaRunning = outer;
     lua_settop(co, 0);
-    s->dead = 1;
-    if (!s->stopLogged) writeLogError("lua_script_stopped", "mod=%s reason=script_error", s->mod);
-    s->stopLogged = 1;
+    if (consoleLineSpent(s)) return;
+    failLuaScript(s, line);
 }
 
 static int resumeSplitLevel(SplitLevel *level, int nargs, int *nresults) {
@@ -98,7 +100,9 @@ static int resumeSplitLevel(SplitLevel *level, int nargs, int *nresults) {
     LuaScript *outer = luaRunning;
     luaRunning = s;
     luaCodeRunning++;
+    unitsChangeEpoch++;
     int rc = lua_resume(level->co, NULL, nargs, nresults);
+    unitsChangeEpoch++;
     luaCodeRunning--;
     luaRunning = outer;
     return rc;
@@ -208,7 +212,7 @@ static SplitCall *startSplitChain(CallSite site, const LuaArgs *in, LuaArgs *out
         SplitLevel *level = &c->levels[c->count++];
         level->w = w;
         level->in = args;
-        level->f = (LuaFrame){luaFrames, w, &level->in, 0, 0, ++luaFrameSerial, 0, 0, 0, luaChangeCount, 0};
+        level->f = (LuaFrame){luaFrames, w, &level->in, 0, 0, ++luaFrameSerial, 0, 0, 0, luaChangeCount, 0, 0};
         LuaScript *s = w->s;
         if (!s || s->dead || !luaSiteOpenNow(s, site)) continue;
         if (!s->depth++) startLuaSteps(s);

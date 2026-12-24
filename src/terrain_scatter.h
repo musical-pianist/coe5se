@@ -1,8 +1,10 @@
 #define SPRITE_PACK_WORD           "newspritepack"
+#define SELECT_SPRITE_PACK_WORD    "selectspritepack"
 #define SPRITE_WORD                "spr"
 #define SCATTER_WORD               "terrainscatter"
 #define SCATTER_CENTER_WORD        "terraincenter"
 #define SCATTER_CLEAR_WORD         "clearcenter"
+#define SCATTER_CLEAR_CENTER_WORD  "terrainclearcenter"
 #define SCATTER_NAME_MAX           64
 #define SPRITE_PACK_PICTURES_MAX  16
 #define SCATTER_LINES_MAX          64
@@ -36,6 +38,7 @@ static int scatterVersionFor(int versions, int state) {
 typedef struct {
     char mod[MOD_NAME_MAX], name[SCATTER_NAME_MAX];
     int script, from;
+    int made;
     int pictureCount, picture[SPRITE_PACK_PICTURES_MAX];
 } SpritePack;
 
@@ -49,10 +52,11 @@ typedef struct {
     int versionOf;
     int versions;
     int pictureCount, picture[SPRITE_PACK_PICTURES_MAX];
+    int packMade, packScript;
 } ScatterLine;
 
 static SpritePack *spritePacks;
-static int spritePackCount, spritePackCapacity;
+static int spritePackCount, spritePackCapacity, spritePacksMade;
 static ScatterLine *scatterLines;
 static int scatterLineCount, scatterLineCapacity, scatterOrder;
 static int *scatterDrawn, scatterDrawnCapacity;
@@ -67,7 +71,7 @@ static DecorSingleFn scatterSingleForTests;
 static DecorCenteredFn scatterCenteredForTests;
 static unsigned char *(*scatterImageReadForTests)(const char *path, int *w, int *h, int mode);
 
-static const SpritePack *findSpritePack(const char *mod, const char *name) {
+static SpritePack *findSpritePack(const char *mod, const char *name) {
     for (int i = 0; i < spritePackCount; i++)
         if (spritePacks[i].from != SCATTER_EARLIER_PASS && !strcmp(spritePacks[i].mod, mod) && !strcmp(spritePacks[i].name, name)) return &spritePacks[i];
     return NULL;
@@ -170,7 +174,7 @@ static void markScriptScatterRestarting(const char *mod) {
 static const char *addScatterPicture(SpritePack *pack, const char *folder, const char *spec) {
     int picture;
     const char *reason = findTerrainPicture(folder, spec, TERRAIN_PICTURE_FITTED, &picture);
-    if (reason) return reason;
+    if (reason) return strcmp(reason, "too_many_pictures") ? reason : "pictures_full";
     for (int k = 0; k < pack->pictureCount; k++)
         if (pack->picture[k] == picture) return NULL;
     if (pack->pictureCount >= SPRITE_PACK_PICTURES_MAX) return "too_many_pictures";
@@ -255,16 +259,23 @@ static const char *handScatterPictures(const char *folder, const char *spec, int
 }
 
 static int scatterProblemText(const char *reason, const char *what, char *out, size_t size) {
-    if (!strcmp(reason, "icon_not_found") || !strcmp(reason, "icon_wrong_case")) snprintf(out, size, "No picture '%.70s'", what);
-    else if (!strcmp(reason, "folder_not_found") || !strcmp(reason, "folder_wrong_case")) snprintf(out, size, "No folder '%.70s'", what);
+    if (!strcmp(reason, "icon_not_found")) snprintf(out, size, "No picture '%.70s'", what);
+    else if (!strcmp(reason, "folder_not_found")) snprintf(out, size, "No folder '%.70s'", what);
+    else if (!strcmp(reason, "icon_wrong_case")) snprintf(out, size, "File '%.50s' has wrong lower/UPPER case", what);
+    else if (!strcmp(reason, "folder_wrong_case")) snprintf(out, size, "Directory '%.50s' has wrong lower/UPPER case", what);
     else if (!strcmp(reason, "bad_icon") || !strcmp(reason, "bad_folder")) snprintf(out, size, "Bad picture name '%.70s'", what);
     else if (!strcmp(reason, "bad_picture")) snprintf(out, size, "Not a .tga or .png picture: '%.60s'", what);
     else if (!strcmp(reason, "empty_folder")) snprintf(out, size, "No .tga or .png pictures in '%.60s'", what);
     else if (!strcmp(reason, "too_many_pictures")) snprintf(out, size, "More than 16 pictures in a sprite pack: '%.50s'", what);
-    else if (!strcmp(reason, "pack_taken")) snprintf(out, size, "Sprite pack '%.40s' declared twice", what);
     else if (!strcmp(reason, "no_pictures")) snprintf(out, size, "Sprite pack '%.40s' has no pictures", what);
-    else if (!strcmp(reason, "no_name")) snprintf(out, size, "newspritepack needs a name");
+    else if (!strcmp(reason, "no_name")) snprintf(out, size, "%.20s needs a name", what);
     else if (!strcmp(reason, "no_pack")) snprintf(out, size, "No sprite pack called '%.40s'", what);
+    else if (!strcmp(reason, "several_packs")) snprintf(out, size, "Several mods have a sprite pack called '%.30s', write on the next line: " MATCH_MOD_WORD " \"<mod>\"", what);
+    else if (!strcmp(reason, "bad_value")) snprintf(out, size, "selectspritepack needs a pack's name in quotes, not '%.40s'", what);
+    else if (!strcmp(reason, "bad_mod")) snprintf(out, size, MATCH_MOD_WORD " needs a mod's name in quotes, not '%.40s'", what);
+    else if (!strcmp(reason, "match_not_first")) snprintf(out, size, MATCH_MOD_WORD " only right after selectspritepack");
+    else if (!strcmp(reason, "second_match")) snprintf(out, size, MATCH_MOD_WORD " twice in one block");
+    else if (!strcmp(reason, "no_select")) snprintf(out, size, MATCH_MOD_WORD " only after a select line, not newspritepack");
     else if (!strcmp(reason, "no_terrain_block")) snprintf(out, size, "%.20s only after selectterr", what);
     else if (!strcmp(reason, "bad_numbers")) snprintf(out, size, "terrainscatter: count 1-%d, size 1-200, sway 0-500, shade 0-100, clearcenter 0-100", SCATTER_COUNT_MAX);
     else if (!strcmp(reason, "too_many_lines")) snprintf(out, size, "More than %d scatter lines on one terrain", SCATTER_LINES_MAX);
@@ -280,14 +291,59 @@ static int scatterProblemText(const char *reason, const char *what, char *out, s
 // ---- Declarations: the words' and the Lua calls' ---------------------------------------------------
 static const char *declareSpritePack(const char *mod, const SpritePack *given, int script) {
     if (!given->pictureCount) return "no_pictures";
-    if (findSpritePack(mod, given->name)) return "pack_taken";
-    if (!growList((void **)&spritePacks, &spritePackCapacity, spritePackCount + 1, sizeof *spritePacks)) return "out_of_memory";
-    SpritePack *p = &spritePacks[spritePackCount++];
+    SpritePack *p = findSpritePack(mod, given->name);
+    int replaced = p != NULL;
+    if (!p && !growList((void **)&spritePacks, &spritePackCapacity, spritePackCount + 1, sizeof *spritePacks)) return "out_of_memory";
+    if (!p) p = &spritePacks[spritePackCount++];
     *p = *given;
     snprintf(p->mod, sizeof p->mod, "%s", mod);
-    p->script = script, p->from = script ? 0 : SCATTER_FROM_WORDS;
+    p->script = script, p->from = script ? 0 : SCATTER_FROM_WORDS, p->made = ++spritePacksMade;
     writeLog("sprite_pack_declared", "mod=%s name=%s pictures=%d script=%d", mod, p->name, p->pictureCount, script);
+    if (replaced) writeLog("sprite_pack_replaced", "mod=%s name=%s pictures=%d script=%d", mod, p->name, p->pictureCount, script);
     return NULL;
+}
+
+static SpritePack *findSelectedSpritePack(const char *mod, const char *name, const char *owner, const char **reason) {
+    SpritePack *found = NULL;
+    *reason = NULL;
+    for (int i = 0; i < spritePackCount; i++) {
+        SpritePack *p = &spritePacks[i];
+        if (p->from != SCATTER_FROM_WORDS || strcmp(p->name, name) || (owner[0] && _stricmp(p->mod, owner))) continue;
+        if (!strcmp(p->mod, mod)) return *reason = NULL, p;
+        if (found) *reason = "several_packs";
+        found = p;
+    }
+    if (!found) *reason = "no_pack";
+    return *reason ? NULL : found;
+}
+
+static const char *changeSpritePack(const char *mod, int made, const SpritePack *given) {
+    SpritePack *p = NULL;
+    for (int i = 0; i < spritePackCount; i++)
+        if (spritePacks[i].made == made) p = &spritePacks[i];
+    if (!p) return "no_pack";
+    if (!given->pictureCount) return NULL;
+    p->pictureCount = given->pictureCount;
+    memcpy(p->picture, given->picture, sizeof p->picture);
+    int lines = 0;
+    for (int i = 0; i < scatterLineCount; i++) {
+        ScatterLine *s = &scatterLines[i];
+        if (s->packMade != made) continue;
+        s->pictureCount = p->pictureCount, lines++;
+        memcpy(s->picture, p->picture, sizeof s->picture);
+    }
+    writeLog("sprite_pack_changed", "mod=%s pack_mod=%s name=%s pictures=%d lines=%d", mod, p->mod, p->name, p->pictureCount, lines);
+    return NULL;
+}
+
+static void refreshScriptScatterPictures(void) {
+    for (int i = 0; i < scatterLineCount; i++) {
+        ScatterLine *s = &scatterLines[i];
+        const SpritePack *p = s->script && !s->from && !s->packScript ? findSpritePack(s->mod, s->pack) : NULL;
+        if (!p || p->script) continue;
+        s->packMade = p->made, s->pictureCount = p->pictureCount;
+        memcpy(s->picture, p->picture, sizeof s->picture);
+    }
 }
 
 static const char *scatterNumbersReason(const ScatterLine *s) {
@@ -315,7 +371,7 @@ static const char *declareScatterLine(const char *mod, const ScatterLine *given,
     snprintf(s->mod, sizeof s->mod, "%s", mod);
     snprintf(s->file, sizeof s->file, "%s", file);
     s->line = line, s->script = script, s->from = script ? 0 : SCATTER_FROM_WORDS, s->order = ++scatterOrder, s->rank = scatterModRank(mod);
-    s->pictureCount = pack->pictureCount;
+    s->pictureCount = pack->pictureCount, s->packMade = pack->made, s->packScript = pack->script;
     memcpy(s->picture, pack->picture, sizeof s->picture);
     const ScatterLine *of = piece >= 0 ? &scatterLines[piece] : NULL;
     writeLog("scatter_line_declared", "mod=%s word=%s terrain=%d pack=%s count=%d size=%d sway=%d shade=%d clearcenter=%d condition=%s version_of=%s version_of_line=%d script=%d", mod,
@@ -476,43 +532,103 @@ static void refuseScatterLine(const char *word, int mod, const char *reason, con
         return;
     }
     refuseC5mLine(word, name, reason, "line=%d text=%.60s", line, args);
-    char text[96];
+    char text[128];
     if (scatterProblemText(reason, what, text, sizeof text)) addPlaneProblem(0, name, file, line, "%s", text);
 }
 
 static struct {
     int open, refused, mod, line;
+    int selects;
+    int selected;
+    int waits;
+    int matched;
+    int lines;
     int level;
     unsigned int fileId;
     char file[MAX_PATH];
     SpritePack pack;
 } spritePackBlock;
 
+static void refuseSpritePackBlock(const char *reason) {
+    const char *mod = spellModName(spritePackBlock.mod);
+    spritePackBlock.refused = 1, spritePackBlock.waits = 0;
+    refuseC5mLine(spritePackBlock.selects ? SELECT_SPRITE_PACK_WORD : SPRITE_PACK_WORD, mod, reason, "line=%d pack=%.60s", spritePackBlock.line, spritePackBlock.pack.name);
+    char text[128];
+    if (scatterProblemText(reason, spritePackBlock.pack.name, text, sizeof text)) addPlaneProblem(0, mod, spritePackBlock.file, spritePackBlock.line, "%s", text);
+}
+
 static void finishSpritePack(void) {
     if (!spritePackBlock.open) return;
     spritePackBlock.open = 0;
     if (spritePackBlock.refused || spritePackBlock.level != 2) return;
-    const char *mod = spellModName(spritePackBlock.mod), *reason = declareSpritePack(mod, &spritePackBlock.pack, 0);
-    if (!reason) return;
-    refuseC5mLine(SPRITE_PACK_WORD, mod, reason, "line=%d pack=%.60s", spritePackBlock.line, spritePackBlock.pack.name);
-    char text[96];
-    if (scatterProblemText(reason, spritePackBlock.pack.name, text, sizeof text)) addPlaneProblem(0, mod, spritePackBlock.file, spritePackBlock.line, "%s", text);
+    const char *mod = spellModName(spritePackBlock.mod);
+    const char *reason = spritePackBlock.waits ? "several_packs" : spritePackBlock.selects ? changeSpritePack(mod, spritePackBlock.selected, &spritePackBlock.pack)
+                       : declareSpritePack(mod, &spritePackBlock.pack, 0);
+    if (reason) refuseSpritePackBlock(reason);
+}
+
+static void openSpritePackBlock(const char *word, const char *args, int mod, int level, int selects) {
+    finishSpritePack();
+    memset(&spritePackBlock, 0, sizeof spritePackBlock);
+    spritePackBlock.open = 1, spritePackBlock.mod = mod, spritePackBlock.level = level, spritePackBlock.line = G32(RVA_MOD_LINE), spritePackBlock.fileId = modFileNow(), spritePackBlock.selects = selects;
+    snprintf(spritePackBlock.file, sizeof spritePackBlock.file, "%s", (const char *)GAME_PTR(RVA_EVENT_FILE));
+    const char *p = args, *what = word;
+    char *name = spritePackBlock.pack.name;
+    const char *reason = mod < 0 || mod > G32(RVA_MOD_LAST_INDEX)                       ? "not_in_a_mod"
+                       : readSpellQuoted(&p, name, sizeof spritePackBlock.pack.name) <= 0 ? "no_name"
+                       : NULL;
+    if (!reason && selects) {
+        skipSpaces(&p);
+        what = p;
+        if (!isLineEnd(p) && *p != '#') reason = *p == '"' ? "use_matchmod" : "bad_value";
+    }
+    if (!reason && selects && level == 2) {
+        const SpritePack *pack = findSelectedSpritePack(spellModName(mod), name, "", &reason);
+        what = name;
+        if (pack) spritePackBlock.selected = pack->made;
+        if (reason && !strcmp(reason, "several_packs")) spritePackBlock.waits = 1, reason = NULL;
+    }
+    if (reason) spritePackBlock.refused = 1, refuseScatterLine(word, mod, reason, what, args, level);
+}
+
+static void matchmodInPackBlock(const char *args, int mod, int level) {
+    if (level != 2 || (spritePackBlock.refused && spritePackBlock.selects)) return;
+    const char *p = args, *what = args;
+    char owner[MOD_NAME_MAX] = "";
+    const char *reason = !spritePackBlock.selects ? "no_select" : matchPlaceProblem(spritePackBlock.lines, spritePackBlock.matched);
+    if (!reason) {
+        int length = readSpellQuoted(&p, owner, sizeof owner);
+        skipSpaces(&p);
+        if (length <= 0 || (size_t)length >= sizeof owner || (!isLineEnd(p) && *p != '#')) reason = "bad_mod";
+    }
+    if (!reason) {
+        const SpritePack *pack = findSelectedSpritePack(spellModName(mod), what = spritePackBlock.pack.name, owner, &reason);
+        if (pack) spritePackBlock.selected = pack->made;
+    }
+    spritePackBlock.matched = 1;
+    if (!reason) {
+        spritePackBlock.waits = 0;
+        return;
+    }
+    if (spritePackBlock.selects) spritePackBlock.refused = 1, spritePackBlock.waits = 0;
+    const char *away = strcmp(reason, "no_pack") ? "-" : matchedModAway(owner, spellModName(mod));
+    if (strcmp(away, "-")) refuseC5mLine(MATCH_MOD_WORD, spellModName(mod), reason, "line=%d text=%.60s cause=%s", G32(RVA_MOD_LINE), args, away);
+    else refuseScatterLine(MATCH_MOD_WORD, mod, reason, what, args, level);
 }
 
 static void newspritepackLine(const char *args, int mod, int level) {
     if (level != 2 && level != 4) return;
-    finishSpritePack();
-    memset(&spritePackBlock, 0, sizeof spritePackBlock);
-    spritePackBlock.open = 1, spritePackBlock.mod = mod, spritePackBlock.level = level, spritePackBlock.line = G32(RVA_MOD_LINE), spritePackBlock.fileId = modFileNow();
-    snprintf(spritePackBlock.file, sizeof spritePackBlock.file, "%s", (const char *)GAME_PTR(RVA_EVENT_FILE));
-    const char *p = args;
-    const char *reason = mod < 0 || mod > G32(RVA_MOD_LAST_INDEX)                                          ? "not_in_a_mod"
-                       : readSpellQuoted(&p, spritePackBlock.pack.name, sizeof spritePackBlock.pack.name) <= 0 ? "no_name"
-                       : NULL;
-    if (reason) spritePackBlock.refused = 1, refuseScatterLine(SPRITE_PACK_WORD, mod, reason, "", args, level);
+    openSpritePackBlock(SPRITE_PACK_WORD, args, mod, level, 0);
+}
+
+static void selectspritepackLine(const char *args, int mod, int level) {
+    if (level != 2 && level != 4) return;
+    openSpritePackBlock(SELECT_SPRITE_PACK_WORD, args, mod, level, 1);
 }
 
 static const char *packSprLine(const char *line, const char *args, int mod, int level) {
+    spritePackBlock.lines++;
+    if (spritePackBlock.waits) refuseSpritePackBlock("several_packs");
     if (spritePackBlock.refused) return NULL;
     const char *p = args;
     char spec[PLANE_ICON_SPEC_MAX + 2] = "", what[PLANE_ICON_SPEC_MAX + MAX_PATH + 2] = "";
@@ -529,21 +645,37 @@ static const char *packSprLine(const char *line, const char *args, int mod, int 
 
 static const char *spritePackLineHook(const char *line, size_t len, int mod, int level) {
     if ((level != 2 && level != 4) || !spritePackBlock.open) return line;
-    if (spritePackBlock.mod != mod || spritePackBlock.level != level || spritePackBlock.fileId != modFileNow() || !spellWordIs(line, len, SPRITE_WORD)) {
+    if (spritePackBlock.mod != mod || spritePackBlock.level != level || spritePackBlock.fileId != modFileNow()) {
         finishSpritePack();
         return line;
     }
+    if (isEndLine(line, len)) {
+        finishSpritePack();
+        return NULL;
+    }
     const char *args = line + len;
     while (*args == ' ' || *args == '\t') args++;
+    if (spellWordIs(line, len, MATCH_MOD_WORD)) {
+        matchmodInPackBlock(args, mod, level);
+        return NULL;
+    }
+    if (!spellWordIs(line, len, SPRITE_WORD)) {
+        finishSpritePack();
+        return line;
+    }
     return packSprLine(line, args, mod, level);
 }
 
 static int declinedSpritePackLine(const char *line, size_t len, int mod, int level) {
+    enum { IN_NONE, IN_PACK, IN_ART };
     static int inBlock, blockMod = -1, blockLevel = -1;
-    if (mod != blockMod || level != blockLevel) inBlock = 0;
+    if (mod != blockMod || level != blockLevel) inBlock = IN_NONE;
     blockMod = mod, blockLevel = level;
-    if (spellWordIs(line, len, SPRITE_PACK_WORD)) return inBlock = 1, 0;
-    if (inBlock && spellWordIs(line, len, SPRITE_WORD)) return 1;
+    if (spellWordIs(line, len, SPRITE_PACK_WORD) || spellWordIs(line, len, SELECT_SPRITE_PACK_WORD)) return inBlock = IN_PACK, 0;
+    if (spellWordIs(line, len, TERRAIN_ART_WORD) || spellWordIs(line, len, TERRAIN_ART_FIRST_WORD) || (inBlock == IN_ART && isTerrainLooksWord(line, len)))
+        return inBlock = IN_ART, 0;
+    if (inBlock && spellWordIs(line, len, SPRITE_WORD)) return inBlock == IN_PACK || level == 2;
+    if (inBlock == IN_PACK && spellWordIs(line, len, MATCH_MOD_WORD)) return 0;
     inBlock = 0;
     return 0;
 }
@@ -589,11 +721,29 @@ static void readScatterLine(const char *word, int center, const char *args, int 
     }
     s.count = (int)n[0], s.size = (int)n[1], s.sway = (int)n[2], s.shade = (int)n[3];
     if (!reason) reason = declareScatterLine(spellModName(mod), &s, 0, (const char *)GAME_PTR(RVA_EVENT_FILE), G32(RVA_MOD_LINE));
+    if (!reason && !center) openFirstLine(SECOND_CLEAR_CENTER, scatterLineCount - 1, word, args, mod);
     if (reason)
         refuseScatterLine(word, mod, reason, !strcmp(reason, "bad_condition") ? state : !strcmp(reason, "no_terrain_block") ? word : !strcmp(reason, "no_piece_above") ? SCATTER_CONDITION_WORDS[s.condition] : s.pack, args, level);
 }
 
 static void terrainscatterLine(const char *args, int mod, int level) { readScatterLine(SCATTER_WORD, 0, args, mod, level); }
+
+static void terrainclearcenterLine(const char *args, int mod, int level) {
+    if (level != 2) return;
+    const char *p = args;
+    long long clear = 0;
+    const char *reason = !isUnderFirstLine(SECOND_CLEAR_CENTER, mod) || scatterLines[firstLine.index].terrain != G32(RVA_TERRAIN_CURRENT) ? "no_terrainscatter"
+                       : !readSpellNumber(&p, &clear) || clear < 0 || clear > SCATTER_CLEAR_MAX || !isLineEnd(p)                          ? "bad_radius"
+                       : NULL;
+    if (reason) {
+        refuseC5mLine(SCATTER_CLEAR_CENTER_WORD, spellModName(mod), reason, "line=%d max=%d text=%.60s", G32(RVA_MOD_LINE), SCATTER_CLEAR_MAX, args);
+        return;
+    }
+    ScatterLine *s = &scatterLines[firstLine.index];
+    s->clear = (int)clear;
+    writeLog("scatter_line_cleared", "mod=%s terrain=%d pack=%s clearcenter=%d", spellModName(mod), s->terrain, s->pack, s->clear);
+    rebuildTerrainScatter();
+}
 
 static void terraincenterLine(const char *args, int mod, int level) { readScatterLine(SCATTER_CENTER_WORD, 1, args, mod, level); }
 
@@ -639,6 +789,7 @@ static void terrainScatterAfterPass(int level) {
         kept++;
     }
     spritePackCount = kept, kept = 0;
+    refreshScriptScatterPictures();
     for (int i = 0; i < scatterLineCount; i++) {
         if (scatterLines[i].from == SCATTER_EARLIER_PASS) continue;
         if (kept != i) scatterLines[kept] = scatterLines[i];
@@ -673,7 +824,7 @@ static int luaCallerLine(lua_State *L) {
 static void refuseScatterCall(lua_State *L, const char *call, const char *reason, const char *what) {
     const char *mod = runningLuaMod();
     refuseLuaCall(mod, call, reason, "what=%.80s", what[0] ? what : "-");
-    char text[96];
+    char text[128];
     if (scatterProblemText(reason, what, text, sizeof text)) addPlaneProblem(1, mod ? mod : "?", luaRunning ? luaRunning->path : "?", luaCallerLine(L), "%s", text);
 }
 
@@ -686,7 +837,7 @@ static int lSetSpritePack(lua_State *L) {
     if (!reason) snprintf(pack.name, sizeof pack.name, "%s", lua_tostring(L, 1));
     if (!reason) reason = luaScatterPictures(L, 2, folder, &pack, what, sizeof what);
     if (!reason) reason = declareSpritePack(mod ? mod : "?", &pack, 1);
-    if (reason) refuseScatterCall(L, "coe5.setSpritePack", reason, !strcmp(reason, "pack_taken") || !strcmp(reason, "no_pictures") ? pack.name : what);
+    if (reason) refuseScatterCall(L, "coe5.setSpritePack", reason, !strcmp(reason, "no_pictures") ? pack.name : what);
     lua_pushboolean(L, !reason);
     return 1;
 }
@@ -774,7 +925,8 @@ static int lSetTerrainScatter(lua_State *L) {
 }
 
 static void terrainScatterWordsInit(void) {
-    int words = apiAddModCommand("newspritepack", newspritepackLine) + apiAddModCommand("terrainscatter", terrainscatterLine) + apiAddModCommand("terraincenter", terraincenterLine);
-    writeResultLog(words == 3, "terrain_scatter_words_installed", "words=%d of 3", words);
+    int words = apiAddModCommand("newspritepack", newspritepackLine) + apiAddModCommand("selectspritepack", selectspritepackLine) + apiAddModCommand("terrainscatter", terrainscatterLine) + apiAddModCommand("terraincenter", terraincenterLine) +
+                apiAddModCommand("terrainclearcenter", terrainclearcenterLine);
+    writeResultLog(words == 5, "terrain_scatter_words_installed", "words=%d of 5", words);
     installTreesDumpSwitch();
 }

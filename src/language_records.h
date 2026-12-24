@@ -186,8 +186,9 @@ static void keepBlockRecordText(int wordIndex, const char *args, int mod) {
         return;
     }
     int n = readLanguageQuoted(&p, text, sizeof text);
-    if (n < 0 || n >= (int)sizeof text) {
-        refuseC5mLine(w->word, modName(mod), n < 0 ? "no_text" : "text_too_long", "line=%d max=%d", lineNo, LANGUAGE_TEXT_MAX - 1);
+    if (n < 0 || n >= (int)sizeof text || textDrawsNothing(text)) {
+        refuseC5mLine(w->word, modName(mod), n < 0 ? "no_text" : n >= (int)sizeof text ? "text_too_long" : "text_draws_nothing", "line=%d max=%d",
+                      lineNo, LANGUAGE_TEXT_MAX - 1);
         return;
     }
     KeptRecordLine kept = {wordIndex, own ? 0 : blockRecord.kind, -1, 0, NULL, mod, lineNo, languages.rank, recordLineFileNow()};
@@ -301,6 +302,7 @@ static void readDescriptionFile(int mod, const char *path, int kind, int rank, M
     static char line[MOD_LINE_MAX + 2];
     char word[32], tag[LANGUAGE_TAG_MAX + 2];
     int c5mLines = kind == SCAN_INCLUDED && includeFileIsC5m(path);
+    int included = kind == SCAN_INCLUDED && rank != -1, settingsOpen = 0;
     while (fgets(line, sizeof line, f)) {
         const char *own = kind == SCAN_C5M ? sidecarLineText(line) : line, *text = own ? own : line;
         if (c5mLines && sidecarLineText(line)) own = text = sidecarLineText(line);
@@ -312,6 +314,13 @@ static void readDescriptionFile(int mod, const char *path, int kind, int rank, M
             int tagLength = own ? readLanguageQuoted(&p, tag, sizeof tag) : -1;
             if (!own) rank = -1;
             else rank = tagLength >= 0 && tagLength <= LANGUAGE_TAG_MAX && isLanguageTag(tag) ? languageRank(tag, languagePick()) : 0;
+            included = 0;
+            continue;
+        }
+        if (!word[0]) continue;
+        if (included && rank != -1 && includedSettingLine(word, &settingsOpen)) continue;
+        if (!strcmp(word, END_WORD)) {
+            rank = -1;
             continue;
         }
         char included[MAX_PATH], file[INCLUDE_FILE_MAX + 2];

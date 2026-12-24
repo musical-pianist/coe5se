@@ -11,7 +11,8 @@ typedef struct {
 } MacSiteContext;
 _Static_assert(sizeof(MacSiteContext) == 784, "MacSiteContext's layout is the assembly's");
 
-enum { MAC_SITE_SQUARE_ARRAY = 1, MAC_SITE_SQUARE_MIRROR, MAC_SITE_SLOT_TEST, MAC_SITE_STACK_GUARD, MAC_SITE_CALLBACK, MAC_SITE_WANDER_GATE, MAC_SITE_LOAD_AS_ZERO, MAC_SITE_AVOID };
+enum { MAC_SITE_SQUARE_ARRAY = 1, MAC_SITE_SQUARE_MIRROR, MAC_SITE_SLOT_TEST, MAC_SITE_STACK_GUARD, MAC_SITE_CALLBACK, MAC_SITE_WANDER_GATE, MAC_SITE_LOAD_AS_ZERO, MAC_SITE_AVOID,
+       MAC_SITE_KNOWN_RITUALS };
 
 typedef struct {
     unsigned char *at;
@@ -21,12 +22,13 @@ typedef struct {
     int kind, field, arg;
 } MacSite;
 
-#define MAC_SITE_MAX 160
+#define MAC_SITE_MAX 224
 static MacSite macSites[MAC_SITE_MAX];
 static int macSiteCount;
 static unsigned char *macSiteShared;
 
 void macSiteRun(MacSiteContext *c, uint32_t index);
+static void knownRitualSiteRun(MacSiteContext *c, const MacSite *s);
 
 __asm__(
     ".text\n.p2align 2\n.globl _coe5seMacSiteCommon\n_coe5seMacSiteCommon:\n"
@@ -229,6 +231,10 @@ static void macRunCallback(int which) {
 void macSiteRun(MacSiteContext *c, uint32_t index) {
     const MacSite *s = &macSites[index];
     c->resume = (uint64_t)(uintptr_t)s->back;
+    if (s->kind == MAC_SITE_KNOWN_RITUALS) {
+        knownRitualSiteRun(c, s);
+        return;
+    }
     MacMemOp op;
     MacCompare cmp;
     if (s->kind == MAC_SITE_SLOT_TEST && macDecodeCompare(c, s->word, &cmp)) {
@@ -316,17 +322,22 @@ static int macSiteDecodes(uint32_t w, int kind) {
     return macDecodeMemOp(&probe, w, &op);
 }
 
+static const char *makeMacSiteShared(void) {
+    if (macSiteShared) return NULL;
+    unsigned char *spot = takePadding(16), code[16];
+    if (!spot) return "no_padding";
+    macSharedCode(code);
+    if (!writeGameCode(spot, code, 16)) return "code_unwritable";
+    macSiteShared = spot;
+    return NULL;
+}
+
 static int macSiteAdd(unsigned char *at, int kind, int field, int arg, const char *name) {
     uint32_t live;
     memcpy(&live, at, 4);
     const char *reason = !gameCodeMatches ? "game_code_differs" : macSiteCount >= MAC_SITE_MAX ? "too_many_sites"
                        : !macSiteDecodes(live, kind) ? "not_decoded" : NULL;
-    if (!reason && !macSiteShared) {
-        unsigned char *spot = takePadding(16), code[16];
-        macSharedCode(code);
-        if (spot && writeGameCode(spot, code, 16)) macSiteShared = spot;
-        else reason = spot ? "code_unwritable" : "no_padding";
-    }
+    if (!reason) reason = makeMacSiteShared();
     unsigned char *entry = reason ? NULL : takePadding(32);
     if (!reason && !entry) reason = "no_padding";
     uint32_t code[8];
@@ -381,6 +392,8 @@ static const MacFactionSite MAC_FACTION_SITES[] = {
     {MAC(0x10059bcfc), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN, 0, "far_check_seen_at"},
     {MAC(0x10059c424), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN, 0, "waytogo_portal_seen"},
     {MAC(0x10059cb8c), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN, 0, "spread_portal_seen"},
+    {MAC(0x10059d3d8), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN, 0, "waytogo_back_seen"},
+    {MAC(0x10055f644), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN, 0, "ritual_seen_write_first"},
     {MAC(0x10055f668), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN, 0, "ritual_seen_write"},
     {MAC(0x100560324), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN, 0, "ritual_seen_write_b"},
     {MAC(0x10056078c), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN, 0, "ritual_seen_at"},
@@ -399,6 +412,11 @@ static const MacFactionSite MAC_FACTION_SITES[] = {
     {MAC(0x10035b660), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN, 0, "terrain_reveal_team_c"},
     {MAC(0x10035b66c), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN, 0, "terrain_reveal_team_write_c"},
     {MAC(0x10035b790), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN, 0, "terrain_reveal_seen_c"},
+    {MAC(0x1004a6b34), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN, 0, "picker_plane_seen"},
+    {MAC(0x1004a6c8c), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN, 0, "picker_plane_seen_b"},
+    {MAC(0x1004a6ddc), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN, 0, "picker_plane_seen_c"},
+    {MAC(0x1004a6fb4), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN, 0, "picker_plane_seen_d"},
+    {MAC(0x1004a77a8), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN, 0, "picker_square_seen"},
     {MAC(0x1003a56cc), MAC_SITE_SQUARE_ARRAY, SQUARE_SEEN_MARK, 0, "cloud_owner_mark"},
     {MAC(0x1003b4ea0), MAC_SITE_SQUARE_MIRROR, SQUARE_SEEN, 0, "void_seen_clear"},
     {MAC(0x1003b57d8), MAC_SITE_STACK_GUARD, 4 * PLAYER_SLOTS_GAME, 0, "crash_landing_count"},

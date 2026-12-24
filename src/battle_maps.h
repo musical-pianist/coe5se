@@ -364,7 +364,9 @@ static void finishScatterBlock(void) {
     if (scatterBlock.refused) return;
     const char *mod = spellModName(scatterBlock.mod);
     const char *reason = declareBattleScatter(mod, &scatterBlock.f, 0, scatterBlock.file, scatterBlock.line);
-    if (reason) refuseC5mLine("battlescatter", mod, reason, "line=%d terrain=%d", scatterBlock.line, scatterBlock.f.terrain);
+    const BattleScatter *holder = reason && !strcmp(reason, "scatter_taken") ? findBattleScatter(scatterBlock.f.terrain) : NULL;
+    if (reason) refuseC5mLine("battlescatter", mod, reason, "line=%d terrain=%d cause=%s", scatterBlock.line, scatterBlock.f.terrain,
+                              holder && strcmp(holder->mod, mod) ? holder->mod : "-");
 }
 
 static void battlescatterLine(const char *args, int mod, int level) {
@@ -407,7 +409,7 @@ static void battleobjectLine(const char *args, int mod, int level) {
 static const char *battleMapLineHook(const char *line, size_t len, int mod, int level) {
     if (level == 2 && scatterBlock.open) {
         if (scatterBlock.mod != mod || scatterBlock.fileId != modFileNow()) finishScatterBlock();
-        else if (spellWordIs(line, len, "end")) {
+        else if (isEndLine(line, len)) {
             finishScatterBlock();
             return NULL;
         } else if (!spellWordIs(line, len, "battleobject")) finishScatterBlock();
@@ -418,24 +420,12 @@ static const char *battleMapLineHook(const char *line, size_t len, int mod, int 
         finishBattleBlock();
         return line;
     }
-    if (spellWordIs(line, len, "end")) {
+    if (isEndLine(line, len)) {
         finishBattleBlock();
         return NULL;
     }
     if (!isBattleMapWord(line, len)) finishBattleBlock();
     return line;
-}
-
-static int declinedBattleMapLine(const char *line, size_t len, int mod, int level) {
-    static int inBlock, blockMod, blockLevel;
-    if (mod != blockMod || level != blockLevel) inBlock = 0;
-    blockMod = mod, blockLevel = level;
-    if (spellWordIs(line, len, BATTLEMAP_WORD) || spellWordIs(line, len, "battlescatter")) inBlock = 1;
-    else if (inBlock && spellWordIs(line, len, "end")) {
-        inBlock = 0;
-        return 1;
-    } else if (!isBattleMapWord(line, len) && !spellWordIs(line, len, "battleobject")) inBlock = 0;
-    return 0;
 }
 
 static void battleMapsBeforePass(int level) {
@@ -700,7 +690,7 @@ static int clearBattleScatter(void) {
 
 static int placeBattleScatter(const BattleScatter *b, int sx, int sy) {
     int width = battleField.width, placed = 0;
-    unsigned int parts = battleFortPartsForTests ? battleFortPartsForTests(sx, sy) : (unsigned int)GAME_FN(int (*)(int, int), RVA_SQUARE_FORT_PARTS)(sx, sy);
+    unsigned int parts = battleFortPartsForTests ? battleFortPartsForTests(sx, sy) : squareFortParts(sx, sy);
     int limit = parts & BATTLE_FORT_WALLS ? width / 2 - 2 : width;
     for (int x = 0; x < limit; x++)
         for (int y = 0; y < BATTLE_ROWS; y++) {
@@ -979,10 +969,9 @@ static void tagBattleCells(void) {
     if (w < 1 || h < 1 || w > MAP_COLUMNS_MAX || h > MAP_COLUMN_SQUARES) return;
     const short *grounds = (const short *)GAME_PTR(RVA_MAP_BG_GROUNDS);
     const unsigned char *square = squareRecordAt(battleShown.x, battleShown.y);
-    short terrain, own;
-    memcpy(&terrain, square + SQUARE_TERRAIN_TYPE, 2);
+    short own;
     memcpy(&own, square + SQUARE_GROUND, 2);
-    int looks = terrain >= 0 && terrain < TERRAIN_TABLE_MAX ? terrainLooksAt[terrain] : 0;
+    int looks = terrainGroundLooks(battleShown.x, battleShown.y);
     int terrainPicture = looks ? terrainLooks[looks - 1].groundPicture : -1;
     const int *mapPictures = battleShown.pick >= 0 && battleShown.pick < battleMapCount ? battleMaps[battleShown.pick].f.groundPictures : NULL;
     for (int x = 0; x < w; x++)
@@ -1014,7 +1003,7 @@ static void battleBackgroundImageHook(void) {
 
 static int installBattleBackgroundHook(void) {
     if (battleBackgroundHook) return battleBackgroundHook > 0;
-    int in = installTerrainCompositeHook() &&
+    int in = installTerrainCompositeHook() && installBattleMapHooks() &&
              pointCustomPlaneCall(RVA_BATTLE_BG_IMAGE_CALL, RVA_CREATE_BACKGROUND_IMAGE, (void *)battleBackgroundImageHook, "battle_bg_image");
     battleBackgroundHook = in ? 1 : -1;
     writeResultLog(in == 1, "battle_background_hook_installed", "ok=%d of 1", in);

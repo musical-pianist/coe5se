@@ -300,7 +300,7 @@ typedef struct { int square; unsigned char mark; } AlteredSquare;
 static void runAlteredEventLine(const char *line, int level, const char *mod) {
     int state = G32(RVA_EVENT_STATE);
     if (!commandAlterCount || level != 3 || (state != PLAYER_EVENT && state != SQUARE_EVENT)) {
-        nextEventLine(line, level);
+        runEventLineParts(line, level);
         eventLogicAfterGameLine(line, level, 0);
         return;
     }
@@ -309,7 +309,7 @@ static void runAlteredEventLine(const char *line, int level, const char *mod) {
     const char *args = readAlterWord(line, 1, word, &sign);
     CommandAlterKind kind = sign ? ALTER_EVENT_TRIGGER : ALTER_EVENT_ACTION;
     if (!commandAltered(kind, word)) {
-        nextEventLine(line, level);
+        runEventLineParts(line, level);
         eventLogicAfterGameLine(line, level, 0);
         return;
     }
@@ -320,13 +320,13 @@ static void runAlteredEventLine(const char *line, int level, const char *mod) {
     int *targetUnits = (int *)GAME_PTR(RVA_SQUARE_EVENT_B);
     if (state == PLAYER_EVENT) {
         if (target < 0) {
-            nextEventLine(line, level);
+            runEventLineParts(line, level);
             return;
         }
         c.x = tx, c.y = ty;
         int unit;
         int answer = answerCommandAltersAt(kind, word, &c, &unit);
-        if (answer < 0) nextEventLine(line, level);
+        if (answer < 0) runEventLineParts(line, level);
         else if (kind == ALTER_EVENT_TRIGGER && answer != (sign > 0)) G32(RVA_EVENT_STATE) = EVENT_FAILED;
         if (unit >= 0) targetUnits[target] = unit;
         return;
@@ -339,6 +339,10 @@ static void runAlteredEventLine(const char *line, int level, const char *mod) {
     if (height > MAP_COLUMN_SQUARES) height = MAP_COLUMN_SQUARES;
     for (int i = 0; i < SQUARE_EVENT_A_SIZE; i++) {
         if (!marks[i] || i / MAP_COLUMN_SQUARES >= width || i % MAP_COLUMN_SQUARES >= height) continue;
+        if (consoleEventStopped()) {
+            free(kept);
+            return;
+        }
         int square = target >= 0 ? target : i;
         c.x = square / MAP_COLUMN_SQUARES, c.y = square % MAP_COLUMN_SQUARES;
         int unit;
@@ -361,7 +365,7 @@ static void runAlteredEventLine(const char *line, int level, const char *mod) {
     }
     if (left) {
         for (int k = 0; k < keptCount; k++) marks[kept[k].square] = 0;
-        nextEventLine(line, level);
+        runEventLineParts(line, level);
         eventLogicAfterGameLine(line, level, 1);
         if (keptCount && G32(RVA_EVENT_STATE) == EVENT_FAILED) {
             memset(marks, 0, SQUARE_EVENT_A_SIZE);

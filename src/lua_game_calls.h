@@ -19,6 +19,7 @@
 #define MAC_ROUTE_CALL(rva, route) (rva)
 #endif
 #define BOTH_COPY_CALL(rva, copy) ((uintptr_t)(void *)(copy) | GAME_CALL_COPY)
+#define HOOKED_CALL(rva, hook) ((uintptr_t)(void *)(hook) | GAME_CALL_COPY)
 #ifdef __APPLE__
 #define PER_BUILD(win, mac) mac
 #else
@@ -26,7 +27,10 @@
 #endif
 
 #define GAME_CALL_MAX_ARGS 8
+#define NO_ENEMY_DISTANCE 999999
+#define GAME_CALL_RADIUS_MAX (float)(MAP_COLUMNS_MAX + MAP_COLUMN_SQUARES)
 #define GAME_CALL_TEXT_MAX 1000
+#define GAME_CALL_SHOWN_MAX 2
 typedef long long (*GameCallFn)(long long, long long, long long, long long, long long, long long, long long, long long);
 typedef long long (*GameCallFloatFn)(long long, long long, long long, float, long long, long long);
 #define GAME_CALL_LOWEST_TEXT 0x10000
@@ -39,9 +43,12 @@ static int gameCallPlaneOk(lua_Integer plane) { return plane >= 0 && plane <= 10
 static const char *gameCallArgProblem(char letter, lua_Integer v) {
     switch (letter) {
     case 'p': return v < 0 || v >= playerSlotCount() ? "bad_player" : NULL;
+    case 'H': return v < 0 || v >= playerSlotCount() ? "bad_player" : PSLOT16(RVA_SLOT_CLASS, v, 2) < 0 ? "no_class" : NULL;
+    case 'h': return gameCallArgProblem('p', v) ? "bad_player" : factionSlot((int)v) ? "faction_slot" : NULL;
     case 'P': return v < -1 || v >= playerSlotCount() ? "bad_player" : NULL;
     case 'u': return v < 0 || v > G32(RVA_UNIT_COUNT) || v >= UNIT_TABLE_MAX || G16(RVA_UNIT_HP + (size_t)v * UNIT_SIZE) <= 0 ? "dead_unit" : NULL;
     case 'c': return v < 0 || v >= COMMANDER_TABLE_MAX || livingCommanderUnit((int)v) < 0 ? "dead_commander" : NULL;
+    case 'g': return gameCallArgProblem('c', v) ? gameCallArgProblem('c', v) : gameCallArgProblem('h', commanderOwnerOf((int)v));
     case 'm': return !isUsedMonster(v) ? "bad_monster" : NULL;
     case 'x': return v < 0 || v >= G32(RVA_MAP_DEPTH) || v >= MAP_COLUMNS_MAX ? "off_map" : NULL;
     case 'y': return v < 0 || v >= G32(RVA_MAP_H) || v >= MAP_COLUMN_SQUARES ? "off_map" : NULL;
@@ -59,7 +66,9 @@ static const char *gameCallArgProblem(char letter, lua_Integer v) {
     case 'X': return v < 0 || v >= G32(RVA_BATTLE_WIDTH) ? "off_field" : NULL;
     case 'Y': return v < 0 || v >= BATTLE_ROWS ? "off_field" : NULL;
     case 't': return v < 0 || v >= TERRAIN_TABLE_MAX ? "bad_terrain" : NULL;
+    case 'q': return !isTerrainMatchCode(v) ? "bad_terrain" : NULL;
     case 'a': return v < 0 || v >= RITUAL_EFFECT_ID_COUNT ? "bad_ability" : NULL;
+    case 'A': return v < 0 || v >= RITUAL_EFFECT_ID_COUNT || isUnitOffsetAbility(v) ? "bad_ability" : NULL;
     default: return v < INT_MIN || v > INT_MAX ? "out_of_range" : NULL;
     }
 }
@@ -77,8 +86,24 @@ static long long macNearTerrainSquare(long long plane, long long code, long long
     return *(int *)(intptr_t)outX != -1;
 }
 
+static long long macMemorizeSpell(long long unit, long long spell, long long c, long long d, long long e, long long f, long long g, long long h) {
+    (void)c, (void)d, (void)e, (void)f, (void)g, (void)h;
+    GAME_FN(void (*)(int, int), RVA_MEMORIZE_SPELL)((int)unit, (int)spell);
+    const short *list = (const short *)GAME_PTR(RVA_UNIT_MEMORIZED_SPELLS + (size_t)unit * UNIT_SIZE);
+    for (int i = 0; i < UNIT_MEMORIZED_SPELLS_MAX && list[i] >= 0; i++)
+        if (list[i] == spell) return i;
+    return -1;
+}
+
+static long long macBattleNearestEnemy(long long unit, long long outDistance, long long c, long long d, long long e, long long f, long long g, long long h) {
+    (void)c, (void)d, (void)e, (void)f, (void)g, (void)h;
+    int enemy = GAME_FN(int (*)(int, int *), RVA_BATTLE_NEAREST_ENEMY)((int)unit, (int *)(intptr_t)outDistance);
+    return *(const int *)(intptr_t)outDistance == NO_ENEMY_DISTANCE ? -1 : enemy;
+}
+
 static GameCallFn macGameCallCopy(uintptr_t rva) {
-    return rva == RVA_UNIT_MAY_BE_ON_LAND ? macUnitMayBeOnLand : rva == RVA_NEAR_TERRAIN_SQUARE ? macNearTerrainSquare : NULL;
+    return rva == RVA_UNIT_MAY_BE_ON_LAND ? macUnitMayBeOnLand : rva == RVA_NEAR_TERRAIN_SQUARE ? macNearTerrainSquare :
+           rva == RVA_MEMORIZE_SPELL ? macMemorizeSpell : rva == RVA_BATTLE_NEAREST_ENEMY ? macBattleNearestEnemy : NULL;
 }
 #endif
 
@@ -93,6 +118,8 @@ static int runGameCall(lua_State *L, const char *call, uintptr_t rva, const char
     int variadicFrom = -1;
 #endif
     char buffer[GAME_CALL_NAME_MAX] = {0};
+    char shown[GAME_CALL_SHOWN_MAX][GAME_CALL_TEXT_MAX];
+    int shownCount = 0;
     GameCallFn fn = gameCallStandIn          ? gameCallStandIn
                     : rva & GAME_CALL_COPY ? (GameCallFn)(void *)(rva & ~GAME_CALL_COPY)
                     : rva                    ? (GameCallFn)(void *)(gameBase + rva)
@@ -124,18 +151,25 @@ static int runGameCall(lua_State *L, const char *call, uintptr_t rva, const char
         if (letter == '0') { a[i++] = 0; continue; }
         if (letter == '%') { a[i++] = (long long)(intptr_t)"%s"; continue; }
         if (letter == 'Z') { a[i++] = (long long)(intptr_t)buffer; continue; }
-        if (letter == 'f') { number = (float)luaL_checknumber(L, next++); hasFloat = 1; i++; continue; }
+        if (letter == 'f') {
+            lua_Number radius = luaL_checknumber(L, next);
+            badArg = next++, hasFloat = 1, i++;
+            if (radius != radius) reason = "not_a_number";
+            number = radius > GAME_CALL_RADIUS_MAX ? GAME_CALL_RADIUS_MAX : radius < -GAME_CALL_RADIUS_MAX ? -GAME_CALL_RADIUS_MAX : (float)radius;
+            continue;
+        }
         if (letter == 'O') { written[writtenCount] = -1; a[i++] = (long long)(intptr_t)&written[writtenCount++]; continue; }
-        if (letter == 's' || letter == 'n') {
+        if (letter == 's' || letter == 'n' || letter == 'D') {
             const char *text = luaL_checkstring(L, next);
             badArg = next++;
             if (strlen(text) >= GAME_CALL_TEXT_MAX) reason = "too_long";
             else if (letter == 'n' && monsterByName(text) < 0) reason = "bad_monster";
-            a[i++] = (long long)(intptr_t)text;
+            a[i++] = (long long)(intptr_t)(letter == 'D' && shownCount < GAME_CALL_SHOWN_MAX
+                                               ? leaveOutUnseenLetters(text, shown[shownCount++], sizeof shown[0]) : text);
             continue;
         }
         lua_Integer v;
-        if (letter == 'a' && lua_type(L, next) == LUA_TSTRING && !lua_isnumber(L, next)) {
+        if ((letter == 'a' || letter == 'A') && lua_type(L, next) == LUA_TSTRING && !lua_isnumber(L, next)) {
             v = abilityIdOfWord(lua_tostring(L, next));
             if (v < 0) return luaL_error(L, "%s: unknown ability word '%s'", call, lua_tostring(L, next));
         }
@@ -156,7 +190,7 @@ static int runGameCall(lua_State *L, const char *call, uintptr_t rva, const char
 #ifdef COE5SE_COPY_SELFCHECK
     selfcheckGameCopy(call);
 #endif
-    int randomIndex = G32(RVA_RANDOM_INDEX), randomShift = G32(RVA_RANDOM_SHIFT), randomXor = G32(RVA_RANDOM_XOR);
+    int randomIndex = G32(RVA_RANDOM_INDEX), randomShift = G32(RVA_RANDOM_SHIFT), randomXor = G32(RVA_RANDOM_XOR), before = markScriptScreen(call);
 #ifdef __APPLE__
     long long r = variadicFrom == 1   ? ((long long (*)(long long, ...))(void *)fn)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7])
                   : variadicFrom == 2 ? ((long long (*)(long long, long long, ...))(void *)fn)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7])
@@ -165,6 +199,7 @@ static int runGameCall(lua_State *L, const char *call, uintptr_t rva, const char
 #else
     long long r = hasFloat ? ((GameCallFloatFn)(void *)fn)(a[0], a[1], a[2], number, a[4], a[5]) : fn(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
 #endif
+    gameDrawingFight = before;
     if (keepRandom) G32(RVA_RANDOM_INDEX) = randomIndex, G32(RVA_RANDOM_SHIFT) = randomShift, G32(RVA_RANDOM_XOR) = randomXor;
     int pushed = 1;
     switch (result) {
@@ -202,9 +237,11 @@ static int lChooseLocation(lua_State *L) {
         return 0;
     }
     int picked[2] = {(int)x, (int)y};
-    int randomIndex = G32(RVA_RANDOM_INDEX), randomShift = G32(RVA_RANDOM_SHIFT), randomXor = G32(RVA_RANDOM_XOR);
+    char shown[GAME_CALL_TEXT_MAX];
+    int randomIndex = G32(RVA_RANDOM_INDEX), randomShift = G32(RVA_RANDOM_SHIFT), randomXor = G32(RVA_RANDOM_XOR), before = markScriptScreen("coe5.chooseLocation");
     long long r = ((long long (*)(const char *, int, int *, int *, int, int, int, int, int))(void *)(gameBase + rva))(
-        title, (int)player, &picked[0], &picked[1], (int)multiplane, (int)x, (int)y, (int)range, 1);
+        leaveOutUnseenLetters(title, shown, sizeof shown), (int)player, &picked[0], &picked[1], (int)multiplane, (int)x, (int)y, (int)range, 1);
+    gameDrawingFight = before;
     G32(RVA_RANDOM_INDEX) = randomIndex, G32(RVA_RANDOM_SHIFT) = randomShift, G32(RVA_RANDOM_XOR) = randomXor;
     if ((int)r <= 0) return 0;
     lua_pushinteger(L, picked[0]);
@@ -275,6 +312,8 @@ LUA_GAME_CALLS(GAME_CALL_FN)
 #define MAC_COPY_CALL(rva, copy) (rva), (GameCallFn)(void *)(copy)
 #undef BOTH_COPY_CALL
 #define BOTH_COPY_CALL(rva, copy) (rva), (GameCallFn)(void *)(copy)
+#undef HOOKED_CALL
+#define HOOKED_CALL(rva, hook) (rva)
 typedef struct {
     const char *name;
     struct { uintptr_t rva; GameCallFn copy; } target;
@@ -291,6 +330,8 @@ static const CopyCheckRow COPY_CHECK_ROWS[] = {LUA_GAME_CALLS(COPY_CHECK_ROW)};
 #define MAC_COPY_CALL(rva, copy) (rva)
 #undef BOTH_COPY_CALL
 #define BOTH_COPY_CALL(rva, copy) ((uintptr_t)(void *)(copy) | GAME_CALL_COPY)
+#undef HOOKED_CALL
+#define HOOKED_CALL(rva, hook) ((uintptr_t)(void *)(hook) | GAME_CALL_COPY)
 #define COPY_CHECK_ROW_COUNT ((int)(sizeof COPY_CHECK_ROWS / sizeof COPY_CHECK_ROWS[0]))
 #define COPY_CHECK_MAX 50000
 #define COPY_CHECK_TEXT 300
@@ -349,7 +390,7 @@ static void selfcheckGameCopy(const char *call) {
     if (row < 0 || copyCheckDone[row]) return;
     if (COPY_CHECK_ROWS[row].result == 'v' || !strcmp(COPY_CHECK_ROWS[row].name, "coe5.commanderLearnRitual") ||
         !strcmp(COPY_CHECK_ROWS[row].name, "coe5.removeUnitTempAbility") ||
-        !strcmp(COPY_CHECK_ROWS[row].name, "coe5.squareHold") ||
+        !strcmp(COPY_CHECK_ROWS[row].name, "coe5.setUnitsToHold") ||
         !strcmp(COPY_CHECK_ROWS[row].name, "coe5.toggleAutoRecruit") ||
         !strcmp(COPY_CHECK_ROWS[row].name, "coe5.unmemorizeSpell") ||
         !strcmp(COPY_CHECK_ROWS[row].name, "coe5.moveEnchants") ||
@@ -358,8 +399,12 @@ static void selfcheckGameCopy(const char *call) {
     copyCheckDone[row] = 1;
     const CopyCheckRow *c = &COPY_CHECK_ROWS[row];
     CopyCheckRow cellRow;
-    if (!strcmp(c->name, "coe5.battleSquareAbility")) {
+    if (!strcmp(c->name, "coe5.battleCellAbilitySum")) {
         cellRow = *c, cellRow.args = "!XYa", cellRow.target.copy = (GameCallFn)(void *)battleSquareAbilityCopy;
+        c = &cellRow;
+    }
+    if (!strcmp(c->name, "coe5.unitIncapacitated")) {
+        cellRow = *c, cellRow.target.copy = (GameCallFn)(void *)unitIncapacitatedCopy;
         c = &cellRow;
     }
     int count[GAME_CALL_MAX_ARGS], stride[GAME_CALL_MAX_ARGS], slot[GAME_CALL_MAX_ARGS], letters = 0, outs = 0;
@@ -373,6 +418,7 @@ static void selfcheckGameCopy(const char *call) {
         int n = copyCheckLetterValues(*at, copyCheckValues[letters]);
         if (!strcmp(c->name, "coe5.nearestUnitAbilityIs") && *at == 'a') copyCheckValues[letters][0] = MONSTER_ABILITY_MONTAG, n = 1;
         if (!strcmp(c->name, "coe5.nearestUnitAbilityIs") && *at == 'L') n--;
+        if ((!strcmp(c->name, "coe5.aiNearestTerrain") && *at == 'P') || (!strcmp(c->name, "coe5.aiThreatNear") && *at == 'p')) n -= playerSlotCount() - PLAYER_SLOTS_GAME;
         if (n <= 0) {
             writeLog("selfcheck_copy_skipped", "call=%s letter=%c values=%d", call, *at, n);
             return;

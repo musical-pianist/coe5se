@@ -20,6 +20,7 @@ static struct {
     StoredText *pending;
     const char *pendingBuffer;
     const char *givenWhole;
+    int off;
 } storedTexts;
 
 static void freeStoredText(StoredText *t) {
@@ -108,7 +109,7 @@ static StoredText *storedTextOf(const char *text) {
 static void noteStoredFormat(const char *buf, const char *fmt, const u64 *args) {
     freeStoredText(storedTexts.pending);
     storedTexts.pending = NULL;
-    if (!drawnText.installed || !buf || !fmt || !args) return;
+    if (!drawnText.installed || storedTexts.off || !buf || !fmt || !args) return;
     int stringArg[MAX_FORMAT_ARGS];
     int slots = scanFormatArgs(fmt, stringArg);
     if (slots < 0 || slots > STORED_ARGS_MAX) return;

@@ -5,6 +5,7 @@
 #define ELYSIUM_PLANE             0
 #define TERRAIN_NORMAL_LOCATION   (-69)
 #define REFORM_OWNER_INDEPENDENTS 24
+#define ABILITY_HOMEPLANE_OWNER   0x5f
 #define CURE_HALF_RESISTANCES     0x100200
 
 typedef struct {
@@ -13,6 +14,7 @@ typedef struct {
     int vanilla;
     int plane;
     int wroteKeep, line;
+    int neutral;
     char name[PLANE_NAME_SIZE], mod[MOD_NAME_MAX];
 } ReformBanishRef;
 
@@ -49,6 +51,7 @@ static int reformBanishUnitPlane(int unit) {
 
 static int reformBanishPlaneOf(int item, int record, int banish);
 static int unitWordPlane(int unit, int banish, int total);
+static const ReformBanishRef *reformBanishRefOf(int item, int record, int banish);
 
 typedef int (*BanishableFn)(int unit, int weapon, int attacker);
 static BanishableFn nextReformBanishBanishable;
@@ -70,31 +73,139 @@ static int reformBanishDestinationHook(int unit, int weapon, int attacker, int *
     return ELYSIUM_PLANE;
 }
 
+// ---- An item's plane, kept at its holder's death ----
+#define REFORM_KEPT_MARK      0x5d00
+#define REFORM_KEPT_ELYSIUM   1
+#define REFORM_KEPT_SQUARE    2
+
+static int unitKeptReformBits(int unit) {
+    int kept = growthStartValue(unit, ABILITY_HOMEPLANE_KEEP_OWNER), size = kept < 0 && kept != INT_MIN ? -kept : kept;
+    return size >= REFORM_KEPT_MARK && size <= (REFORM_KEPT_MARK | REFORM_KEPT_ELYSIUM | REFORM_KEPT_SQUARE) ? size - REFORM_KEPT_MARK : -1;
+}
+
+static int unitKeptElysium(int unit) {
+    int bits = unitKeptReformBits(unit);
+    return bits >= 0 && (bits & REFORM_KEPT_ELYSIUM);
+}
+
 static int unitReformsToElysium(int unit) {
-    return reformBanishElysium[0] && unitAbilityTotal(unit, ABILITY_HOMEPLANE, 0) <= 0 && unitWordPlane(unit, 0, 0) == ELYSIUM_PLANE;
+    if (!reformBanishElysium[0] || unitAbilityTotal(unit, ABILITY_HOMEPLANE, 0) > 0) return 0;
+    return unitKeptElysium(unit) || unitWordPlane(unit, 0, 0) == ELYSIUM_PLANE;
+}
+
+static int unitItemReformPlane(int unit) {
+    int best = -1, positions = unitExtraItemCount(unit) ? ITEM_POSITION_MAX : UNIT_ITEM_SLOTS;
+    for (int i = 0; i < positions; i++) {
+        int item = unitItemAt(unit, i);
+        const ReformBanishRef *r = item >= 0 ? reformBanishRefOf(1, item, 0) : NULL;
+        if (r && r->plane > best) best = r->plane;
+    }
+    return best;
+}
+
+static int unitHasOwnHomePlane(int unit) {
+    int monster = unitMonsterNumber(unit);
+    return monster < 0 || monsterAbility(monster, ABILITY_HOMEPLANE) > 0 || reformBanishRefOf(0, monster, 0) ||
+           (unitKeptReformBits(unit) < 0 && growthStartValue(unit, ABILITY_HOMEPLANE));
+}
+
+typedef struct { int count, was[2 * ITEM_POSITION_MAX + UNIT_TEMP_ABILITIES]; void *at[2 * ITEM_POSITION_MAX + UNIT_TEMP_ABILITIES]; } HiddenItemPlane;
+static void hideValue(HiddenItemPlane *h, void *at) {
+    int none = 0;
+    if (h->count >= (int)(sizeof h->was / sizeof h->was[0])) return;
+    memcpy(&h->was[h->count], at, sizeof none), memcpy(at, &none, sizeof none);
+    h->at[h->count++] = at;
+}
+static void hideItemReformPlane(HiddenItemPlane *h, int unit) {
+    int positions = unitExtraItemCount(unit) ? ITEM_POSITION_MAX : UNIT_ITEM_SLOTS, bits = unitKeptReformBits(unit);
+    h->count = 0;
+    for (int i = 0; i < positions; i++) {
+        int item = unitItemAt(unit, i), count, *pairs = item >= 0 && reformBanishRefOf(1, item, 0) ? reformBanishPairs(1, item, &count) : NULL;
+        for (int s = 0, seen = 0; pairs && s < count && pairs[2 * s] && seen < 2; s++)
+            if (pairs[2 * s] == ABILITY_HOMEPLANE || pairs[2 * s] == ABILITY_HOMEPLANE_KEEP_OWNER) hideValue(h, &pairs[2 * s + 1]), seen++;
+    }
+    for (int i = 0; bits >= 0 && i < UNIT_TEMP_ABILITIES; i++) {
+        int id = (short)G16(RVA_UNIT_TEMP_ABILITY_IDS + (size_t)unit * UNIT_SIZE + (size_t)i * 2);
+        if (!id) break;
+        if (id == ABILITY_HOMEPLANE || id == ABILITY_HOMEPLANE_KEEP_OWNER || (id == ABILITY_REFORMLOC && (bits & REFORM_KEPT_SQUARE)))
+            hideValue(h, GAME_PTR(RVA_UNIT_TEMP_ABILITY_VALUES + (size_t)unit * UNIT_SIZE + (size_t)i * 4));
+    }
+}
+static void showItemReformPlane(HiddenItemPlane *h) {
+    while (h->count > 0) h->count--, memcpy(h->at[h->count], &h->was[h->count], sizeof h->was[0]);
+}
+
+static void storeItemReformPlane(int unit, int plane, int owner, int reformloc) {
+    if (growthStartValue(unit, ABILITY_HOMEPLANE) || growthStartValue(unit, ABILITY_HOMEPLANE_KEEP_OWNER)) return;
+    int mark = REFORM_KEPT_MARK | (plane == ELYSIUM_PLANE ? REFORM_KEPT_ELYSIUM : 0);
+    int kept = setTempAbility(unit, ABILITY_HOMEPLANE_KEEP_OWNER, owner ? mark : -mark);
+    if (kept && plane != ELYSIUM_PLANE && !setTempAbility(unit, ABILITY_HOMEPLANE, plane)) {
+        deckRemoveTempAbility(unit, ABILITY_HOMEPLANE_KEEP_OWNER);
+        kept = 0;
+    }
+    int square = kept && reformloc && !growthStartValue(unit, ABILITY_REFORMLOC) && setTempAbility(unit, ABILITY_REFORMLOC, reformloc);
+    if (square) setTempAbility(unit, ABILITY_HOMEPLANE_KEEP_OWNER, owner ? mark | REFORM_KEPT_SQUARE : -(mark | REFORM_KEPT_SQUARE));
+    if (kept) writeLog("item_reform_plane_kept", "unit=%d plane=%d keeps_owner=%d reformloc=%d", unit, plane, owner, square ? reformloc : 0);
+    else writeLogWarning("item_reform_plane_refused", "reason=no_room unit=%d plane=%d places=%d", unit, plane, UNIT_TEMP_ABILITIES);
+}
+
+static void keepItemReformPlane(int unit) {
+    int plane = unitItemReformPlane(unit);
+    if (plane < 0 || unitHasOwnHomePlane(unit) || unitAbilityTotal(unit, ITEM_ABILITY_SOUL_CONTRACT, 0) > 0) return;
+    storeItemReformPlane(unit, plane, unitAbilityTotal(unit, ABILITY_HOMEPLANE_KEEP_OWNER, 0) > 0, unitAbilityTotal(unit, ABILITY_REFORMLOC, 0));
+}
+
+static void dropItemReformPlane(int unit) {
+    int bits = unitKeptReformBits(unit);
+    if (bits < 0) return;
+    deckRemoveTempAbility(unit, ABILITY_HOMEPLANE_KEEP_OWNER);
+    if (!(bits & REFORM_KEPT_ELYSIUM)) deckRemoveTempAbility(unit, ABILITY_HOMEPLANE);
+    if (bits & REFORM_KEPT_SQUARE) deckRemoveTempAbility(unit, ABILITY_REFORMLOC);
 }
 
 typedef int (*ReturnsFn)(int unit);
 static ReturnsFn nextReformBanishReturns;
 static int reformBanishReturnsHook(int unit) {
     int answer = nextReformBanishReturns(unit);
-    return answer ? answer : unitReformsToElysium(unit);
+    if (!answer) answer = unitReformsToElysium(unit);
+    if (!answer || unit < 0 || unit >= UNIT_TABLE_MAX || unit == unitAskedByScript) return answer;
+    if ((short)G16(RVA_UNIT_HP + (size_t)unit * UNIT_SIZE) <= 0) keepItemReformPlane(unit);
+    return answer;
 }
 
 typedef void (*ReformFn)(int unit, int plane, int apply, int *x, int *y, int *monster, int *owner);
 static ReformFn nextReformBanishReform;
-static void reformBanishReformHook(int unit, int plane, int apply, int *x, int *y, int *monster, int *owner) {
-    nextReformBanishReform(unit, plane, apply, x, y, monster, owner);
-    if (*x >= 0 || !unitReformsToElysium(unit)) return;
-    if (plane == 0 || plane == 2 || plane == 3) return;
-    int rx = -1, ry = -1;
-    if (unitAbilityTotal(unit, ABILITY_REFORMLOC, 0))
-        GAME_FN(void (*)(int, int, int, int *, int *), RVA_UNIT_REFORMLOC)(REFORM_OWNER_INDEPENDENTS, unit, ELYSIUM_PLANE, &rx, &ry);
+static int homePlaneOwner(int home, int given) {
+    if (given >= REFORM_OWNER_INDEPENDENTS) return given;
+    return home == 1 ? 29 : home == 4 ? 28 : home == 5 ? 27 : home == 9 ? 26 : REFORM_OWNER_INDEPENDENTS;
+}
+
+static int isElysiumGroupPlane(int plane) { return plane == 0 || plane == 2 || plane == 3; }
+
+static void reformOnHomePlane(int unit, int home, int plane, int apply, int *x, int *y, int *monster, int *owner) {
+    if (home == plane || (isElysiumGroupPlane(home) && isElysiumGroupPlane(plane))) return;
+    int rx = -1, ry = -1, joins = homePlaneOwner(home, unitAbilityTotal(unit, ABILITY_HOMEPLANE_OWNER, 0));
+    if (home != ELYSIUM_PLANE || unitAbilityTotal(unit, ABILITY_REFORMLOC, 0))
+        GAME_FN(void (*)(int, int, int, int *, int *), RVA_UNIT_REFORMLOC)(joins, unit, home, &rx, &ry);
     else if (!GAME_FN(int (*)(int, int, int *, int *), RVA_RANDOM_SQUARE_OF_TERRAIN)(ELYSIUM_PLANE, TERRAIN_NORMAL_LOCATION, &rx, &ry))
         rx = ry = -1;
-    if (apply) writeLog("reformplane_elysium", "unit=%d died_on=%d x=%d y=%d", unit, plane, rx, ry);
+    if (apply) writeLog("reform_on_home_plane", "unit=%d home=%d died_on=%d x=%d y=%d", unit, home, plane, rx, ry);
     if (rx < 0) return;
-    *x = rx, *y = ry, *monster = -1, *owner = -1;
+    *x = rx, *y = ry, *monster = -1, *owner = unitAbilityTotal(unit, ABILITY_HOMEPLANE_KEEP_OWNER, 0) > 0 ? -1 : joins;
+}
+
+static void reformBanishReformHook(int unit, int plane, int apply, int *x, int *y, int *monster, int *owner) {
+    int given = unitItemReformPlane(unit) >= 0 || unitKeptReformBits(unit) >= 0, own = !given || unitHasOwnHomePlane(unit);
+    HiddenItemPlane hidden = {0};
+    if (given) hideItemReformPlane(&hidden, unit);
+    nextReformBanishReform(unit, plane, apply, x, y, monster, owner);
+    if (*x < 0 && own && unitReformsToElysium(unit)) reformOnHomePlane(unit, ELYSIUM_PLANE, plane, apply, x, y, monster, owner);
+    showItemReformPlane(&hidden);
+    if (*x < 0 && !own) {
+        int home = unitAbilityTotal(unit, ABILITY_HOMEPLANE, 0);
+        if (home > 0 || unitReformsToElysium(unit)) reformOnHomePlane(unit, home > 0 ? home : ELYSIUM_PLANE, plane, apply, x, y, monster, owner);
+    }
+    if (apply) dropItemReformPlane(unit);
 }
 
 static int reformBanishUpkeepUnit(int unit, int player) {
@@ -109,7 +220,8 @@ static void reformBanishUpkeepAfter(const CallInfo *call) {
     for (int unit = 0; unit <= last && unit < UNIT_TABLE_MAX; unit++) {
         if (!reformBanishUpkeepUnit(unit, player) || reformBanishUnitPlane(unit) != ELYSIUM_PLANE || !unitReformsToElysium(unit)) continue;
         if (GAME_FN(unsigned long long (*)(int), RVA_UNIT_RESISTANCES)(unit) & CURE_HALF_RESISTANCES) continue;
-        if (GAME_FN(int (*)(int), RVA_RANDOM)(100) < 25) GAME_FN(int (*)(int), RVA_UNIT_CURE_AFFLICTION)(unit);
+        if (GAME_FN(int (*)(int), RVA_RANDOM)(100) >= 25) continue;
+        ((unsigned long long (*)(unsigned long long))siteEntry(SITE_UNIT_CURE_AFFLICTION, GAME_PTR(RVA_UNIT_CURE_AFFLICTION)))((unsigned long long)unit);
     }
 }
 
@@ -119,7 +231,7 @@ static unsigned reformPlaneCardLine(int unit) {
     return GAME_FN(AbilityLineFn, RVA_ABILITY_LIST)(PLANAR_IMMORTALITY_ICON, "Other Planar Immortality (%s)", (const char *)planeRecord(ELYSIUM_PLANE)) ? 1 : 0;
 }
 
-static void installReformBanishHooks(int banish, int elysium) {
+static void installReformBanishHooks(int banish, int elysium, int onItem) {
     static int banishDone, destinationDone, reformDone;
     if (banish && !banishDone) {
         banishDone = 1;
@@ -133,13 +245,13 @@ static void installReformBanishHooks(int banish, int elysium) {
         int ok = banishAftermathIn && wrapSite(SITE_BANISH_DESTINATION, (void *)reformBanishDestinationHook, (void **)&nextReformBanishDestination);
         writeInstallLogFields("reform_banish_hooks_installed", ok, 1, "hook=banish_destination");
     }
-    if (!banish && elysium && !reformDone) {
+    if (!banish && (elysium || onItem) && !reformDone) {
         reformDone = 1;
         int ok = installComputedHook(SITE_IMMORTAL_REFORM) +
                  wrapSite(SITE_IMMORTAL_REFORM, (void *)reformBanishReformHook, (void **)&nextReformBanishReform) +
                  wrapSite(SITE_UNIT_RETURNS, (void *)reformBanishReturnsHook, (void **)&nextReformBanishReturns) +
-                 apiObserve(SITE_TURN_UNIT_UPKEEP, NULL, reformBanishUpkeepAfter);
-        writeInstallLogFields("reform_banish_hooks_installed", ok, 4, "hook=reform_elysium");
+                 apiObserve(SITE_PLAYER_TURN_UNIT_UPKEEP, NULL, reformBanishUpkeepAfter);
+        writeInstallLogFields("reform_banish_hooks_installed", ok, 4, "hook=reform");
     }
 }
 
@@ -180,10 +292,11 @@ static int addReformBanishRef(const char *word, int banish, int item, int record
     r->line = G32(RVA_MOD_LINE);
     snprintf(r->name, sizeof r->name, "%.*s", PLANE_NAME_SIZE - 1, name);
     snprintf(r->mod, sizeof r->mod, "%s", spellModName(mod));
+    r->neutral = !strcmp(word, "homeplane");
     int keep = reformBanishPairValue(pairs, count, ABILITY_HOMEPLANE_KEEP_OWNER) > 0;
     if (!setAbilityPair(pairs, count, reformBanishAbility(r), REFORM_BANISH_PLACEHOLDER + reformBanishRefCount, !item))
         return 0;
-    if (!banish && !keep) {
+    if (!banish && !r->neutral && !keep) {
         if (!setAbilityPair(pairs, count, ABILITY_HOMEPLANE_KEEP_OWNER, 1, !item)) {
             setAbilityPair(pairs, count, ABILITY_HOMEPLANE, 0, !item);
             return 0;
@@ -219,7 +332,20 @@ static void reformBanishLine(const char *word, int banish, const char *args, int
                           (const char *)(tableAddress(TABLE_ITEM) + (size_t)item * ITEM_SIZE), ITEM_ABILITY_PAIRS);
     }
     if (!records) refuseC5mLine(word, spellModName(mod), "no_monster_or_item", "line=%d", G32(RVA_MOD_LINE));
-    installReformBanishHooks(banish, vanilla == ELYSIUM_PLANE || vanilla == REFORM_BANISH_NO_PLANE);
+    installReformBanishHooks(banish, vanilla == ELYSIUM_PLANE || vanilla == REFORM_BANISH_NO_PLANE, item >= 0 && item < tableRecords(TABLE_ITEM));
+}
+
+static int isHomePlaneNameLine(const char *line, size_t len) {
+    if (!spellWordIs(line, len, "homeplane")) return 0;
+    const char *args = line + len;
+    skipSpaces(&args);
+    return *args == '"';
+}
+
+static int homePlaneNameLineHook(const char *line, size_t len, int mod, int level) {
+    if (level != 2 || !isHomePlaneNameLine(line, len)) return 0;
+    reformBanishLine("homeplane", 0, line + len, mod, level);
+    return 1;
 }
 
 static void reformPlaneLine(const char *args, int mod, int level) { reformBanishLine("reformplane", 0, args, mod, level); }
@@ -228,6 +354,17 @@ static void banishPlaneLine(const char *args, int mod, int level) { reformBanish
 // ---- The passes and the planes' indices ---------------------------------------------------------
 static void reformBanishBeforePass(int level) {
     if (level == 2) reformBanishRefCount = 0;
+}
+
+static void reopenReformBanishRefs(void) {
+    for (int i = 0; i < reformBanishRefCount; i++) {
+        ReformBanishRef *r = &reformBanishRefs[i];
+        int count, *pairs = r->slot >= 0 ? reformBanishPairs(r->item, r->record, &count) : NULL;
+        if (!pairs) continue;
+        int held = r->slot < count && pairs[2 * r->slot] == reformBanishAbility(r);
+        if (held) pairs[2 * r->slot + 1] = REFORM_BANISH_PLACEHOLDER + i;
+        r->slot = held ? -1 : -2;
+    }
 }
 
 static int copyReformBanishRefs(int item, int source, int target) {
@@ -254,6 +391,11 @@ static int copyReformBanishRefs(int item, int source, int target) {
 static int copyMonsterReformBanishRefs(int source, int target) { return copyReformBanishRefs(0, source, target); }
 static int copyItemReformBanishRefs(int source, int target) { return copyReformBanishRefs(1, source, target); }
 
+static int reformPlaneHolds(int item, int record) {
+    const ReformBanishRef *r = reformBanishRefOf(item, record, 0);
+    return r && !r->neutral;
+}
+
 static void findReformBanishSlots(void) {
     for (int i = 0; i < reformBanishRefCount; i++) {
         ReformBanishRef *r = &reformBanishRefs[i];
@@ -265,7 +407,7 @@ static void findReformBanishSlots(void) {
     }
     for (int i = 0; i < reformBanishRefCount; i++) {
         const ReformBanishRef *r = &reformBanishRefs[i];
-        if (r->slot != -2 || !r->wroteKeep || reformBanishPlaneOf(r->item, r->record, 0) != -3) continue;
+        if (r->slot != -2 || !r->wroteKeep || reformPlaneHolds(r->item, r->record)) continue;
         int count, *pairs = reformBanishPairs(r->item, r->record, &count);
         for (int s = 0; pairs && s < count && pairs[2 * s]; s++)
             if (pairs[2 * s] == ABILITY_HOMEPLANE_KEEP_OWNER) pairs[2 * s + 1] = 0;
@@ -308,7 +450,7 @@ static void resolveReformBanishPlanes(int planesKnown) {
         if (plane < 0) {
             missing++;
             if (planesKnown && !known)
-                refuseC5mLine(r->banish ? "banishplane" : "reformplane", r->mod, "unknown_plane", "line=%d plane=%s", r->line, r->name);
+                refuseC5mLine(r->banish ? "banishplane" : r->neutral ? "homeplane" : "reformplane", r->mod, "unknown_plane", "line=%d plane=%s", r->line, r->name);
         } else resolved++;
         r->plane = plane;
         reformBanishLive[r->banish]++;

@@ -75,7 +75,7 @@ static int markMapScreenFrame(int a, int b) {
 static void drawUiButtons(void);
 static void terrainDumpBeforeToolbox(void);
 
-static void gateMapEditorDraw(void) {
+static void runMapEditorDrawGate(void) {
     if (mapEditorWaiting <= 0) {
         void *game = siteGameTarget(SITE_MAP_EDITOR_DRAW);
         if (battleWaiting > 0 && siteInstalled[SITE_BATTLE_DRAW]) {
@@ -103,10 +103,15 @@ static void gateMapEditorDraw(void) {
     nextMapEditorDraw();
     mapEditorDrawing--;
 }
+static void drawConsole(void);
+static void gateMapEditorDraw(void) {
+    runMapEditorDrawGate();
+    drawConsole();
+}
 
 static int luaCallbackRetired(int i);
 static int addMapEditorLineFor(void *caller, const char *label, const char *tip, int lua) {
-    if (!label || !label[0]) {
+    if (!label || !textDraws(label, strlen(label))) {
         refuseApiCall(caller, "addMapEditorLine", "no_label", "tooltip=%s", tip ? tip : "");
         return -1;
     }
@@ -139,21 +144,17 @@ static int addMapEditorLineFor(void *caller, const char *label, const char *tip,
 }
 
 static void (*nextMapEditor)(void);
+static int mapEditorOpen;
 static void loadScriptsBeforeMapEditor(void) {
     if (!startupFinished) {
         writeLog("map_editor_before_menu", "menu_frames=%d", menuFrames);
         finishStartup();
     }
+    mapEditorOpen = 1;
+    clearGroundUnderEditor();
     nextMapEditor();
-}
-
-static int (*nextBattleEditorWait)(int, int);
-static int loadScriptsAtBattleEditorFrame(int block, int mode) {
-    if (!startupFinished) {
-        writeLog("battle_editor_before_menu", "menu_frames=%d", menuFrames);
-        finishStartup();
-    }
-    return nextBattleEditorWait(block, mode);
+    mapEditorOpen = 0;
+    clearGroundUnderEditor();
 }
 
 static void installMapEditorHooks(void) {
@@ -164,13 +165,12 @@ static void installMapEditorHooks(void) {
     int wait = insertWrap(SITE_MAP_EDITOR_WAIT, (void *)dispatchMapEditorLineClick, (void **)&nextMapEditorWait, outermost, owner, NULL);
     int draw = insertWrap(SITE_MAP_EDITOR_DRAW, (void *)gateMapEditorDraw, (void **)&nextMapEditorDraw, outermost, owner, NULL);
     int editor = insertWrap(SITE_MAP_EDITOR, (void *)loadScriptsBeforeMapEditor, (void **)&nextMapEditor, outermost, owner, NULL);
-    int battleEditor = insertWrap(SITE_BATTLE_EDITOR_WAIT, (void *)loadScriptsAtBattleEditorFrame, (void **)&nextBattleEditorWait, outermost, owner, NULL);
     int mapFrame = insertWrap(SITE_MAP_SCREEN_WAIT, (void *)markMapScreenFrame, (void **)&nextMapScreenFrame,
                               (WrapPlace){.priority = INT_MIN}, owner, NULL);
     int battleFrame = insertWrap(SITE_BATTLE_WAIT, (void *)markBattleFrame, (void **)&nextBattleFrame,
                                  (WrapPlace){.priority = INT_MIN}, owner, NULL);
-    writeLog("map_editor_hooks_installed", "toolbox_line=%d wait=%d draw=%d editor=%d map_frame=%d battle_frame=%d battle_editor=%d", line, wait, draw,
-             editor, mapFrame, battleFrame, battleEditor);
+    writeLog("map_editor_hooks_installed", "toolbox_line=%d wait=%d draw=%d editor=%d map_frame=%d battle_frame=%d", line, wait, draw,
+             editor, mapFrame, battleFrame);
 }
 
 // ---- The map view ---------------------------------------------------------------------------------
@@ -317,6 +317,7 @@ static void drawUiQuarterRing(float x, float y, float radius, float from, float 
 }
 
 static void drawUiText(float x, float y, float size, const char *text, float r, float g, float b, float alpha) {
+    if (!textDraws(text, strlen(text))) return;
     float sx = uiScaleX(), sy = uiScaleY();
     GAME_FN(void (*)(const char *, float, float, float, int, float, float, float, float, const char *), RVA_RENDER_TEXT)(
         (const char *)GAME_PTR(RVA_STR_GUIFONT), x * sx, y * sy, size * sy * DRAW_TEXT_SIZE_SCALE, G32(RVA_TEXT_RENDER_FLAGS), r, g, b,

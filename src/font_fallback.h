@@ -9,6 +9,7 @@
 #define FALLBACK_CHAIN_MAX    (3 + FALLBACK_FILES_MAX)
 #define FALLBACK_CHECK_PIXELS 20
 #define FALLBACKFONT_WORD     "fallbackfont"
+#define FONTLANGUAGE_WORD     "fontlanguage"
 #define SCRIPT_UNKNOWN        "Zzzz"
 #define FALLBACK_LOG_DRAWS    20
 #define SDL_FORMAT_ARGB8888   0x16362004u
@@ -190,13 +191,14 @@ static void fallbackFontsBeforePass(int level) {
     hashFallbackFiles();
 }
 
+static int isConsoleCommandRunning(void);
 static void fallbackfontLine(const char *args, int mod, int level) {
     static const char *const ENDINGS[2] = {".ttf", ".otf"};
     static const char *const REASONS[4] = {"bad_font_file", "font_file_not_found", "font_file_wrong_case", "font_file_link"};
     if (level != 2 || mod < 0 || mod > G32(RVA_MOD_LAST_INDEX)) return;
     const char *name = modName(mod);
     int line = G32(RVA_MOD_LINE);
-    if (!readingSidecarOf(mod) && !readingPrefixedLine()) {
+    if (!readingSidecarOf(mod) && !readingPrefixedLine() && !isConsoleCommandRunning()) {
         refuseC5mLine(FALLBACKFONT_WORD, name, "fallbackfont_in_c5m", "line=%d", line);
         return;
     }
@@ -248,6 +250,28 @@ static void fallbackfontLine(const char *args, int mod, int level) {
     hashFallbackFiles();
     writeLog("fallbackfont_added", "mod=%s file=%s language=%s tag=%s for_pick=%d", name, file, inBlock ? languages.tag : "-",
              tag[0] ? tag : "-", f->forPick);
+    openFirstLine(SECOND_FONT, fallbackFiles.count - 1, FALLBACKFONT_WORD, args, mod);
+}
+
+static void fontlanguageLine(const char *args, int mod, int level) {
+    if (level != 2 || mod < 0 || mod > G32(RVA_MOD_LAST_INDEX)) return;
+    char tag[LANGUAGE_TAG_MAX + 2] = "";
+    const char *p = args;
+    int length = readLanguageQuoted(&p, tag, sizeof tag);
+    if (length >= 0) skipSpaces(&p);
+    const char *reason = !isUnderFirstLine(SECOND_FONT, mod) ? "no_fallbackfont"
+                       : length < 0 || length > LANGUAGE_TAG_MAX || !isLanguageTag(tag) ? "bad_language_tag"
+                       : *p != '#' && !isLineEnd(p) ? "text_after_fontlanguage"
+                       : NULL;
+    if (reason) {
+        refuseC5mLine(FONTLANGUAGE_WORD, modName(mod), reason, "line=%d text=%.60s", G32(RVA_MOD_LINE), args);
+        return;
+    }
+    FallbackFontFile *f = &fallbackFiles.files[firstLine.index];
+    snprintf(f->tag, sizeof f->tag, "%s", tag);
+    f->forPick = languageTagMatches(tag, languagePassTag());
+    hashFallbackFiles();
+    writeLog("fallbackfont_language_set", "mod=%s tag=%s for_pick=%d line=%d", modName(mod), tag, f->forPick, G32(RVA_MOD_LINE));
 }
 
 static void *fallbackFileFont(int i, int pixels, int flags) {
@@ -505,7 +529,7 @@ static void fontFallbackInit(void) {
 }
 
 static void fallbackFontWordInit(void) {
-    int ok = apiAddModCommand("fallbackfont", fallbackfontLine);
+    int ok = apiAddModCommand("fallbackfont", fallbackfontLine) + apiAddModCommand("fontlanguage", fontlanguageLine) == 2;
     writeResultLog(ok, "fallbackfont_word_installed", "ok=%d", ok);
 }
 

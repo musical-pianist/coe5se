@@ -12,7 +12,7 @@ static void clearTestFieldInspectInput(SdlKeyboardStateFn keyboard) {
     memset(keyStateWritten, 0, sizeof keyStateWritten);
     memset(GAME_PTR(RVA_KEY_STATE), 0, KEY_STATE_SIZE);
     G32(RVA_KEY_BUFFER_LAST) = -1;
-    G32(RVA_BUTTONS_HELD) = G32(RVA_PRESSED) = G32(RVA_MOUSE_BUTTONS) = G32(RVA_WHEEL) = 0;
+    G32(RVA_BUTTONS_HELD) = G32(RVA_PRESSED) = G32(RVA_MOUSE_BUTTONS) = 0;
     int count = 0;
     const unsigned char *state = keyboard(&count);
     if (!state || count <= 0) return;

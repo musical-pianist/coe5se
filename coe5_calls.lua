@@ -24,7 +24,7 @@
 ---@field label string cut to 63 characters (logged as api_cut)
 ---@field tooltip? string the hover text, cut to 255 characters
 ---@field icon? integer a small icon, 0 to 180 (the panel's icons: 0x75 Sentry to 0x85 Continue Moving), drawn left of the label as the game's lines have theirs; left out, none
----@field color? number[] the label's colour, {r, g, b} or {r, g, b, alpha}, each 0 to 1 (alpha 1 when left out); left out, the game's text colour (white). Any other count of parts, or a part outside 0 to 1, refuses the line (bad_color)
+---@field color? number[] the label's colour, {red, green, blue} or {red, green, blue, alpha}, each 0 to 1 (alpha 1 when left out); left out, the game's text colour (white). Any other count of parts, or a part outside 0 to 1, refuses the line (bad_color)
 ---@field visible? fun(): boolean Shows the line while it returns true, checked every frame with the commander selected (coe5.get("selectedCommander")). In Lua, 0 counts as true: return a boolean.
 ---@field onClick fun() runs when the line is clicked, with that commander still selected
 
@@ -70,16 +70,16 @@
 ---@class coe5.Faction
 ---@field name string 1 to 31 characters, unlike every other faction's and the vanilla factions' names
 ---@field like? "Independents"|"Special Monsters"|"Horrors"|"Hades"|"Inferno"|"Celestial"|"Empire"|"Kingdom" the vanilla faction whose rules it takes; Independents when left out
----@field color? number[] {r, g, b}, each 0 to 1; the preset's colour when left out
+---@field color? number[] {red, green, blue}, each 0 to 1; the preset's colour when left out
 ---@field home? string its home plane's name, a game plane's or a mod's (a name no plane has is logged once every script has declared its planes, lua_refused reason=unknown_plane field=home, and is no home)
 ---@field active? "always"|"never"|integer when it is active, for its `owncitadel` spawns and its wanderers' gate: always, never, or once that many portals are open on its home (1 to 1000)
 ---@field populate? boolean whether its home's population is owned by the faction
 ---@field wander? "wander"|"indwander"|"infwander"|"hadeswander"|"celwander" the wander word its commanders take
----@field wanderGate? boolean
----@field tithe? boolean
----@field worldEvents? boolean
+---@field wanderGate? boolean holds infwander/celwander commanders on home plane until active (or Primal gods for indwander until a Primal portal opens); default true for Independents, Inferno, Celestial
+---@field tithe? boolean lets squares converted to El pay a third of their gold into the Tithe of El; default true for all except Celestial
+---@field worldEvents? boolean lets independent world events (Bandit King, brigands, meteors, Monument of Hades, foretelling) pick this faction's squares and armies; default true for Independents
 ---@field conquest? "independent"|"normal" whether its squares are conquered as the Independents' are
----@field statue? boolean
+---@field statue? boolean keeps wander 20 commanders (Questing Chieftain, Lady Knight, Wandering Wizard) from targeting this faction's squares (unrelated to Imperial Statue); default true for Empire/Kingdom
 ---@field spawnSite? "owncitadel"|"monument"|"none" where its turn spawns
 ---@field spawnPlane? string with spawnSite "monument": the plane its monument stands on; Elysium when left out
 ---@field fuel? string the monster its spawns use up
@@ -92,7 +92,7 @@
 ---@field gather? integer|false the ability number that makes its units carriers, 1 to 65535, false for none
 ---@field gateway? coe5.FactionGateway|false the gateway its carriers restore, false for none
 ---@field caravan? coe5.FactionCaravan|false its caravan event, false for none
----@field horrors? boolean whether it takes a share of the Horrors' spawns
+---@field horrors? boolean takes an even random share of Horror-mark spawns alongside Horrors and other horrors=true factions (half with one such faction); default true for Horrors
 ---@field avoid? coe5.FactionAvoid[]|false factions whose armies the faction's armies step onto only at a chance, replacing the preset's; false or {} for none
 ---@field units? coe5.FactionUnits[] its units, placed at each world build after the game's population on free squares (nobody's or the Independents', no army, no wall) the monster can stand on (water squares need water, land squares forbid noland, Sky terrain on the Sky plane needs flying and float); the squares become owned by the faction
 ---@field populateTerrain? coe5.FactionTerrain[] terrains whose Independents' squares and units become owned by the faction at each world build, before its units are placed
@@ -185,25 +185,27 @@
 ---A recruitment offer, from coe5.shopOffers (a player's offers this turn) or coe5.classRecruits (a
 ---class's list). The fields marked shop or class come only from that one.
 ---@class coe5.Offer
----@field offer integer shop: the offer's number, for coe5.recruitSquares and coe5.aiBuyOffer
----@field monster? integer the monster (monsterName takes it); class: nil for a name no monster has
----@field name string the monster's name
----@field count integer units it buys; class: -1 for a commander (addcomrec)
+---@field offer integer shop: the offer's number, for coe5.recruitSquares and coe5.buyShopOffer
+---@field monster? integer the monster (monsterName takes it); shop: nil for a magic item; class: nil for a name no monster has
+---@field item? integer shop: the magic item (itemName takes it) when withItems is true; nil for a unit offer
+---@field name string the monster's or magic item's name
+---@field count integer units it buys; shop: -1 for a magic item; class: -1 for a commander (addcomrec)
 ---@field commander boolean the unit comes as a commander
 ---@field costs table<integer, integer> cost by type 0-18 (incomeName's order: 0 gold, 1 iron, ...)
 ---@field gold integer costs[0]; shop: rolled with the die when the offer came
 ---@field iron integer costs[1]
 ---@field goldDie? integer class: the open-ended die added to gold each time the offer comes
 ---@field chance? integer class: percent a month (before temples, libraries, the AI level, and the flags below)
----@field flags integer the offer's flag bits: 1 chance not 100, 4 mercenary or commander, 0x8 nogathererrec, 0x20 templerec, 0x40 libraryrec, 0x80 and 0x100 priestrec 2 and 3, 0x200 the AI's first turns, 0x400 to 0x10000 a terrain group (0x1000 to 0x8000 the gem locations), 0x20000 and towers (towerrec), 0x40000 atavirec, 0x80000 humanrec
+---@field playerChance? integer class, with a player: the percent, 0-100, the game's roll would give the player this offer by now, with all of those and what keeps an offer out; -1 comes with the offer before it
+---@field flags integer the offer's flag bits: 1 chance not 100, 2 the game's AI tries it first, 4 mercenary or commander, 0x8 nogathererrec, 0x20 templerec, 0x40 libraryrec, 0x80 and 0x100 priestrec 2 and 3, 0x200 the AI's first turns, 0x400 to 0x10000 a terrain group (0x1000 to 0x8000 the gem locations), 0x20000 and towers (towerrec), 0x40000 atavirec, 0x80000 humanrec
 ---@field oncePerOffer? boolean shop: bought once, then gone
 ---@field extra? boolean shop: a buy leaves the square's recruitment for the turn unused (mercenaries, commanders)
----@field aiNever? boolean shop: the game's AI never buys it, and coe5.aiBuyOffer refuses it
+---@field aiNever? boolean shop: the game's AI never buys it, and coe5.buyShopOffer refuses it; false on the vanilla magic item (the game's AI by itself can pay for it and get nothing, so buy it before next)
 ---@field terrain integer the terrain it is recruited on (recterr), -1 or 0 for any; class: a record with a terrain group bit in flags gets its place from that bit, not from this -1
 ---@field limiter? string shop: its "=" limiter ("=Soulless": it upgrades those units)
 ---@field limiters? string[] class: its reclimiter lines ("-Baron", "+Goblin Chieftain", "=Soulless")
----@field moves integer the monster's action points a turn: 4 fast, 2 slow, else 3
----@field spellLevel integer the highest level of the monster's spell attacks, 0 for none (a caster's measure)
+---@field moves integer the monster's action points a turn: 4 fast, 2 slow, else 3; 0 for a magic item
+---@field spellLevel integer the highest level of the monster's spell attacks, 0 for none or a magic item (a caster's measure)
 
 -- ---- Core API ---------------------------------------------------------------------------------
 
@@ -298,10 +300,11 @@ function coe5.wrap(site, fn, priority) end
 ---call's result, then the arguments, right after it; either may be nil, not both. What they return
 ---doesn't reach the game. They run inside every script's wrap of the site: they see the call as the
 ---game makes it, after any wrap changed it, and the game's result, and a call a wrap skipped not
----at all. Every DLL's observers of the site run before any script's, in both `before` and `after`. A
+---at all (except BATTLE_ATTACK and BATTLE_ADVANCE_UNIT, where observers sit outside wraps and still
+---run). Every DLL's observers of the site run before any script's, in both `before` and `after`. A
 ---site that isn't a coe5.ObservedSite is an error. In a LAN
 ---game a personal mod's observers run only at the observe-only sites that fire on its player's
----machine (not UNIT_CATCH_FIRE, BHUTA_POSSESSION, RITUAL_COST_PERCENT, or any of the 11 PLAYER_*_INCOME
+---machine (not BATTLE_CELL_CATCH_FIRE, BHUTA_POSSESSION, RITUAL_COST_PERCENT, or any of the 11 PLAYER_*_INCOME
 ---sites), and only for a call whose units, commanders and
 ---squares its player sees: a unit or commander as coe5.get would answer it, a square seen at least once.
 ---A replay on screen and the Game Over screen show everything.
@@ -445,7 +448,7 @@ function coe5.actionKey(action) end
 -- ---- World, units, AI, and recruiting ---------------------------------------------------------
 
 ---The index of the first monster in the game's table with this name, ignoring case: a class
----leader's with coe5.get("classLeader", class). Its sprite is coe5.get("monsterSprite", index).
+---leader's with coe5.get("classLeaderMonsterName", class). Its sprite is coe5.get("monsterSprite", index).
 ---@param name string
 ---@return integer|nil index nil when no monster has this name
 function coe5.findMonster(name) end
@@ -505,9 +508,9 @@ function coe5.renameCommander(commander) end
 ---@param player integer|string a player number (0-31, a mod's faction 32-47) or a faction's name (coe5.factionPlayer's names)
 ---@param x integer below mainMapWidth
 ---@param y integer below mapHeight
----@param monsters string a summon string, up to 1999 characters
+---@param summonString string a summon string, up to 1999 characters
 ---@return integer|nil made the units made, or nil: outside a game (reason=no_game), a player past the slots (bad_player), a square outside the world (off_map), or a string too long or holding a 0 byte (bad_string), each logged as lua_refused
-function coe5.newUnits(player, x, y, monsters) end
+function coe5.newUnits(player, x, y, summonString) end
 
 ---Moves a commander and every living unit following him on his square to (x, y), any plane, with
 ---the teleport ritual's call. It runs a walked step's checks: onto another player's army or
@@ -551,7 +554,7 @@ function coe5.portalExits(x, y) end
 ---Calls `handler` before every crossing through a portal, so a mod can refuse it: a human's Enter
 ---Gateway (asked before the exit is drawn or seen), each step a human's route, a standing order, an
 ---AI commander or a wandering monster takes through a portal, an independent army's random exit,
----and every route the game plans, the AI's, a human's shown route and coe5.route's (with
+---and every route the game plans, the AI's, a human's shown route and coe5.routeCost's (with
 ---`planning` true). A handler that returns false refuses that one crossing, and the game goes on as
 ---for a portal it won't take itself: Enter Gateway does nothing (no exit is revealed, no action
 ---points are spent), a step is refused (the AI drops that move), a route goes another way or none,
@@ -560,7 +563,7 @@ function coe5.portalExits(x, y) end
 ---(coe5.showMessageBox, coe5.sendMessage, coe5.ui). Any number of mods may add handlers; each is asked in the order they
 ---were added, until one refuses. No handler means no call at all. On a LAN client none is asked, and on the host only a content mod's.
 ---A handler runs inside the game's move or route, so keep it quick: route planning asks many
----times a turn (a commander's every route that reaches the portal). coe5.route inside a handler
+---times a turn (a commander's every route that reaches the portal). coe5.routeCost inside a handler
 ---returns nil (lua_refused reason=inside_portal_handler), and crossings a handler causes aren't asked.
 ---A handler that errors stops your script, and its crossings go through.
 ---@param handler fun(crossing: {x: integer, y: integer, toX: integer?, toY: integer?, portal: integer, player: integer?, commander: integer?, planning: boolean}): boolean?
@@ -613,35 +616,40 @@ function coe5.modEvents() end
 function coe5.runModEvent(index, x, y) end
 
 ---Every army on the world map: each square of the world (x below mainMapWidth, y below mapHeight) with an
----army (squareArmy not 0), by x, then y. With viewer, only the squares that player sees now
+---army (squareArmySize not 0), by x, then y. With viewer, only the squares that player sees now
 ---(squareSeen 2 or 3), which the game's AI refreshes its strength memory from; without it, every
 ---army, through fog. A viewer outside 0-31 is refused (lua_refused reason=bad_player) and the list
 ---is empty.
 ---@param viewer? integer a player slot 0-31
----@return {x: integer, y: integer, owner: integer, units: integer, commanders: integer[]}[] armies owner as squareArmyOwner, units as squareArmy (-1 while two players at war share the square), commanders the commanders whose unit stands there alive, in commander order, followers of another commander included (unitCommander tells)
+---@return {x: integer, y: integer, owner: integer, units: integer, commanders: integer[]}[] armies owner as squareArmyOwner, units as squareArmySize (-1 while two players at war share the square), commanders the commanders whose unit stands there alive, in commander order, followers of another commander included (unitCommander tells)
 function coe5.armies(viewer) end
 
 ---How far a commander's army has to go to reach square (x, y), by the game's pathfinder, the
 ---route the AI's moves take: from the commander's square, through portals too, with the whole map
 ---known (like the AI's routes, it ignores what the player has seen). battleStrength is the strength the
 ---route's end may face: a square held by an army stronger than it allows is closed. Left out, it is
----the commander's, the strength the AI sites get. Only inside a wrap of an AI move site
----(AI_EXPLORE); anywhere else the call is refused (lua_refused reason=outside_ai_site) and returns
----nil. A route draws nothing from the game's random sequence that the game's later draws see.
+---the commander's, the strength the AI sites get. Only inside a wrap of AI_RALLY, AI_FRIENDLY_MOVE,
+---AI_CONQUER, AI_EXPLORE, AI_FAR_EXPLORE, or AI_MOVE_BATTLE_STRENGTH (and not inside a portal
+---handler); anywhere else the call is refused (lua_refused reason=outside_ai_site or
+---inside_portal_handler) and returns nil. A route draws nothing from the game's random sequence that
+---the game's later draws see.
 ---Each call, refused or not, counts 10,000 steps of the script's 20,000,000-step budget before the
 ---game routes, so about 2,000 routes fit in one call into the script (reason=step_limit past it).
+---Outside those six sites no call computes a full route: use coe5.squareMoveCost anywhere for one
+---square's cost, or wrap MOVE_ORDER_ROUTE and read routeLength, routeX and routeY after next for a
+---human player's order.
 ---@param commander integer 0-9989
 ---@param x integer below mainMapWidth
 ---@param y integer below mapHeight
 ---@param battleStrength? integer -1 to 21474836; -1 routes as a player's move order does
----@return integer|nil length the route's cost in moves, about 1 a square on open ground, 0 on the commander's square; nil for no route, a commander with no living unit on a square, or a refused call (reason=outside_ai_site, bad_commander, off_map, out_of_range)
-function coe5.route(commander, x, y, battleStrength) end
+---@return integer|nil length the route's cost in moves, about 1 a square on open ground, 0 on the commander's square; nil for no route, a commander with no living unit on a square, or a refused call (reason=outside_ai_site, inside_portal_handler, bad_commander, off_map, out_of_range)
+function coe5.routeCost(commander, x, y, battleStrength) end
 
 ---Drops an AI commander's planned ritual (commanderRitualPlan) the way the game's "scrapping
 ---plan" does: the plan becomes 0, and the game's ritual step plans again when it next runs for the
 ---commander (in 80% of its runs), with each candidate passing AI_RITUAL_CANDIDATE. Only 0 is
 ---written: a script can't pick the plan. Only inside an AI site: a wrap of an AI move site, of
----AI_RITUAL_CANDIDATE, or of an army site (AI_GATHER_TROOPS, AI_PICK_UP_LONER, AI_SPLIT_ARMY), or
+---AI_RITUAL_CANDIDATE, or of an army site (AI_GATHER_TROOPS, AI_PICK_UP_LONE_COMMANDER, AI_SPLIT_ARMY), or
 ---an observer of AI_TURN (before the player's moves, so its commanders plan again that turn). Refused (lua_refused) and false: outside them (reason=outside_ai_site), a
 ---commander past the table (bad_commander), one with no living unit (no_unit), one whose player
 ---isn't an AI (not_ai), and a spawnbooster's plan, -1 (not_ritual). Each scrap logs
@@ -649,28 +657,29 @@ function coe5.route(commander, x, y, battleStrength) end
 ---site runs (Mac: AI_TURN).
 ---@param commander integer 0-9989
 ---@return boolean ok true when the commander has no plan now (scrapped, or it had none)
-function coe5.scrapRitualPlan(commander) end
+function coe5.aiScrapRitualPlan(commander) end
 
 ---Frees one unit of an AI player from the commander it follows (unitCommander becomes -1), as the
 ---game's unfollowtarg ritual effect does, and resets that commander's cached action points, since
 ---its army changed. The unit stays on its square, a free unit of its player, which the AI's troop
----pick-up can take again. Only inside an AI site, as coe5.scrapRitualPlan, and only for a unit of the
----player whose AI turn runs (coe5.get("activePlayer")). Refused (lua_refused) and false: outside an AI
+---pick-up can take again. Only inside an AI site, as coe5.aiScrapRitualPlan, and only for a unit of the
+---player whose AI turn runs (coe5.get("activePlayer")); during coe5.runAiTurn a human player's units
+---count too, since that player runs as an AI then. Refused (lua_refused) and false: outside an AI
 ---site (reason=outside_ai_site), on a LAN client (network_game), a unit past the table (bad_unit),
 ---one dead or of no player (no_unit), one whose player isn't an AI (not_ai), one of another player
 ---(not_moving_player). Each release logs ai_follower_released with the
 ---unit, its old commander, and its player.
 ---@param unit integer 0-98999
 ---@return boolean ok true when the unit follows no one now (released, or it followed no one)
-function coe5.releaseFollower(unit) end
+function coe5.aiReleaseFollower(unit) end
 
 ---Moves one unit of an AI player from the commander it follows to another commander of the same
 ---player on the same square, the game's way: the army screen's transfer, with its rules (no
----stationary unit, none that moves by itself, none led by a wandering commander, no insane
----commander's unit) and both
+---stationary unit, none that moves by itself, none led by a wandering commander, and the moved
+---unit may not be an insane commander) and both
 ---commanders' cached action points reset. Only inside an AI site, for a unit of the player whose AI
----turn runs, as coe5.releaseFollower. Refused (lua_refused) and false: the reasons of
----coe5.releaseFollower, then a commander past the table (bad_commander), one with no living unit
+---turn runs (during coe5.runAiTurn a human player's units count too), as coe5.aiReleaseFollower. Refused (lua_refused) and false: the reasons of
+---coe5.aiReleaseFollower, then a commander past the table (bad_commander), one with no living unit
 ---(no_commander), one of another player (other_player), the commander's unit (same_unit), a unit
 ---that follows no one (not_following), one that follows the commander already (already_following),
 ---the two on different squares (not_same_square), and one the game's transfer refuses
@@ -679,23 +688,29 @@ function coe5.releaseFollower(unit) end
 ---@param unit integer 0-98999
 ---@param commander integer 0-9989
 ---@return boolean ok true when the unit follows the commander now
-function coe5.transferFollower(unit, commander) end
+function coe5.aiTransferFollower(unit, commander) end
 
----A player's recruitment offers this turn, those with units to buy, in the shop's order: what
----Recruit lists, the other citadels' terrain-bound offers included. A magic item for sale and an
----offer already bought (once per offer) are left out. Refused (lua_refused reason=bad_player, an
----empty list) for a player outside 0-31.
+---A player's recruitment offers this turn, in the shop's order: what Recruit lists, the other
+---citadels' terrain-bound offers included. By default only unit offers are listed; with `withItems`
+---true, magic items for sale ("Magic Item for Sale") appear too, in their shop order among the
+---units. An item entry has `item` and no `monster`, and a unit entry has `monster` and no `item`.
+---Pass an item's `offer` to coe5.recruitSquares and coe5.buyShopOffer to find where it can be bought
+---and buy it. Offers already bought (once per offer), items included, are left out. Refused
+---(lua_refused reason=bad_player, an empty list) for a player outside 0-31.
 ---@param player integer|string a player number (0-31, a mod's faction 32-47) or a faction's name (coe5.factionPlayer's names)
+---@param withItems? boolean true to include magic items for sale; left out, nil or false lists unit offers only
 ---@return coe5.Offer[] offers
-function coe5.shopOffers(player) end
+function coe5.shopOffers(player, withItems) end
 
 ---A class's recruitment list (addunitrec, addmercrec, addcomrec, in its order): every offer the
 ---class can get, before the month's chance rolls. The standard troops of stdtroops aren't in it
 ---(classStandardTroops). Refused (lua_refused reason=bad_class, an empty list) for a class outside
----0-249 (0-199 on Mac).
+---0-249. With a player of that class, each offer has playerChance too; another player is refused
+---(bad_player, not_the_players_class, an empty list).
 ---@param class integer playerClass's number
+---@param player? integer a player number 0-31 of that class
 ---@return coe5.Offer[] offers
-function coe5.classRecruits(class) end
+function coe5.classRecruits(class, player) end
 
 ---One of the 61 offers the game's monthly shop build adds from its code (coe5.builtinOffers):
 ---the standard troops, the mercenary bands, the Hero, the hired wizards, the Assassin, the guild
@@ -759,7 +774,7 @@ function coe5.guildCount(player, guild, ownSquares) end
 ---@field goldDieExplodes? boolean (true)
 ---@field iron? integer
 ---@field costs? table<integer, integer> one extra cost: {[type] = amount}, type 2-18
----@field terrain? integer where it is bought: 0 anywhere (0), a terrain number, or a group below -1
+---@field terrain? integer where it is bought: 0 anywhere (0), a terrain number, or a group -2 to -1500
 ---@field oncePerOffer? boolean
 ---@field extra? boolean
 ---@field aiImportant? boolean
@@ -769,72 +784,84 @@ function coe5.guildCount(player, guild, ownSquares) end
 ---@field outOf? integer what chance is out of (100)
 ---@field message? boolean the Recruitment Offer message when it comes (true)
 
----Adds an offer every player's shop rolls at each turn start, after the game's: with `chance` in
----`outOf`, its gold die rolled, through the game's add and message calls. Any number of rows, from
----any number of mods; a row of a script that stopped no longer rolls. On a LAN client no row rolls, and on the host a content mod's do. Refused
----(lua_refused, false): reason=no_name, no_monster, bad_field, bad_costs, out_of_memory,
----site_unavailable.
+---Adds a shop row for player slots 0 to 31. Mod factions in slots 32 to 47 get only the game's offers.
+---At turn start, after the game's offers, the row has a `chance` in `outOf` to add an offer
+---at the rolled gold price and include it in the Recruitment Offer message.
+---Any number of mods can add any number of rows. Once a player's shop has 160 offers that month,
+---including the game's, further rolls add nothing. A stopped script's rows no longer roll.
+---In LAN, content mods' rows roll on the host. No rows roll on clients.
+---Refusal reasons include no_name, no_monster, bad_field, bad_costs, out_of_memory and site_unavailable.
 ---@param row coe5.ShopRow
----@return integer|false row its number
+---@return integer|false row number in the shared list across all mods, starting at 1, or false when refused (lua_refused)
 function coe5.addShopOffer(row) end
 
----Turns built-in offer `id` off and adds a row in its place, built from the offer's fields, chance
----rule and price rule, with each field of `row` replacing that part. The game still rolls the offer,
----so no other offer's dice change; the offer it made is emptied and its line taken out of the month's Recruitment Offer message, and the row
----rolls after the game's offers. It counts toward the 50 rows. Two scripts replacing one offer get a
----row each. Refused (lua_refused, false): reason=bad_id and those of addShopOffer.
+---Replaces a built-in recruitment offer. The new row keeps the offer's chance, price and other
+---fields unless you change them in `row`. The game still rolls the original so other rolls stay
+---the same, then removes it from the shop and the Recruitment Offer message.
+---Each replacement rolls after the game's offers, even if two mods replace the same offer.
+---Rows are unlimited, as in coe5.addShopOffer. Each shop holds 160 offers a month including the game's.
 ---@param id integer 1-61
----@param row? coe5.ShopRow
----@return integer|false row its number
+---@param row? coe5.ShopRow fields to change
+---@return integer|false row number in the coe5.addShopOffer list, from 1, or false when refused (bad_id or the same reasons as coe5.addShopOffer)
 function coe5.replaceBuiltinOffer(id, row) end
 
 ---The squares where the game's AI recruiting can buy for the player: its citadels (squares
 ---whose terrain is a citadel for its class), by y then x, at most 100, each {x, y, used}, used true
 ---when the square's recruitment is used this turn. With an offer (coe5.Offer.offer), only the
----squares where coe5.aiBuyOffer would buy it now. Refused (lua_refused, an empty list):
----reason=bad_player, bad_offer (past the player's last offer), windows_only on Mac.
+---squares where coe5.buyShopOffer would buy it now (for a magic item, squares that also have a unit
+---there able to receive it). Refused (lua_refused, an empty list):
+---reason=bad_player, bad_offer (past the player's last offer).
 ---@param player integer|string a player number (0-31, a mod's faction 32-47) or a faction's name (coe5.factionPlayer's names)
 ---@param offer? integer
 ---@return {x: integer, y: integer, used: boolean}[] squares
 function coe5.recruitSquares(player, offer) end
 
----Buys one of an AI player's offers on square (x, y) the way the game's recruiting step does:
----the same purchase (the units, or a commander, made there and every cost paid), then an offer that
----isn't extra uses the square's recruitment for the turn and a once-per-offer offer is gone. Only
----inside a wrap of AI_RECRUIT, for the player recruiting. The game's square rules hold: the
----offer must be buyable there (its terrain, costs, limiter), the square one of the player's
----recruit squares, unused this turn, and the monster's .c5m AI words met (aipowcom1-3, aimaxshop,
----aihold, a ship by the sea). Refused (lua_refused) and false: reason=outside_ai_recruit,
----bad_player, other_player, not_ai, bad_offer, off_map, not_recruit_square, item, sold_out,
----not_for_ai, cannot_pay, too_few_to_upgrade, not_here, square_used, aipowcom, aimaxshop, no_sea,
----aihold; windows_only on Mac; the second result is that reason word. False alone: a commander
----offer the game's buy couldn't make (no free commander, or no unit to upgrade), with the square
----and the offer used all the same, as the game's step leaves them. Each buy logs
----ai_offer_bought with the gold before and after.
----@param player integer|string a player number (0-31, a mod's faction 32-47) or a faction's name (coe5.factionPlayer's names), the player of the AI_RECRUIT call
+---Buys one of a player's shop offers on square (x, y): for an AI player inside a wrap of AI_RECRUIT,
+---or for a human player inside a wrap of RECRUIT_WAIT while that player's Recruit screen is open
+---(at the screen's selected square only, with the Recruit screen's checks; not in a network game).
+---A unit offer runs the game's recruiting buy (units or commander made, cost types 0 to 13 paid;
+---corpses, gems, expendable units and goblins in its price are never taken; non-extra uses
+---the square's recruitment, once-per-offer is gone). A magic item buys as on the Recruit screen
+---(every cost type paid, a unit there gets it; always gone and never uses the square's recruitment, whatever
+---its extra or oncePerOffer). Inside AI_RECRUIT, buy items before a troop offer on that square (used
+---squares are refused) and before next, since the game's AI by itself can pay for one and get nothing.
+---For an AI buy, the square must be one of the player's recruit squares, unused this turn, and pass
+---the offer's check (terrain, costs, limiter), and for a unit offer the monster's .c5m AI commands
+---hold too (aipowcom1-3, aimaxshop, aihold, a ship by the sea). For a magic item they don't apply,
+---and a living unit of the player on (x, y), commander or non-commander, must have a free place for
+---that kind of item. Pass `receiver` to pick that unit; left out or nil, the item goes to the unit
+---there the AI values it most for (coe5.aiItemValue, as when it hands items around on a square; a
+---commander on a tie). Refused (lua_refused) and false: AI_RECRUIT reasons (outside_ai_recruit,
+---bad_player, other_player, not_ai, bad_offer, off_map, not_recruit_square, sold_out, not_for_ai,
+---cannot_pay, too_few_to_upgrade, not_here, square_used, aipowcom, aimaxshop, no_sea, aihold,
+---no_receiver, bad_receiver, not_item) or RECRUIT_WAIT reasons (not_screen_square, square_used,
+---not_enough_gold, not_enough_iron, not_enough_units, cannot_pay, wrong_plane, no_upgrade_units,
+---sold_out, not_here, not_possible, no_receiver, too_few_to_upgrade, bad_receiver, not_item); the
+---second result is that reason word. False alone: a commander offer the game's buy couldn't make
+---(no free commander, or no unit to upgrade, with the square and the offer used all the same), or a
+---mod's magic item offer whose price took expendable units and used up every unit able to receive it
+---(price paid, offer stays, as on the Recruit screen). Each buy logs ai_offer_bought with the gold
+---before and after (item= and receiver= for a magic item in place of the monster fields).
+---@param player integer|string a player number (0-31, a mod's faction 32-47) or a faction's name (coe5.factionPlayer's names), the player of the AI_RECRUIT or RECRUIT_WAIT call
 ---@param offer integer coe5.Offer.offer
 ---@param x integer
 ---@param y integer
+---@param receiver? integer magic items only: the unit on (x, y) that gets the item; left out or nil, the unit there the AI values it most for (coe5.aiItemValue, commander on a tie)
 ---@return boolean bought
 ---@return string? reason the lua_refused reason when refused
-function coe5.aiBuyOffer(player, offer, x, y) end
+function coe5.buyShopOffer(player, offer, x, y, receiver) end
 
 ---The buys and ritual plans scripts made for `player` this turn, in order, each with the mod that
----made it: a call "aiBuyOffer" (each buy) with offer, monster, count, x, y and commander (the new
----commander; nil for troops), and "planRitual" or "scrapRitualPlan" with commander and ritual. The
----list starts again with the first call of a new turn; it holds 64 a turn, and the second result
----counts the ones past that. It only reads: no call changes. Empty for a player with no call this
----turn.
+---made it: a call "aiBuyOffer" (each buy) with offer, count, x and y, plus monster and commander
+---(the new commander; nil for troops) for a unit buy, or item and receiver (the unit that got it,
+---count -1, no monster or commander) for a magic item buy; and "planRitual" or "scrapRitualPlan"
+---with commander and ritual. The list starts again with the first call of a new turn; it holds 64
+---a turn, and the second result counts the ones past that. It only reads: no call changes. Empty
+---for a player with no call this turn.
 ---@param player integer|string
----@return {mod: string, call: string, offer?: integer, monster?: integer, count?: integer, x?: integer, y?: integer, commander?: integer, ritual?: integer}[] actions
+---@return {mod: string, call: string, offer?: integer, monster?: integer, item?: integer, count?: integer, x?: integer, y?: integer, commander?: integer, receiver?: integer, ritual?: integer}[] actions
 ---@return integer cut
-function coe5.aiActions(player) end
--- On a played AI's Recruit screen: inside a RECRUIT_WAIT wrap, when the screen is the active
--- player's and that player is human, coe5.aiBuyOffer also buys for that player, at the screen's
--- selected square only (else not_screen_square), through the game's AI buy, with the Recruit
--- screen's checks in place of the AI's rules (square_used, not_enough_gold, not_enough_iron,
--- not_enough_units, cannot_pay, wrong_plane, no_upgrade_units, sold_out, not_here, not_possible,
--- item, too_few_to_upgrade). Windows only.
+function coe5.aiScriptActions(player) end
 
 ---The game's AI moves for `player` in its turn, from where the player left its commanders: the
 ---way Play as AI hands a played AI back to the game. Only in a HUMAN_TURN `after` observer for that
@@ -849,8 +876,8 @@ function coe5.runAiTurn(player) end
 ---The Recruit screen, inside a RECRUIT_WAIT wrap: its player, its selected square (x and y -1 with
 ---none), whether a ctrl key is down (a ctrl click toggles an offer's auto-recruit), and its click
 ---latch (1 once a frame had no mouse button; the screen acts on a click only then). nil, refused
----(lua_refused), outside a RECRUIT_WAIT wrap (outside_recruit_wait), on Mac (windows_only), or
----when the screen can't be read (no_frame).
+---(lua_refused), outside a RECRUIT_WAIT wrap (outside_recruit_wait), or when the screen can't be
+---read (no_frame).
 ---@return {player: integer, x: integer, y: integer, ctrl: boolean, latch: integer}|nil screen
 function coe5.recruitScreen() end
 
@@ -929,34 +956,71 @@ function coe5.setPreviewKeyField(on) end
 ---@return (string|integer)[]? keys nil when refused (lua_refused): no_preview_world
 function coe5.takePreviewFieldKeys() end
 
----What each line of a plane's newplane block did in this preview world, in file order. A game plane has no block, so an empty list.
----state is off (an edit switched it off), refused (the parser), failed (the build couldn't), partly, overridden, nothing, rolledNo, worked, or notMeasured (a word with no counter yet, never worked). edited: an edit ran in its place or added it; fileText: the file's line then.
----did and of are copies placed of copies asked, rolls won of rolls, or squares changed. reason is the refusal's or the build's word, by the earlier or later line it is refused or overridden because of, blames the lines placed before a piece that found no room.
----armies, squares and rects are what it holds now, in world squares: from the unit table, the terrain record, a piece's rectangles.
----@param plane string the plane's name
----@return {line: integer, file: string, mod: string, word: string, text: string, state: string, plane?: string, off?: boolean, edited?: boolean, fileText?: string, added?: boolean, row?: any, zone?: string, reason?: string, by?: integer, from?: integer, to?: integer, did: integer, of: integer, placed: integer, units: integer, w?: integer, h?: integer, blames?: integer[], order?: integer, orderOf?: integer, copies?: table[], close?: string, replaces?: string, sameNameTerrain?: integer, sameNameLeft?: integer, armies: table[], squares: table[], rects?: table[]}[]? rows nil when refused (lua_refused): no_preview_world
+---What each line of a mod's newplane block did in this preview, in file order. Windows only.
+---`state` can be off, refused, worked, failed (e.g. no piece fit), partly (only some copies fit),
+---nothing (nothing to act on), rolledNo (planeunits or planezoneunits rolled but never hit),
+---overridden (another line took precedence) or notMeasured (the preview couldn't tell, as for planeicon).
+---`by` gives the number of the line responsible, e.g. the replacement for an overridden line.
+---For planepiece, `order` and `orderOf` give placement order. When a copy finds no room,
+---`blames` lists up to four piece lines already placed, in order, even if they didn't block it.
+---`did` and `of` count copies placed and requested or rolls hit and made. For planezone,
+---`did` counts squares in the zone. For terrain changes, only planeswap and planezoneswap
+---count changed squares in `did` (`of` is 0). For planefill, planelike and planefile,
+---`did` stays 0. Read `wrote` for the number of squares whose terrain changed.
+---`lost` counts squares overwritten later. `takers` lists who took them, most first.
+---`lostTo` gives the first taker's line, absent for a game step or event (line 0 in `takers`).
+---`placed` counts units spawned, `units` those still standing, grouped by square in `armies`.
+---`copies` gives up to 32 positions from the plane's top left or a reason each failed.
+---`armies`, `squares` and `rects` use world coordinates. `zone` names the planezone.
+---`from` and `to` are swap terrain numbers. On error, `close` suggests a word, monster or terrain.
+---@param plane string exact newplane name, case-sensitive
+---@return {line: integer, file: string, mod: string, word: string, text: string, state: string, off?: boolean, edited?: boolean, fileText?: string, added?: boolean, zone?: string, reason?: string, by?: integer, from?: integer, to?: integer, did: integer, of: integer, placed: integer, units: integer, wrote: integer, lost?: integer, lostTo?: integer, takers?: {line: integer, squares: integer}[], w?: integer, h?: integer, blames?: integer[], order?: integer, orderOf?: integer, copies?: {x?: integer, y?: integer, why?: string}[], close?: string, replaces?: string, sameNameTerrain?: integer, sameNameLeft?: integer, armies: {x: integer, y: integer, units: integer}[], squares: {x: integer, y: integer}[], rects?: {x: integer, y: integer, w: integer, h: integer}[]}[]|nil rows one per line, empty for a game plane, nil outside a preview world (no_preview_world)
 function coe5.previewLineResults(plane) end
 
----Each mod event of this preview world's passes and what it did: `passes` it was reached in, `ran` passes an action line ran in, `stopped` passes a trigger stopped it in with the last such line's `stopLine` and `stopText`, and `planes`, the indexes of the planes its targets stood on. Refused outside a preview world (lua_refused reason=no_preview_world). Windows only for now.
----actions and turns are its action lines and turn triggers, one per line; named is the plane indexes its +plane and randloc lines name; held is the triggers that held in the pass that ran or got furthest; changed is the plane indexes whose units or terrain it changed. stopLine is the furthest line any pass stopped at.
----With a plane index, each row also holds what it did there: did, one row per action line that changed something (units made or changed, left of those still standing as it left them, later of those a later line changed or that moved off the plane, killed, squares changed, squaresLeft still holding its terrain), and armies and squares, the world squares it changed there. Compared with the unit table and every plane's terrain after each action line, so it holds whatever the line's word.
----@param plane? integer a plane's index
----@return {mod: string, file: string, line: integer, text: string, actions: string, turns: string, held: string, named: integer[], passes: integer, ran: integer, stopped: integer, stopLine?: integer, stopText?: string, planes: integer[], changed: integer[], did?: {line: integer, text: string, units: integer, left: integer, later: integer, killed: integer, squares: integer, squaresLeft: integer}[], armies?: {x: integer, y: integer, units: integer}[], squares?: {x: integer, y: integer}[]}[]|nil
+---One row per mod event in this preview world (Windows only). A pass is one run through
+---the events at the start of a seated player's turn. Counts start over with each world.
+---`line` and `text` identify the opening playerevent or squareevent. `passes` counts times reached.
+---`ran` counts passes with an action (randloc and setloc alone don't count). `stopped` counts
+---passes ended by a trigger.
+---If any stopped, `stopLine` and `stopText` give the furthest trigger that stopped a pass.
+---`turns`, `actions` and `held` are strings with one event line per line. `turns` lists +turnnbr,
+---+minturnnbr and their minus forms. `actions` lists actions except +plane and randloc, up to
+---about 480 characters. `held` lists triggers met on the first pass that ran or, if none ran,
+---the pass that got furthest.
+---`named` lists plane indexes in +plane and randloc, `planes` where targets stood, `changed` where
+---units or terrain changed. Pass a plane index for `armies` and `squares` in world coordinates
+---and `did`, one row per action that changed something there.
+---`units` counts units made or changed, `left` those still as the action left them, `later` those
+---changed again or moved off the plane. `killed` counts deaths, `squares` terrain changes and
+---`squaresLeft` squares still holding that terrain.
+---@param plane? integer plane index for the details of each action
+---@return {mod: string, file: string, line: integer, text: string, actions: string, turns: string, held: string, named: integer[], passes: integer, ran: integer, stopped: integer, stopLine?: integer, stopText?: string, planes: integer[], changed: integer[], did?: {line: integer, text: string, units: integer, left: integer, later: integer, killed: integer, squares: integer, squaresLeft: integer}[], armies?: {x: integer, y: integer, units: integer}[], squares?: {x: integer, y: integer}[]}[]|nil rows event results, nil outside a preview world (no_preview_world)
 function coe5.previewEventResults(plane) end
 
 ---What scripts did in this preview world, one row per place, so a loop's writes are one row with their `count`. `kind` is call (a coe5 call or written value that changes the world), refused (`reason` says why), error (`text` is the message), or wrap (the wrap of site `call`, at `line`, changed an answer). Refused outside a preview world (lua_refused reason=no_preview_world). Windows only for now.
 ---@return {mod: string, file: string, line: integer, call: string, count: integer, kind: string, reason?: string, text?: string}[]|nil
 function coe5.previewScriptResults() end
 
----What the pass at this preview world's end and the next world's lines take in place of a file's lines; nothing is written to a file. Replaces the list; an empty table empties it. A world that doesn't start at the menu's next frame empties it, and a real game's pass never reads one.
----An edit names its line by mod, block and text, and which of the equal lines of the block (occurrence, from 1), never by number. A line changed in the file finds no edit, so the file wins.
----off drops the line, changed runs in its place, added with changed runs after it. Results then say off and edited, with fileText.
+---Replaces the edits for the end of this preview and the next preview world (Windows only).
+---Pass an empty list to clear the edits. They expire if no world starts by the next menu frame.
+---The file and real games stay unchanged.
+---Give the mod name, the plane's newplane name and the complete original line in `text`.
+---Use `row.fileText or row.text` from coe5.previewLineResults. Case matters.
+---Trailing spaces are ignored. Leading spaces in `text` silently prevent a match.
+---`occurrence` picks among identical lines in the block, starting at 1 (the default).
+---Set `off = true` to drop the line or put the full replacement in `changed`.
+---To insert a line, set `added = true`, put the line it follows in `text` and the new line in `changed`.
+---Up to 16 additions can follow the same file line in list order, even after newplane or a line
+---you changed or turned off. You can't insert after another added line.
+---In coe5.previewLineResults an insertion has `added = true` and line number 100000 plus
+---its position in the edits, counting from 0.
+---One bad edit clears the list. Every edit needs mod, plane and text, plus changed unless off.
 ---@param edits {mod: string, plane: string, text: string, occurrence?: integer, off?: boolean, changed?: string, added?: boolean}[]
----@return boolean set false when refused (lua_refused): no_preview_world, bad_edit, out_of_memory
+---@return boolean set true if accepted, false when refused (no_preview_world, bad_edit or out_of_memory)
 function coe5.setPreviewLineEdits(edits) end
 
----Every line of every plane's block in this preview world, of any mod, which mod each new monster came from, by name, and which each new terrain came from, by its selectterr number.
----skipped is the words the last pass didn't know, scripts the mods with a script, changedScripts each script file changed since it loaded, which runs only after a relaunch.
+---Every line of every mod plane block in this preview world, plus which mod defined each newmonster and selectterr terrain (500+), skipped lines (up to 64), mods with scripts, and script files changed on disk (Windows only).
+---In `lines`, `from` and `to` are the terrain numbers a planeswap or planezoneswap changes from and to (present only on swap lines that are neither off nor refused).
 ---@return {lines: {plane: string, mod: string, file: string, line: integer, word: string, text: string, state: string, from?: integer, to?: integer}[], monsters: table<string, string>, terrains: table<integer, string>, skipped: {mod: string, file: string, line: integer, word: string, close?: string}[], scripts: string[], changedScripts: {mod: string, file: string}[]}|nil index nil when refused (lua_refused): no_preview_world
 function coe5.previewLineIndex() end
 
@@ -1009,7 +1073,8 @@ function coe5.restoreSight(seat) end
 
 ---Gives `seat` the game's Battle Report message for every battle an AI faction fights that the
 ---seat isn't in (a battle of independents or Horrors alone gives none), as if it saw the square: "You have observed a battle in ...", with the jump to the square, the replay and the
----stats, on its Messages screen at its next turn start. The seat gets no sight: what it and every
+---stats, on its Messages screen at its next turn start. A mod's faction counts too, whatever it
+---fights, independents included. The seat gets no sight: what it and every
 ---other player see stays as it is. The game sends the reports only while its Battle reports option
 ---is on (coe5.get("battleReports")), and only while the seat is human. nil or -1 turns it off; a
 ---new or loaded game starts with none. Refused (lua_refused) and false: reason=network_game,
@@ -1052,7 +1117,7 @@ function coe5.mapView() end
 ---"pointless", "aibad"). The game's reasons for drawing a candidate (airare, aialways, the
 ---income checks) don't apply, as they don't to a plan held from an earlier turn. Set from an
 ---AI_TURN observer, the commander's ritual step sees it that same turn. Only inside an AI site, as
----coe5.scrapRitualPlan. Refused (lua_refused) and false: outside them (reason=outside_ai_site), a
+---coe5.aiScrapRitualPlan. Refused (lua_refused) and false: outside them (reason=outside_ai_site), a
 ---commander past the table (bad_commander), one with no living unit (no_unit), one whose player isn't
 ---an AI (not_ai), a commander with a plan already, a spawnbooster's -1 included (has_plan: scrap it
 ---first), and a ritual the commander doesn't know (not_known). Each plan logs ai_plan_set with the
@@ -1060,7 +1125,7 @@ function coe5.mapView() end
 ---@param commander integer 0-9989
 ---@param ritual integer a ritual the commander knows
 ---@return boolean ok true when the plan is set
-function coe5.planRitual(commander, ritual) end
+function coe5.aiPlanRitual(commander, ritual) end
 
 ---The AI's "aibad" test of a ritual for a commander, as its ritual plan choice drops a candidate: the
 ---commander too strong for an aiweakonly ritual, the player's casts at aimaxcast, or an immobile caster off
@@ -1096,11 +1161,12 @@ function coe5.aiItemValue(unit, item) end
 ---@return integer|nil rating nil when refused (lua_refused: no_game, dead_unit, bad_item)
 function coe5.aiItemUseRating(unit, item) end
 
----The square at the same spot on another plane, as a planeshift finds it: the same offset, wrapped to that plane's size and kept off its edges when that plane is smaller. Nil for a square outside every plane.
+---Returns the whole-world coordinates (x, y) of the matching spot on `plane` (0 to 10, must exist), wrapped to that plane's size (kept off edges only when the target plane is narrower or shorter than the starting plane; otherwise can land on an edge). Returns nil if the starting square is outside every plane or the plane doesn't exist. Moves nothing.
 ---@param plane integer a plane 0-10
----@param x integer integer
----@param y integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param x integer starting square's world x
+---@param y integer starting square's world y
+---@return integer|nil targetX matching square's world x; nil if off-plane or refused (lua_refused)
+---@return integer|nil targetY matching square's world y
 function coe5.planeSameSpot(plane, x, y) end
 
 ---Whether two planes count as one place for the game's wanderers and for reforming immortals: the same plane, or both among Elysium, the Sky and Agartha.
@@ -1128,10 +1194,11 @@ function coe5.portalsLinkedTo(plane, otherPlane) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.countPlayerPortals(player, plane, portal) end
 
----The squares of a terrain on a plane, as +minterrains counts them. The terrain comes first here, the plane first in coe5.countTerrainCode.
----@param terrain integer a terrain
+---Counts squares with this exact terrain number, as +minterrains does. Terrains with the same
+---name count separately. For groups, codes or a match by name, use coe5.countTerrainCode(plane, terrain).
+---@param terrain integer one terrain number, 0 to 1999. Groups and -1 are refused (bad_terrain)
 ---@param plane integer a plane 0-10, -1 for any, -2 for Elysium, the Sky and Agartha
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil result number of matching squares, nil when refused (lua_refused)
 function coe5.countTerrainOnPlane(terrain, plane) end
 
 ---The next plane in the order the top bar shows them, as the < and > keys step: direction 1 forward, -1 back.
@@ -1162,12 +1229,12 @@ function coe5.newPortalPair(x1, y1, x2, y2, twoWay) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.revealPortalExits(player, portal) end
 
----Sends a monster up from a plane, as Hades sends its Dispossessed Spirits: on each square that rolls under percent, each of the monster's units, by string, has a chance percent chance to planeshift to Elysium, and the game places as many again where they land.
+---Sends units of `monster` up from `plane` to Elysium (as Hades sends Dispossessed Spirits): each square rolls `percent` (0-100), then each matching unit there rolls `chance` (0-100) to planeshift to Elysium, and one extra copy is created for each unit that rose. Always returns true when it runs, even if no unit rose.
 ---@param plane integer a plane 0-10
----@param percent integer integer
----@param chance integer a percent
----@param monster string a monster by string
----@return boolean|nil result nil when refused (lua_refused)
+---@param percent integer chance (0-100) per square on the plane
+---@param chance integer chance (0-100) per matching unit on a chosen square
+---@param monster string exact monster name (case-sensitive: unknown name refused with bad_monster, but wrong case returns true and rises nothing)
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
 function coe5.planeRiseToElysium(plane, percent, chance, monster) end
 
 ---Moves the map to a plane, as its top bar button does.
@@ -1227,15 +1294,18 @@ function coe5.unitBattleSlowness(unit) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.unitBattleFast(unit) end
 
----Whether a unit can't act: asleep, paralysed, petrified, webbed and the like.
+---Checks for Asleep, Paralyzed, Stunned, Earth gripped, Entangled, Imprisoned in ice,
+---Tree form, Turned into gold, Stuck in net, Petrified or Shackled on the unit itself.
+---Also true off the west edge of the battlefield. Ignores states from items, Insane, Afraid,
+---Confused and Exhausted.
 ---@param unit integer a living unit
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true if incapacitated, nil when refused (lua_refused)
 function coe5.unitIncapacitated(unit) end
 
----A unit's move speed by its move flags: 4 fast, 3 normal, 2 slow.
+---The action points a unit starts a turn with by its move flags: 4 fast, 3 normal, 2 slow. unitApLeft starts from the same numbers and subtracts what was used.
 ---@param unit integer a living unit
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.unitSpeedClass(unit) end
+function coe5.unitApPerTurn(unit) end
 
 ---2 for a unit with flying and float, 1 for flying, 0 for neither.
 ---@param unit integer a living unit
@@ -1264,10 +1334,10 @@ function coe5.unitMindless(unit) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.unitRegenPercent(unit) end
 
----How many afflictions a unit has.
+---Counts a unit's battle afflictions, state bits 20 to 30 only: Lost an eye (two bits), Chest wound, Never healing wound, Battle fright, Feebleminded, Blind, Temporary insanity, Death wish, Debilitating wound, and Festering wound. Excludes Diseased, Cursed, Insane, Horror marked, and mod-declared afflictions.
 ---@param unit integer a living unit
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.unitAfflictionCount(unit) end
+function coe5.unitBattleAfflictionCount(unit) end
 
 ---Whether a unit's attacks hold a spell.
 ---@param unit integer a living unit
@@ -1284,12 +1354,14 @@ function coe5.unitIsUndead(unit) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.unitIsDemon(unit) end
 
----An ability's sum over a unit, its 8 items, blessings and temporary abilities. add 0 takes the larger of the items' and the temporary value, any other number sums them.
+---With `sumSources` 0, take the highest nonzero value among the monster and its eight item slots.
+---If the monster lacks the ability and one item gives -5, start at -5.
+---Add the blessing if blessed. A nonzero temporary value replaces that total if at least as high.
 ---@param unit integer a living unit
 ---@param ability integer|string an ability's word or id
----@param add integer integer
----@return integer|nil result nil when refused (lua_refused)
-function coe5.unitAbilitySum(unit, ability, add) end
+---@param sumSources integer 0 uses the rule above, any other number adds monster, items, blessing and temporary value
+---@return integer|nil result ability value, nil when refused (lua_refused)
+function coe5.unitAbilitySum(unit, ability, sumSources) end
 
 ---Whether a monster has a ranged weapon or a spell attack, as the game decides it: never for a front-rank monster.
 ---At the main menu too.
@@ -1303,7 +1375,7 @@ function coe5.monsterHasRanged(monster) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.monsterNameType(monster) end
 
----The living units following a commander.
+---The living units following a commander; the commander's unit isn't counted.
 ---@param commander integer a commander with a living unit
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.commanderLedCount(commander) end
@@ -1313,87 +1385,106 @@ function coe5.commanderLedCount(commander) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.commanderApLeft(commander) end
 
----Whether a commander may take an order now, as the AI's turn tests it.
+---Checks a human or AI commander before a move, order, ritual or use of a special location.
+---The commander needs at least 1 action point, a square with no battle pending and no Insane
+---state, even from an item. Ignores followers' action points, whose turn it is and the ability an order needs.
 ---@param commander integer a commander with a living unit
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true if the commander meets these conditions, nil when refused (lua_refused)
 function coe5.commanderMayAct(commander) end
 
 ---The largest burnforest value in a commander's army. It burns nothing.
 ---@param commander integer a commander with a living unit
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.armyBurnForest(commander) end
+function coe5.armyMaxBurnForest(commander) end
 
----An ability's total over a commander and the units following it. across 0 gives the largest unit's value, 1 the sum of the units' nonzero values;
----sources 0 takes the larger of each unit's item and temporary values, 1 sums them.
+---An ability's total over a commander and the units following it. sumUnits 0 gives the largest unit's value, 1 the sum of the units' nonzero values;
+---sumSources 0 takes each unit's largest single value (monster, each item, or temporary), 1 sums them all.
 ---@param commander integer a commander with a living unit
 ---@param ability integer|string an ability's word or id
----@param across integer integer
----@param sources integer integer
+---@param sumUnits integer 0 takes the largest unit's value, 1 sums the units' nonzero values
+---@param sumSources integer 0 takes each unit's largest single value (monster, each item, or temporary), 1 sums them all
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.armyAbilityTotal(commander, ability, across, sources) end
+function coe5.armyAbilityTotal(commander, ability, sumUnits, sumSources) end
 
----An item's value of an ability, 0 for none.
+---Reads only the first copy of an ability on the item, like coe5.itemAbilityNth(item, ability, 0).
 ---@param item integer an item
 ---@param ability integer|string an ability's word or id
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil result first value, 0 if absent, nil when refused (lua_refused)
 function coe5.itemAbility(item, ability) end
 
----The value of an item's nth copy of an ability, from 0.
+---Reads one copy of an ability in the order it appears on the item. An item holds up to 20 abilities.
 ---@param item integer an item
 ---@param ability integer|string an ability's word or id
----@param n integer integer
----@return integer|nil result nil when refused (lua_refused)
-function coe5.itemAbilityNth(item, ability, n) end
+---@param index integer 0 for the first copy of this ability, 1 for the second, and so on
+---@return integer|nil result value of that copy, 0 for a missing copy or a zero value, nil when refused (lua_refused)
+function coe5.itemAbilityNth(item, ability, index) end
 
----A player's commanders; a freeOnly other than 0 counts only those following no one.
+---A player's commanders; a nonFollowersOnly other than 0 counts only those following no one.
 ---@param player integer a player slot
----@param freeOnly integer integer
+---@param nonFollowersOnly integer 0 counts all commanders, 1 counts only those following no one
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.countFreeCommanders(player, freeOnly) end
+function coe5.countCommanders(player, nonFollowersOnly) end
 
----Whether a player sees a living unit on a square.
+---Checks living units on the square now. The player's units and all units without stealth
+---count even on an unseen square. To check whether the square is in view, use
+---coe5.get("squareSeen", player, x, y).
+---Other stealthy units count if scried, or if the square is in view and the player has a unit
+---within 1 square with spiritsight or, for weaker stealth, acutesenses.
 ---@param player integer a player slot
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true if any unit counts, nil when refused (lua_refused)
 function coe5.squareHasSeenUnit(player, x, y) end
 
----The battle strength of a team's living units on a square, or everyone's with -1. A fort other than 0 adds 10 per ranged unit and the square's fort bonuses.
+---The battle strength of a team's living units on a square, or everyone's with -1, as battles, wanderers and independents measure it: counts armor and items for every unit, with fort other than 0 adds 10 per ranged unit and fort bonuses, then cuts the sum to 40% when melee units are over 10 times the ranged, 60% over 5 times, or 80% otherwise. AI conquest, routes and strength memory use the squareBattleStrength value instead.
 ---@param player integer a player slot, -1 for any
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param fort integer integer
+---@param fort integer nonzero to add fort and ranged bonuses before the cut
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.squareSideBattleStrength(player, x, y, fort) end
 
 
----What a square costs a commander to enter, 1000 to an action point and 99999 for refused, as a step pays it: Forest Move, Jungle Move and every SQUARE_MOVE_COST wrap included. flag is the game's switch; it passes 0 for a plain route.
+---Cost to enter in thousandths of an action point (1000 for 1 action point).
+---Includes Forest Move, Jungle Move and SQUARE_MOVE_COST wraps.
+---On Hades the cost can include a random discount, so repeated calls can differ and use game rolls.
+---`tunnelMode` matters only on terrain with `apcost` 99, including Cave Wall, Moist Cave Wall,
+---Impassable Mountains and mod terrain. Mode 1 tunnels for 5000 on a straight step only.
+---Mode 0 costs 3000 with passwall, otherwise 99999. Mode -1 gives the cost after entry checks,
+---5000 with tunnel, 3000 with passwall or 1000 with neither.
 ---@param commander integer a commander with a living unit
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param flag integer integer
----@return integer|nil result nil when refused (lua_refused)
-function coe5.squareMoveCost(commander, x, y, flag) end
+---@param tunnelMode integer 1 to tunnel, 0 for no tunnelling, -1 for a step after entry checks
+---@return integer|nil cost entry cost, 99999 if the army can't enter or the commander is stationary, nil when refused (dead_commander, off_map or no_game)
+function coe5.squareMoveCost(commander, x, y, tunnelMode) end
 
----A weapon's range for a unit, its spellrange and rangebonus counted.
+---Extra range in battle cells added to a weapon's base range for a unit (0 for none; total range is `coe5.get("weapon", weapon, "range")` plus this). Sums spellrange (for spell attack types), Wind Guide, rangebonus, and siege wall height bonuses.
 ---@param unit integer a living unit
----@param attackType integer integer
+---@param attackType integer attack row type from monsterAttackType (spell types: 3, 6, 14, 15, 19)
 ---@param weapon integer a weapon
----@return integer|nil result nil when refused (lua_refused)
-function coe5.weaponRangeFor(unit, attackType, weapon) end
+---@return integer|nil bonus extra range in battle cells; nil when refused (lua_refused)
+function coe5.unitWeaponRange(unit, attackType, weapon) end
 
----Whether a square is a loner's first preference, as its wandering steps read it.
+---A loner's first choice when wandering. Any unit can match through `lovesterr`, forest1,
+---swamp1, desert, mountain1, mines1, ancforest1, deadforest1, jungle1, temple1, gates1,
+---south1 (temperature 50 or more), north1 (0 or less), money1 (gold income), coastal
+---(land and water in the 3x3) or nonruin1 (coe5.terrainRuinForm gives a number other than -1).
+---Every unit loves Desert (117). Fire of 50 or more rules out any square, even Desert.
 ---@param unit integer a living unit
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true for a match even without loner, false otherwise, nil when refused (lua_refused)
 function coe5.unitLovesSquare(unit, x, y) end
 
----Whether a square is a loner's second preference.
+---A loner's second choice after coe5.unitLovesSquare. Any unit can match through `likesterr`,
+---forest2, swamp2, desert2, savanna2, mountain2, deadforest2, jungle2, temple2, south2, money2,
+---citadel2, void2, horror (a living enemy that isn't mindless) or aggressive (an enemy army).
+---Fire of 50 or more rules out the square.
 ---@param unit integer a living unit
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true for a match even without loner, false otherwise, nil when refused (lua_refused)
 function coe5.unitLikesSquare(unit, x, y) end
 
 ---Whether a loner refuses a square; a square off the map counts.
@@ -1409,11 +1500,15 @@ function coe5.unitHatesSquare(unit, x, y) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.wandererAt(x, y) end
 
----Moves one unit alone to a square, as the game's teleportloc does.
+---Teleports one unit as `teleportloc` does, ignoring terrain. A commander leaves its followers
+---behind and frees them at once. A teleported follower keeps its commander until the next
+---follower check, which frees it if they're apart.
+---A free square is conquered and sight updated at no action point cost. Against an enemy army,
+---the arriving player's units there spend all their action points. Battles follow the move.
 ---@param unit integer a living unit
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true even if the destination lies on no plane and nothing moves, nil when refused (lua_refused)
 function coe5.teleportUnit(unit, x, y) end
 
 ---Gives a unit experience; a mindless unit gets none.
@@ -1422,25 +1517,24 @@ function coe5.teleportUnit(unit, x, y) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.addUnitXp(unit, xp) end
 
----Takes an item from a unit by its number, emptying the slot that holds it, as the AI hands items on (coe5.takeItem
----takes one by name). -1 when the unit doesn't hold it.
+---Removes one copy of an item from a unit by item number, destroying it from the first equipment slot that holds it (coe5.takeItemByName takes by name). Returns the slot index it was taken from (0 to 7, up to 19 with extra item slots), or -1 if the unit doesn't hold it.
 ---@param unit integer a living unit
----@param item integer an item
----@return integer|nil result nil when refused (lua_refused)
-function coe5.takeItemNumber(unit, item) end
+---@param itemId integer an item's number
+---@return integer|nil slot equipment slot index (0+), or -1 if not held; nil when refused (lua_refused)
+function coe5.takeItemById(unit, itemId) end
 
----Takes Hit Points off a unit with none of the checks and death effects of a hit, as a meteor's aftermath does.
+---Subtracts `damage` Hit Points from a unit (negative heals), skipping armor, immunities, afterlife and second shapes. Keep `unitHp - damage` within -32768 to 32767 (signed 16-bit wrap: an oversized damage like 99999 can wrap positive and heal the unit; pass the unit's `unitHp` to kill safely, or 9999 for no corpse). At 0 Hit Points or less the unit dies and stops being a commander. Always returns true when it runs; read unitHp afterwards to check if it lived.
 ---@param unit integer a living unit
----@param damage integer integer
----@return boolean|nil result nil when refused (lua_refused)
+---@param damage integer Hit Points to subtract (negative heals)
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
 function coe5.subtractUnitHp(unit, damage) end
 
----Makes each living unit a player has on a square hold, and returns how many.
+---Sets the hold flag on each living unit `player` has on (x, y), and returns how many (units already flagged count too). Only independents (slots 24 to 30) and stupid units (human or AI) read the flag: it never stops human orders, AI commanders, or loners (to hold an AI commander, return -999 from its AI step sites). The flag persists across fights and turns; write squareArmyHolds false to clear it on every living unit there.
 ---@param player integer a player slot
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return integer|nil result nil when refused (lua_refused)
-function coe5.squareHold(player, x, y) end
+---@return integer|nil count living units of player on (x, y); nil when refused (lua_refused)
+function coe5.setUnitsToHold(player, x, y) end
 
 ---Spends the action points of a player's units on a square, or everyone's with -1.
 ---@param player integer a player slot, -1 for any
@@ -1449,9 +1543,9 @@ function coe5.squareHold(player, x, y) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.spendAllApAt(player, x, y) end
 
----Uses each item of a commander's unit the AI rates worth using.
+---Uses each held item of a commander's unit that the AI rates 2 or more (coe5.aiItemUseRating), for human commanders too. Returns how many items were used (0 for none).
 ---@param commander integer a commander with a living unit
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil used number of items used; nil when refused (lua_refused)
 function coe5.commanderUseItems(commander) end
 
 ---Kills a unit with 999 damage, twice, as an overrun does, with every death effect. A unit that comes back from death
@@ -1462,37 +1556,40 @@ function coe5.commanderUseItems(commander) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.killUnit(unit) end
 
----Gives a unit an item by string, as the event word newitem does.
+---Gives a unit an item by string, as the event command newitem does (true means the call ran, not that an item was given).
 ---@param unit integer a living unit
----@param item string a string
----@return boolean|nil result nil when refused (lua_refused)
-function coe5.giveItem(unit, item) end
+---@param itemName string an item's name
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
+function coe5.giveItemByName(unit, itemName) end
 
----Takes an item from a unit by string, as the event word removeitem does.
+---Takes an item from a unit by string, as the event command removeitem does (true means the call ran, not that an item was taken).
 ---@param unit integer a living unit
----@param item string a string
----@return boolean|nil result nil when refused (lua_refused)
-function coe5.takeItem(unit, item) end
+---@param itemName string an item's name
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
+function coe5.takeItemByName(unit, itemName) end
 
----At a percent chance gives a unit a random item, as the event words randitem (kind -1) and randmisc (kind 7) do.
+---At `percent` chance (0-100) gives a unit a random item (like event randitem/randmisc, which pass percent 100). Items the unit can't hold aren't kept; soul contracts skip mindless, undead and demon units. Returns true when the call ran, whether or not an item was given (compare unitItem before and after).
 ---@param unit integer a living unit
----@param kind integer the item type, as the manual's Magic Item Types
----@param percent integer integer
----@param level integer integer
----@return boolean|nil result nil when refused (lua_refused)
+---@param kind integer 1 weapon, 3 helm, 4 armor, 5 glove, 6 boots, 7 misc (2 unused), or -1 by the unit's slots
+---@param percent integer chance in percent (0-100) that any item is given
+---@param level integer percent chance (0-100) that a rare item may be picked (0 common only, 100 always allowed)
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
 function coe5.giveRandomItem(unit, kind, percent, level) end
 
----A ritual's first value of an effect, 0 for none, as the AI reads its ai words.
+---Finds the first matching effect on a ritual, as the AI does for commands beginning with `ai`.
+---To read by position instead, use coe5.get("ritualEffect", ritual, n) for the id and
+---coe5.get("ritualEffectValue", ritual, n) for the value, with n from 0 to 19.
 ---@param ritual integer a ritual
----@param ability integer|string an ability's word or id
----@return integer|nil result nil when refused (lua_refused)
+---@param ability integer|string ritual effect command from .c5m or its id (coe5.get("effectName", id) gives the command)
+---@return integer|nil result first value, 0 for a missing effect or a zero value, nil when refused (lua_refused)
 function coe5.ritualEffectFirst(ritual, ability) end
 
----A ritual's first value of an effect, or your default without one.
+---Finds the first matching effect in the same list coe5.get("ritualEffect", ritual, n)
+---reads by position (0 to 19). A value of 0 still counts as a match.
 ---@param ritual integer a ritual
----@param ability integer|string an ability's word or id
----@param default integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param ability integer|string ritual effect command from .c5m or its id (coe5.get("effectName", id) gives the command)
+---@param default integer value to use only if the ritual lacks the effect
+---@return integer|nil result first value or the default if absent, nil when refused (lua_refused)
 function coe5.ritualEffectOr(ritual, ability, default) end
 
 ---Whether the game's check calls a ritual pointless for a commander: the corpses and resources it needs aren't on the caster's square. It leaves out CoE5SE's raise commands, which the AI's check adds (see AI_RITUAL_CANDIDATE).
@@ -1502,11 +1599,11 @@ function coe5.ritualEffectOr(ritual, ability, default) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.ritualPointless(commander, ritual) end
 
----Whether a square the commander's player has seen would take the ritual's terrain.
+---Whether some square the commander's player has seen has the ritual's terrain and passes the whole location check. Does not check ritual costs.
 ---@param commander integer a commander with a living unit
 ---@param ritual integer a ritual
 ---@return boolean|nil result nil when refused (lua_refused)
-function coe5.ritualCastableAnywhere(commander, ritual) end
+function coe5.ritualHasValidSeenLocation(commander, ritual) end
 
 ---A player's blessing value of an ability, 0 for none.
 ---@param player integer a player slot
@@ -1514,9 +1611,10 @@ function coe5.ritualCastableAnywhere(commander, ritual) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.playerBlessingValue(player, ability) end
 
----What a spell attack of a magic path weighs in a unit's strength.
----@param path integer integer
----@return integer|nil result nil when refused (lua_refused)
+---Percentage of a spell's value that counts toward a unit's battle strength.
+---Path 18 gets 50%. Paths 12 to 15, 20, 25, 31 to 34, 55, 58 and 59 get 75%.
+---@param path integer magic path number
+---@return integer|nil result percentage, normally 100 (including mod paths), 0 for a negative path, nil when refused (lua_refused)
 function coe5.magicPathWeight(path) end
 
 
@@ -1526,10 +1624,10 @@ function coe5.magicPathWeight(path) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.unitPathBonus(unit, path) end
 
----The highest level of a unit's spell attacks of a magic path, or of any with -1.
+---The highest spell level among the attack rows on the unit's monster for `path` (0 for none, -1 for any path), without items, magicboost or pathboost (UNIT_PATH_LEVEL and commanderSpellLevel add boosts).
 ---@param unit integer a living unit
----@param path integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param path integer magic path number (-1 any, 0 none, 1-69 in "Magic paths" at the top of coe5.lua, e.g. Pyromancy 3, Hydromancy 4, Storm Magic 5, Geomancy 6, Necromancy 38; 70-469 mod paths)
+---@return integer|nil level highest spell attack level, 0 for none; nil when refused (lua_refused)
 function coe5.unitSpellWeaponLevel(unit, path) end
 
 ---How many spells of a magic path a unit may memorize.
@@ -1544,18 +1642,19 @@ function coe5.memorizeAllowance(unit, path) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.findMemorizedSpell(unit, spell) end
 
----A random spell of a magic path and level, -1 for none. path and level -1 for any; flags are the game's.
----@param path integer integer
----@param level integer integer
----@param flags integer integer
----@return integer|nil result nil when refused (lua_refused)
+---Picks a random spell of a magic path (0 to 69 vanilla, 70 to 469 mod; -1 never matches) and level (1 to 3, or -1 for any) having every bit in `flags`. Returns the spell number (0 or more), or -1 when none matches. Teaches nobody.
+---@param path integer a magic path number (see coe5.lua; -1 always returns -1)
+---@param level integer spell level 1 to 3, or -1 for any
+---@param flags integer sum of required flags (0 for any): 1 burnforest, 2 prioritylearn, 4 slowcast, 8 notsea, 16 heallivingarmy, 32 healhumanarmy, 64 notunderground
+---@return integer|nil spell spell number, or -1 for none; nil when refused (lua_refused)
 function coe5.randomSpell(path, level, flags) end
 
----A random spell a unit doesn't know yet, from up to 1000 draws.
+---Draws spells of the given path and level until it finds one the unit doesn't know.
+---Each draw uses the game's random sequence. A path or level of -1 never matches.
 ---@param unit integer a living unit
----@param path integer integer
----@param level integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param path integer magic path number, 0 or higher
+---@param level integer spell level, 1 or higher
+---@return integer|nil result spell number, -1 for an invalid path or level, no matching spells or 1000 draws of known spells, nil when refused (lua_refused)
 function coe5.randomSpellNotKnown(unit, path, level) end
 
 ---The spells a unit knows of a magic path and level, -1 for any.
@@ -1571,12 +1670,12 @@ function coe5.countKnownSpells(unit, path, level) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.countMemorizedSpells(unit, path) end
 
----The memorized spells of a magic path whose weapon has a type, -1 for any.
+---The memorized spells of a magic path whose weapon has a given damage type (-1 for any path or any type).
 ---@param unit integer a living unit
----@param path integer integer
----@param weaponType integer integer
+---@param path integer a magic path, or -1 for any
+---@param dmgType integer weapon damage type (1 slash to 26 heal, as weaponDmgType), or -1 for any
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.countMemorizedOfType(unit, path, weaponType) end
+function coe5.countMemorizedSpellsByDmgType(unit, path, dmgType) end
 
 ---The spells the game holds of a magic path and level.
 ---@param path integer integer
@@ -1601,14 +1700,17 @@ function coe5.randomMemorizedSpell(unit, path) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.itemCastableSpell(unit) end
 
----Whether the game would call a spell worth casting for a unit now.
----@param unit integer a living unit
+---Checks the target the game would pick for this caster now, without casting or using a random roll.
+---False if no target is in range, the target is immune, already affected or too healthy to heal,
+---or the spell is forbidden here (at sea or underground). Summons pass unless the monster is
+---unique and can't return. Only during a battle or on an open test field.
+---@param unit integer living caster
 ---@param spell integer a spell
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true if worth casting, nil when refused (including no_battle)
 function coe5.spellUseful(unit, spell) end
 
----Whether a monster attack row's type is one of the five spell weapon types.
----@param attackType integer integer
+---Returns true when `attackType` (from monsterAttackType) is one of the five spell attack types: 3 spellweapon, 6 spellweaponbonus, 14 spellweapon50, 15 spellweaponsingle, or 19 spellweapon50s. Returns false for any other number.
+---@param attackType integer attack row type from coe5.get("monsterAttackType", monster, row)
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.isSpellAttack(attackType) end
 
@@ -1617,17 +1719,17 @@ function coe5.isSpellAttack(attackType) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.findSpell(name) end
 
----A ritual by string: the nth of that name, from 0 (selectritual's number), -1 for none.
+---A ritual by string: the first of that name at offset 0, the next at 1 (selectritual's offset), -1 for none.
 ---@param name string a string
----@param n integer integer
+---@param offset integer 0 for the first
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.findRitual(name, n) end
+function coe5.findRitual(name, offset) end
 
----A random ritual of a school and level.
----@param ritpow integer integer
----@param level integer integer
+---A random ritual of a school and level, or 0 when nothing matches.
+---@param ritualSchool integer the ritualSchool number (501 for necro, 1 in the manual's table), or -1 for any school
+---@param level integer a ritual level, or -1 for any level
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.randomRitual(ritpow, level) end
+function coe5.randomRitual(ritualSchool, level) end
 
 ---Whether a commander may learn a ritual by the ritual's requirements.
 ---@param commander integer a commander with a living unit
@@ -1641,16 +1743,16 @@ function coe5.ritualMayLearn(commander, ritual) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.commanderKnowsRitual(commander, ritual) end
 
----Memorizes a spell for a unit, as the game's stats screen does.
+---Writes a spell into a unit's memorized list without checking whether the unit knows it, meets its level, or fits memorizeAllowance (chooseMemorized drops invalid or excess spells later). On Windows returns its list slot (0 to 29) or -1 if all 30 slots are full; on Mac the number has no meaning (check with coe5.findMemorizedSpell on both builds).
 ---@param unit integer a living unit
 ---@param spell integer a spell
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil slot memorized slot 0-29 or -1 if full (Windows only; meaningless on Mac); nil when refused (lua_refused)
 function coe5.memorizeSpell(unit, spell) end
 
----Takes a spell out of a unit's memorized list.
+---Removes a spell from a unit's memorized list (shifting later entries up; the unit still knows the spell). Returns the slot it was removed from (0 to 29), or -1 if it wasn't memorized.
 ---@param unit integer a living unit
 ---@param spell integer a spell
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil slot removed slot 0-29, or -1 if not memorized; nil when refused (lua_refused)
 function coe5.unmemorizeSpell(unit, spell) end
 
 ---Fills a unit's battle spells the way the game picks them.
@@ -1663,11 +1765,11 @@ function coe5.chooseMemorized(unit) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.repickMemorized(unit) end
 
----Teaches a unit a random spell it doesn't know of a magic path and level, then picks its battle spells.
+---Teaches a unit one random spell it doesn't know of a magic path and level (without checking whether it has that path or level), then repicks its memorized spells. Returns the spell number learned, or -1 when none was found (at 60 known spells, nothing is added though a spell number still comes back).
 ---@param unit integer a living unit
----@param path integer integer
----@param level integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param path integer magic path number, or -999 for the monster's first spell path
+---@param level integer spell level 1 to 3, or -999 for a random level from 1 to the unit's path level
+---@return integer|nil spell spell number learned, or -1 for none; nil when refused (lua_refused)
 function coe5.learnRandomSpell(unit, path, level) end
 
 ---Teaches a unit the spells its magic paths start it with.
@@ -1675,32 +1777,31 @@ function coe5.learnRandomSpell(unit, path, level) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.learnStartSpells(unit) end
 
----Puts a ritual in a commander's known list at the first free place.
+---Adds a ritual to the first free slot in a commander's known list without checking duplicates, school or level (check commanderKnowsRitual and ritualMayLearn first). Returns 1 when added, or 0 if all 96 slots are full.
 ---@param commander integer a commander with a living unit
 ---@param ritual integer a ritual
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil added 1 when added, 0 when all 96 slots are full; nil when refused (lua_refused)
 function coe5.commanderLearnRitual(commander, ritual) end
 
----Teaches a commander every free or starting ritual of a school at exactly that level.
+---Teaches a commander the free and starting rituals of a school at that level that it may learn; if that adds no new starting ritual, also teaches one random ritual of that school and level (never nostart) and its nexttoo chain.
 ---@param commander integer a commander with a living unit
----@param ritpow integer integer
----@param level integer integer
+---@param ritualSchool integer the ritualSchool number (501 for necro, 1 in the manual's table)
+---@param level integer the exact ritual level to teach
 ---@return boolean|nil result nil when refused (lua_refused)
-function coe5.learnLevelRituals(commander, ritpow, level) end
+function coe5.learnLevelRituals(commander, ritualSchool, level) end
 
 ---Teaches a commander the rituals its schools start it with, and returns how many.
 ---On Mac true, since its function there counts nothing.
----Named after the game's debug log line "getstartrituals".
 ---@param commander integer a commander with a living unit
 ---@return integer|boolean|nil result nil when refused (lua_refused)
-function coe5.getStartRituals(commander) end
+function coe5.learnStartRituals(commander) end
 
----Ends an active ritual effect by owner, type and square, the game's only way to free one.
----@param owner integer a player slot
----@param type integer the effect's type
+---Ends every active enchantment on (x, y) matching `owner` and `type` (also sent to the host on a LAN client). Returns the record index (0 to 999, for enchantType) of the last enchantment removed, or -1 when none matched.
+---@param owner integer player slot, or -1 for any owner
+---@param type integer enchantType number, below 0 for any type, or -2 for guilds only (31 to 51)
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil index last removed enchantment record (0 to 999), or -1 if none matched; nil when refused (lua_refused)
 function coe5.removeEnchant(owner, type, x, y) end
 
 ---Draws one blessing for a player, as Bolster Devotion draws El's. kind is the game's number (0 El's, 1 the dark
@@ -1713,7 +1814,58 @@ function coe5.removeEnchant(owner, type, x, y) end
 ---@return boolean|nil result true, nil when refused (lua_refused): bad_player, bad_kind, unknown_pool, no_game
 function coe5.giveRandomBlessing(player, kind, show) end
 
----Adds to a player's blessing of an ability, up to cap.
+---Sets a blessing pool's display name, icon, and description, matching blessname, icon, and descr in a pool block.
+---Call at script load only.
+---@param pool string declared pool name, "Blessed", "Dark Blessing", or "Magic Tattoo" (case-insensitive)
+---@param look {blessname: string?, icon: (integer|string)?, descr: string?} icon: vanilla res.trs icon number (0 to 667) or "./file.tga" (or .png)
+---@param class (string|integer)? optional class name or number: sets the pool's display settings for that class alone (like selectblesspool in a class block); omit to set them globally for every class
+---@return boolean|nil set true, or nil when refused (lua_refused): not_at_load, unknown_pool, unknown_class, no_name, name_too_long, text_too_long, bad_icon, icon_not_found, bad_picture, too_many_pictures, bad_value, out_of_memory
+function coe5.setBlessPoolDisplay(pool, look, class) end
+
+---Sets a custom display name, icon, and description for vanilla Blessed on units owned by players of this class,
+---doing the same as coe5.setBlessPoolDisplay("Blessed", look, class) with blessedrename, blessedicon, and blesseddescr keys.
+---Changes display only (leaves any selectblesspool "Blessed" list untouched; players with no class use the global pool).
+---Call at script load only.
+---@param class string class name
+---@param look {blessedrename: string?, blessedicon: (integer|string)?, blesseddescr: string?}
+---@return boolean|nil set true, or nil when refused (lua_refused): not_at_load, unknown_class, no_name, name_too_long, text_too_long, bad_icon, icon_not_found, bad_picture, too_many_pictures, bad_value, out_of_memory
+function coe5.setClassBlessedDisplay(class, look) end
+
+---Marks a monster for a custom blessing pool, or removes the mark when on is false, matching holy "<pool>" in a
+---monster block. Call at script load only.
+---@param monster integer|string monster number or name
+---@param pool string custom pool declared with newblesspool
+---@param on boolean? false removes the mark; defaults to true when omitted
+---@return boolean|nil set true, or nil when refused (lua_refused): not_at_load, unknown_monster, unknown_pool, game_pool, no_name, name_too_long, out_of_memory
+function coe5.setMonsterBlessPool(monster, pool, on) end
+
+---Returns details for a declared blessing pool (including its display settings, whether any monster is marked for it,
+---and its addbless entries). "Magic Tattoo" returns only name, blessname, icon, and descr.
+---@param pool string pool name (case-insensitive)
+---@param class (string|integer)? optional class name or number: returns the pool as players of that class see it (falling back to the global pool); omit for the global pool (returns nil if no such class exists)
+---@return {name: string, blessname: string?, icon: integer?, descr: string?, ownUnits: boolean?, lines: {effect: string, chance: integer, amount: integer, cap: integer}[]?}|nil pool nil if no pool with that name exists
+function coe5.blessPool(pool, class) end
+
+---Returns how much of one bless effect a pool has granted to a player.
+---@param player integer
+---@param pool string pool name (case-insensitive)
+---@param effect string effect as addbless takes it: command name (leadership) or quoted label (Double damage vs undead)
+---@return integer|nil amount 0 if none; nil when refused (lua_refused): bad_player, unknown_pool, unknown_effect
+function coe5.blessPoolAmount(player, pool, effect) end
+
+---Returns the declared names of all custom blessing pools the monster is marked for.
+---@param monster integer|string monster number or name
+---@return string[] pools
+function coe5.monsterBlessPools(monster) end
+
+---Returns the custom display name, icon, and description set for vanilla Blessed on a class (each field present only
+---when set).
+---@param class string class name
+---@return {blessedrename: string?, blessedicon: integer?, blesseddescr: string?}|nil look nil if no class has that name
+function coe5.classBlessedDisplay(class) end
+
+---Adds to a player's blessing of an ability, up to cap. An ability that points at another monster (lookslike, growoffs, spawnoffs,
+---firstshape, secondshape, split, landshape, watershape or a plane shape word) is refused, bad_ability.
 ---@param player integer a player slot
 ---@param ability integer|string an ability's word or id
 ---@param add integer integer
@@ -1749,10 +1901,10 @@ function coe5.squareIncome(player, x, y, resource) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.squareGoldIncome(player, x, y) end
 
----The lifeforce a draining square gives.
+---The monthly Lifeforce a draining square yields, in hundredths (100 is 1 Lifeforce; 0 if the terrain isn't draining). Does not check owner or Lifeforce gathering.
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil hundredths Lifeforce income in hundredths; nil when refused (lua_refused)
 function coe5.squareLifeforce(x, y) end
 
 ---A player's trade bonus in percent, their team's trade enchantments counted.
@@ -1760,18 +1912,31 @@ function coe5.squareLifeforce(x, y) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.tradeBonusPercent(player) end
 
----1 and the terrain shown when another player's illusion covers a square for this player, else 0.
+---1 and the terrain shown when an illusion fools this player on a square, else 0 (also 0 if the player cast it, owns the square or sees through it).
 ---@param player integer a player slot
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil active 1 when an illusion fools this player, 0 otherwise; nil when refused (lua_refused)
+---@return integer|nil terrain the terrain shown when active is 1
 function coe5.illusionTerrain(player, x, y) end
 
----Turns a square's terrain into its ruined form.
----@param player integer a player slot
+---Ruins the square as `destroyterr`, a burned-out fire, `reformdestroy` or the map editor would.
+---The first matching rule wins. A terrain with `destroyto` changes to the terrain it names.
+---Ancient Forest, Ancient Troll Forest and groves become Shadow Wood. Lakes and Frozen Lakes
+---become Swamp. Kelp Forest becomes Shallow Sea.
+---Other jungles become Destroyed Jungle. Other forests, including mod terrain with `forest`,
+---become Dead Forest.
+---Shallow Sea stays unchanged. Next the ground determines Savanna, Desert, Sea or Deep Sea.
+---Otherwise a waste within 1 square, diagonals included, spreads here even onto Plain.
+---Check for Frozen Waste first, then Ash Field, then Infernal Waste.
+---Remaining squares become Rock Ground underground or Plain elsewhere, even a Farm or Dead Forest.
+---On the ground of a mod's terrain (its `terrainground`), all of these from the ground's Savanna on become
+---that terrain instead, unless it is a forest or a building, or is the ruined terrain itself.
+---For the ruins left by `makeruin`, use coe5.terrainRuinForm.
+---@param player integer player slot, used only on a LAN client. Doesn't set the owner
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true even if unchanged (check squareTerrain), nil when refused (lua_refused)
 function coe5.ruinSquare(player, x, y) end
 
 ---Digs out a Cave Wall or Moist Cave Wall, and returns 1 when it dug.
@@ -1782,62 +1947,72 @@ function coe5.ruinSquare(player, x, y) end
 ---@return integer|boolean|nil result nil when refused (lua_refused)
 function coe5.digTunnelSquare(player, x, y) end
 
----Changes a square to terrain to when it is from or from2, -1 for any, as the event word alterterrain does.
----@param player integer a player slot
+---Changes a square to terrain `to` when it currently holds `from` (-1 matches any terrain) or `from2` (a second terrain; -1 matches nothing). Returns 1 when changed (also if `to` is past terrainLastIndex, which changes nothing), or 0 when neither matched or a LAN host refused.
+---@param player integer a player slot (matters only on a LAN client; doesn't set owner)
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param from integer integer
----@param from2 integer integer
----@param to integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param from integer terrain to match, or -1 for any
+---@param from2 integer second terrain to match (-1 matches nothing)
+---@param to integer replacement terrain (0 to terrainLastIndex)
+---@return integer|nil result 1 when changed, 0 when unchanged; nil when refused (lua_refused)
 function coe5.alterTerrain(player, x, y, from, from2, to) end
 
----Turns a Gateway into a Destroyed Gateway. With alsoClearLinked other than 0, the squares sharing its portal go too.
----@param player integer a player slot
+---Turns a Gateway terrain into Destroyed Gateway and clears its portal number (other terrains keep their terrain and only lose their portal number; costs no AP). With alsoClearLinked nonzero, also clears every square sharing that portal number (either sign). Returns 1 when a terrain or portal changed, 0 when there was nothing to do.
+---@param player integer a player slot (matters only on a LAN client)
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param alsoClearLinked integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param alsoClearLinked integer 0 this square only, nonzero also clears linked squares
+---@return integer|nil result 1 when changed, 0 when nothing to do; nil when refused (lua_refused)
 function coe5.destroyGateway(player, x, y, alsoClearLinked) end
 
----The Baron's conscription for a player, as the first month of Summer runs it.
+---Gives any class the Baron's conscription from the first month of Summer, including the report.
+---Each vassal commander gets 2 Spearmen, 2 Archers and 1 Knight as followers.
+---If the player or a teammate holds the home citadel, troops also gather there from the player's land.
+---Count Motte and Bailey, Market Village and Village as towns, minus one town per vassal.
+---Each town and hamlet gives 1 Knight, each town and farm 2 Spearmen. If all three counts are
+---zero, no troops gather at home. Otherwise Enchanted Forests give a Phantasmal Knight each,
+---Ancient Forests a Unicorn Knight, Tent Villages a Wolf Tribe Bowman, Hoburg Villages 2 Hoburg
+---Soldiers and Lion, Hyena, Spider and Serpent Tribe Villages 2 warriors each.
 ---@param player integer a player slot
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true even if no troops join, nil when refused (lua_refused)
 function coe5.conscription(player) end
 
----A Voice of El player's chance of free units by the seals broken.
+---Rolls for and spawns a Voice of El player's free units from broken seals (does nothing unless the player is Voice of El and at least one seal is broken; chance is 21% + 10% per Divine Favor level). Always returns true when it runs, even if nobody arrives.
 ---@param player integer a player slot
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
 function coe5.voiceOfElFreeUnits(player) end
 
----Calls the Inquisition's army for a player.
----@param player integer a player slot
----@return boolean|nil result nil when refused (lua_refused)
+---Calls a High Inquisitor and army for any class, without checking ceremonies, cost or limits.
+---They appear at the player's home citadel if the player holds it. Otherwise the game picks
+---random land the player has seen in Elysium, free of other players' armies and unowned
+---or owned by the player or the Independents. All players get the news.
+---@param player integer any player slot
+---@return boolean|nil result true when the call runs, nil when refused (lua_refused)
 function coe5.inquisitionSpawn(player) end
 
 ---Makes the game count every player's income again the next time it is read.
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.resetIncomeCaches() end
 
----Marks each portal active or not, as the game does when a portal opens or closes.
----@return integer|nil result nil when refused (lua_refused)
+---Updates Gateway terrains right away (the game only runs this once a month at FIX_PORTALS): turns a lone Gateway into Inactive Gateway, and a partnered Inactive Gateway into Gateway. Returns the total count of squares with squarePortal > 0 (not how many changed).
+---@return integer|nil count squares with squarePortal > 0; nil when refused (lua_refused)
 function coe5.fixPortals() end
 
----Teleports a unit to a random square of a terrain code, as the game's random teleports do; followers other than 0 brings them along. False when 500,000 draws found none.
----On Mac true, since its function there returns nothing.
+---Teleports a unit to a random square matching a terrain code (0-1999 terrain, -1 any across all planes, -2 to -120 Negative Terrain Numbers like -98 Elysium, -1000 to -1499 mod groups, 8500-11999 negated; see Game words and numbers in coe5.lua; Cave Walls excluded). Returns true when teleported, false if 500,000 tries found none (on Mac always returns true; compare unitX/unitY).
 ---@param unit integer a living unit
----@param terrain integer integer
----@param followers integer integer
----@return boolean|nil result nil when refused (lua_refused)
+---@param terrain integer terrain code (refused with bad_terrain if invalid)
+---@param followers integer 0 unit alone, nonzero also brings a commander's followers on its square
+---@return boolean|nil result true if teleported (always true on Mac), false if none found; nil when refused (lua_refused)
 function coe5.randomTeleport(unit, terrain, followers) end
 
----Horrors come for the units marked by them, at a chance the game multiplies by ten for the most marked.
----@param chance integer integer
----@return boolean|nil result nil when refused (lua_refused)
+---Rolls `chance` percent (0 to 100) for every living Horror-marked unit (skipping player 26) to spawn Horrors (player 26) on its square. A strongly marked unit or voidret terrain raises the chance for that unit and for later units in unit order. Always returns true when it runs, even if no Horrors spawn.
+---@param chance integer percent chance (0 to 100) per marked unit
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
 function coe5.popHorrors(chance) end
 
----Frees every follower whose commander can't lead it.
----@return boolean|nil result nil when refused (lua_refused)
+---Checks all commanders. Frees a follower if the follower or commander is dead, if they stand on
+---different squares or if they belong to different players. Leadership doesn't matter.
+---@return boolean|nil result true even if no followers are freed, nil when refused (lua_refused)
 function coe5.removeBadFollowers() end
 
 ---Sends every human player a World News line, as the game's events do.
@@ -1845,29 +2020,29 @@ function coe5.removeBadFollowers() end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.worldNews(text) end
 
----Switches a player's auto recruit of a monster on a square on or off.
+---Toggles a player's auto-recruit of a monster on a square on or off. Returns 1 if now on, 0 if now off, or -1 if all 64 of the player's auto-recruit slots are full.
 ---@param player integer a player slot
 ---@param x integer a square's x
 ---@param y integer a square's y
 ---@param monster integer a monster
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil state 1 now on, 0 now off, -1 slots full; nil when refused (lua_refused)
 function coe5.toggleAutoRecruit(player, x, y, monster) end
 
 ---The living units of a monster on a square, by string ("" for any), owned by fromOwner (-1 for any) become slot 27's, Hades', and the call returns how many.
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param monster string a string
+---@param monsterName string a monster's name, or "" for any
 ---@param fromOwner integer integer
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.unitsTurnToHades(x, y, monster, fromOwner) end
+function coe5.unitsTurnToHades(x, y, monsterName, fromOwner) end
 
 ---Moves every active ritual effect on a square to another, as the game does when squares swap, and returns how many.
----@param x1 integer a square's x
----@param y1 integer a square's y
----@param x2 integer a square's x
----@param y2 integer a square's y
+---@param fromX integer the x it moves from
+---@param fromY integer the y it moves from
+---@param toX integer the x it moves to
+---@param toY integer the y it moves to
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.moveEnchants(x1, y1, x2, y2) end
+function coe5.moveEnchants(fromX, fromY, toX, toY) end
 
 ---Swaps the units on two squares; the squares stay as they are.
 ---On Mac true, since its function there returns nothing.
@@ -1876,22 +2051,23 @@ function coe5.moveEnchants(x1, y1, x2, y2) end
 ---@param x2 integer a square's x
 ---@param y2 integer a square's y
 ---@return integer|boolean|nil result nil when refused (lua_refused)
-function coe5.swapLocations(x1, y1, x2, y2) end
+function coe5.swapSquareUnits(x1, y1, x2, y2) end
 
----Moves a square's gems to another square, which leaves the first with none.
----@param x1 integer a square's x
----@param y1 integer a square's y
----@param x2 integer a square's x
----@param y2 integer a square's y
----@return boolean|nil result nil when refused (lua_refused)
-function coe5.moveGems(x1, y1, x2, y2) end
+---Replaces all gems on the destination square with the source's gems, then clears the source.
+---Moving a square's gems to the same square loses them all.
+---@param fromX integer the x it moves from
+---@param fromY integer the y it moves from
+---@param toX integer the x it moves to
+---@param toY integer the y it moves to
+---@return boolean|nil result true when the call runs, nil when refused (lua_refused)
+function coe5.moveGems(fromX, fromY, toX, toY) end
 
 ---Whether a player has a living commander; the game removes a player without one.
 ---@param player integer a player slot
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.playerHasCommander(player) end
 
----Whether a player still owns their home citadel.
+---Whether a player holds its home citadel, or owns any square that is a citadel for it on Elysium, the Sky or Agartha (on any plane for a class with otherplanar); the game removes a player without one.
 ---@param player integer a player slot
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.playerHasCitadel(player) end
@@ -1909,12 +2085,18 @@ function coe5.playerClassAbility(player, ability) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.canOwnSquare(player, x, y) end
 
----What world generation scores a square as a player's start, by their class's likesnorth, likessouth and likescoast, then a second number the score's sum keeps.
----@param player integer a player slot
----@param x integer a square's x
----@param y integer a square's y
----@return integer|nil result nil when refused (lua_refused)
-function coe5.startPlacementScore(player, x, y) end
+---Scores all chosen starts together. Call in a wrap or after handler for GEN_PICK_TEAM_STARTS,
+---GEN_SPREAD_TEAM_STARTS or GEN_SWAP_TEAM_STARTS. For one player and square use coe5.startLikesFilter.
+---The score starts at 1000. Add 10000 per square between the closest starts and 5000 per
+---step of likesnorth, likessouth or likescoast satisfied.
+---Only a score above `scoreToBeat` triggers a route check from every start to (routeToX, routeToY).
+---A failed route check sets both results to 0. Lower or tied scores come back unchecked.
+---@param scoreToBeat integer any integer. Use a low value such as -1 to check every set
+---@param routeToX integer destination square's x
+---@param routeToY integer destination square's y
+---@return integer|nil score score for the set after any route check, nil when refused (lua_refused)
+---@return integer|nil minDistanceSquared smallest squared distance between starts, 0 on a failed route check, 999999 with fewer than two starts
+function coe5.startPositionsScore(scoreToBeat, routeToX, routeToY) end
 
 ---Whether a square passes a player's likesnorth, likessouth and likescoast when world generation picks their start.
 ---@param player integer a player slot
@@ -1923,11 +2105,11 @@ function coe5.startPlacementScore(player, x, y) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.startLikesFilter(player, x, y) end
 
----A player's income of a resource: gold, iron, or the rest summed by square.
+---A player's monthly income of a resource in whole units, before AI difficulty bonuses (equals playerIncome for humans). Returns 0 for special resources the player doesn't gather or for resource numbers outside 0 to 13.
 ---@param player integer a player slot
----@param resource integer integer
----@return integer|nil result nil when refused (lua_refused)
-function coe5.playerIncomeByType(player, resource) end
+---@param resource integer 0 Gold, 1 Iron, 2 Herbs, 3 Fungus, 4 Sacrifices, 5 Hand of Glory, 6 Enchanted Weed, 7 Rubies, 8 Sapphires, 9 Diamonds, 10 Emeralds, 11 Trade, 12 Relics, 13 Lifeforce
+---@return integer|nil income whole units per month; nil when refused (lua_refused)
+function coe5.playerIncomeBeforeAiBonus(player, resource) end
 
 ---A player's ironbonus in percent.
 ---@param player integer a player slot
@@ -1947,18 +2129,19 @@ function coe5.goldBonusPercent(player) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.squareTeamAbilitySum(player, x, y, ability) end
 
----An ability over the units with Hit Points on a square, a player's or, with -1, everyone's.
+---The highest total of an ability any single living unit on (x, y) has (monster plus items, owner's blessing, and temporary ability; 0 if none), among `player`'s units only (not teammates), or everyone's with -1. coe5.squareTeamAbilitySum sums over the whole team.
+---`ability` takes a number (0 to 1501; out of range returns nil) or a lowercase .c5m ability word: numbered abilities (e.g. farsight, mastery, leadership, awe, trample, fear, mr, str) plus specific flagless words (maptele, gather*, seegems, terrstealthinv, troll, stonebeing, twistfate, noeyes, ainofollower, autoastrology). Flag words (stealth, flying, undead, spiritsight, etc.), plain fields (hp, armor), and unknown words raise a Lua error instead of returning nil; use unitTraitFlags / unitMoveFlags or monster fields for flags (there is no "scouting" ability: use farsight for map vision and stealth for hiding).
 ---@param player integer a player slot, -1 for any
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param ability integer|string an ability's word or id
----@return integer|nil result nil when refused (lua_refused)
-function coe5.squareUnitsAbility(player, x, y, ability) end
+---@param ability integer|string ability number (0-1501) or lowercase .c5m ability word (unknown or flag words raise a Lua error)
+---@return integer|nil result highest single-unit total, 0 for none; nil when refused (lua_refused)
+function coe5.squarePlayerMaxAbility(player, x, y, ability) end
 
----The troll forest's spawns on a square, as the game's Troll Forest does.
+---Runs the monthly troll forest step on (x, y) (see TROLL_FOREST_SPAWN for spawns): does nothing on squares that aren't Troll Forest or Ancient Troll Forest; if owned by someone without fungus gathering (or unowned), spawns nothing and has a 10% chance to revert to Forest or Ancient Forest. Always returns true when it runs, even if nothing happens.
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
 function coe5.trollForestSpawn(x, y) end
 
 ---Whether a square is Sky, as the game's routes count Sky squares.
@@ -1971,11 +2154,12 @@ function coe5.squareIsSky(x, y) end
 ---@param x integer a square's x
 ---@param y integer a square's y
 ---@return boolean|nil result nil when refused (lua_refused)
-function coe5.terrainBurnableAt(x, y) end
+function coe5.squareCanBurn(x, y) end
 
----The terrain a terrain ruins into, -1 for none.
+---The ruin that `makeruin` and world generation would put here. A Farm becomes House Ruins.
+---`nonruin1` looks for terrain with a ruin form. This ignores `destroyto`, unlike coe5.ruinSquare.
 ---@param terrain integer a terrain
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil result ruin terrain number, -1 for no ruin form (as for forests), nil when refused (lua_refused)
 function coe5.terrainRuinForm(terrain) end
 
 ---Whether a square counts as south, as south1 and south2 test it.
@@ -2002,11 +2186,13 @@ function coe5.countWaterNear(x, y) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.countLandNear(x, y) end
 
----The ground a battle on a square uses where no battle map cell sets one.
+---Ground for battle cells without a ground set. Normally coe5.get("squareGround", x, y).
+---Ports, bridges and fords use the most common ground in the 3x3, ignoring water.
+---Snowy bridges and fords use snow (10).
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return integer|nil result nil when refused (lua_refused)
-function coe5.squareDefaultGround(x, y) end
+---@return integer|nil result squareGround number (0 to 28), 23 (void) if no ground, nil when refused (lua_refused)
+function coe5.battleDefaultGround(x, y) end
 
 ---Whether a square is coast, as likescoast tests it.
 ---@param x integer a square's x
@@ -2029,13 +2215,16 @@ function coe5.squareEffectiveTemperature(x, y) end
 ---@return integer|boolean|nil result nil when refused (lua_refused)
 function coe5.swapSquares(x1, y1, x2, y2) end
 
----Moves every living unit on a square to another.
----@param x1 integer a square's x
----@param y1 integer a square's y
----@param x2 integer a square's x
----@param y2 integer a square's y
----@return boolean|nil result nil when refused (lua_refused)
-function coe5.teleportSquare(x1, y1, x2, y2) end
+---Teleports every living unit on the first square, for all players. Followers keep their commanders.
+---The army owner on the first square counts as arriving. As with coe5.teleportUnit, terrain
+---doesn't matter. A free square is conquered at no cost and sight updates. Against an enemy army,
+---the arriving player's units there spend all their action points. Battles follow the move.
+---@param fromX integer the x it moves from
+---@param fromY integer the y it moves from
+---@param toX integer the x it moves to
+---@param toY integer the y it moves to
+---@return boolean|nil result true even if nothing moves, nil when refused (lua_refused)
+function coe5.teleportSquareUnits(fromX, fromY, toX, toY) end
 
 ---Whether a unit may stand on land, as the drown check tests it.
 ---@param unit integer a living unit
@@ -2069,53 +2258,80 @@ function coe5.unitPrimable(unit) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.removeUnitTempAbility(unit, ability) end
 
----Frees the followers of a commander whose unit is dead.
+---Frees followers of a living `commander` that are dead, on another square, or belong to another player (followers standing with it stay). Refuses a dead commander with `dead_commander`: to free followers of dead commanders, call coe5.removeBadFollowers() instead. Always returns true when it runs.
 ---@param commander integer a commander with a living unit
----@return boolean|nil result nil when refused (lua_refused)
-function coe5.checkFollowerLinks(commander) end
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
+function coe5.releaseInvalidFollowers(commander) end
 
----A commander burns the forest on its square, as the map's order does.
+---Orders a forest fire for 1 action point. Requires coe5.commanderMayAct and coe5.armyMaxBurnForest
+---above 0. A commander or follower with `burnforest` or a spell that can burn forests qualifies.
+---The terrain must be flammable, free of snow and not already burning.
+---Check for a drop of 1 in coe5.commanderApLeft.
 ---@param commander integer a commander with a living unit
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true even if no fire starts, nil when refused (lua_refused)
 function coe5.orderBurnForest(commander) end
 
----A commander chops the forest on its square, as the map's order does.
+---Orders this commander to chop if coe5.commanderMayAct passes. The game checks `chopforest`
+---on the army of coe5.get("selectedCommander"), even if you pass a different commander.
+---With no commander selected on the map, nothing happens.
+---Requires flammable terrain, Dead Forest, Shadow Wood or Kelp Forest. Multiply the terrain's
+---action point cost by chopforest. For values of 10 or more pay just the terrain cost.
 ---@param commander integer a commander with a living unit
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true even if nothing is cut, nil when refused (lua_refused)
 function coe5.orderChopForest(commander) end
 
----A commander hunts slaves on its square, as the map's order does.
+---Requires coe5.commanderMayAct, enough people on the square and `slavehunt` on the commander
+---(items and blessings count, followers don't). One open-ended die with as many sides as
+---slavehunt gives the number of Slaves. Costs 3 action points and can leave the commander below 0.
 ---@param commander integer a commander with a living unit
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true even if no Slaves join, nil when refused (lua_refused)
 function coe5.orderSlaveHunt(commander) end
 
----A commander eats the village on its square, as the map's order does.
+---Requires coe5.commanderMayAct, `eatvillage` on the commander and a village or other small
+---settlement. The map order requires 10 insanity, but this call works below 10.
+---Ruins or shrinks the settlement and resets insanity to 0. Costs 4 action points minus
+---eatvillage, at least 1.
+---On a LAN host it is refused (lan_host) while the game would show the player a message box about it.
 ---@param commander integer a commander with a living unit
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true even if nothing is eaten, nil when refused (lua_refused)
 function coe5.orderEatVillage(commander) end
 
----A commander uses the special site on a square, as a human's commander does.
+---Uses the location at (x, y) if coe5.commanderMayAct passes. The commander can stand elsewhere.
+---Stonehenge, Ship Stones, Temple Pyramid, Nexus and other `useable` terrain toggle for 1 action point.
+---Sealed Chamber and Floating Cube cost 1 each. The chamber opens. The cube becomes a Crater
+---and leaves the commander Horror-marked.
+---Oven of Sins uses 1 action point and 5 Sinners on the square to summon a random demon.
+---Palace of Dreams costs 1 action point and requires a commander ability with no .c5m command.
+---Without it a human player still pays and gets a refusal message. An AI player pays nothing.
+---Half-buried Sinners costs 3 for 1 or 2 Sinners, with a 10% chance of using up the location.
+---Colossus comes to life for a full turn's action points. Crystal Globe and Mirror Pool cost
+---the same to show a random place at the risk of insanity.
+---On a LAN host it is refused (lan_host) for a human player's commander wherever the game would show
+---a message box: everywhere but Crystal Globe, Mirror Pool, Half-buried Sinners and an Oven of Sins
+---with its 5 Sinners, and there too if coe5.commanderMayAct fails.
 ---@param x integer a square's x
 ---@param y integer a square's y
 ---@param commander integer a commander with a living unit
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true even if the location does nothing, nil when refused (lua_refused)
 function coe5.useSpecialLocation(x, y, commander) end
 
----Whether an army the AI fears stands within 3 squares of a square.
+---Looks through fog for enemy armies within 3 squares of (x, y), excluding teammates and slots
+---24 and up. For each army the AI uses the battle strength it remembers for all units on
+---the enemy army's square.
 ---@param player integer a player slot
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param strength integer integer
----@return boolean|nil result nil when refused (lua_refused)
-function coe5.aiThreatNear(player, x, y, strength) end
+---@param movingArmyStrength integer the moving army's battle strength
+---@return boolean|nil result true if any such strength exceeds 1.5 times movingArmyStrength, nil when refused (lua_refused)
+function coe5.aiThreatNear(player, x, y, movingArmyStrength) end
 
----How many other commanders of a team head for a square's surroundings.
----@param player integer a player slot
+---How many living commanders of `player` and its teammates, excluding `commander`, have their AI target (commanderAiTargetX, commanderAiTargetY) within `range` squares (square box: 0 same square, 1 the 3x3 around it).
+---@param player integer a player slot (counts that player and teammates)
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param commander integer a commander with a living unit
----@param range integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param commander integer commander with a living unit to exclude (must be valid and living; -1 is refused, no "exclude none" value)
+---@param range integer radius in squares (square box)
+---@return integer|nil count matching commanders; nil when refused (lua_refused)
 function coe5.aiCountAllyTargetsNear(player, x, y, commander, range) end
 
 ---Refreshes what an AI player remembers of each seen square's battle strength.
@@ -2124,24 +2340,26 @@ function coe5.aiCountAllyTargetsNear(player, x, y, commander, range) end
 function coe5.aiUpdateBattleStrengthMemory(player) end
 
 
----Makes n of a player's units on a square guards, which never leave it.
+---Makes count of a player's units on a square guards, which never leave it.
 ---@param player integer a player slot
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param n integer integer
+---@param count integer how many units
 ---@return boolean|nil result nil when refused (lua_refused)
-function coe5.aiMakeGuardsAt(player, x, y, n) end
+function coe5.aiMakeGuardsAt(player, x, y, count) end
 
 ---Leaves one guard on each seen square the AI player holds with an army, as its turn does after its moves.
 ---@param player integer a player slot
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.aiMakeDefenders(player) end
 
----The commanders, melee units and ranged units of a player on a square, as the AI's recruiting counts them.
+---The commanders, melee units and ranged units of a player on a square, as AI recruiting counts them (guards, sailors and spawnboosters are left out). Each commander is also counted as melee or ranged, so melee + ranged is already everyone.
 ---@param player integer a player slot
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil commanders nil when refused (lua_refused)
+---@return integer|nil melee melee units, commanders included
+---@return integer|nil ranged ranged units, commanders included
 function coe5.aiCountTroops(player, x, y) end
 
 ---Whether a unit stays put for the AI: a guard, or an aihold unit on a fort.
@@ -2149,24 +2367,26 @@ function coe5.aiCountTroops(player, x, y) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.aiUnitStays(unit) end
 
----The nearest square matching a terrain code over the whole map, as the AI looks for a ritual's terrain: 1 and its x and y.
----@param terrain integer integer
+---The nearest square matching a terrain code across every plane, skipping the world's outermost rows and columns (only squares seen by player when player is 0 or above, though (x, y) itself still counts if unseen; every square with -1): distance in squares (the larger of the x and y coordinate steps; 0 when (x, y) matches, 9999 for none with x and y -1), then its x and y. Because it searches every plane, compare squarePlane when the plane matters.
+---@param terrain integer terrain code (0-1999 terrain, -1 any, -2 to -120 groups, -1000 to -1499 mod groups, 8500-11999 negated; see coe5.lua; refused with bad_terrain if invalid)
 ---@param x integer a square's x
 ---@param y integer a square's y
 ---@param player integer a player slot, -1 for any
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil distance coordinate distance in squares (0 at (x, y), 9999 for none); nil when refused (lua_refused)
+---@return integer|nil targetX nearest square's x (may be on another plane), -1 for none
+---@return integer|nil targetY nearest square's y, -1 for none
 function coe5.aiNearestTerrain(terrain, x, y, player) end
 
----A player's commander with the most of an ability.
+---The living commander of `player` (human or AI, across all planes) with the highest total of `ability` (monster plus items, blessing, and temporary ability): lowest commander number on a tie, -1 if none is above 0. Returns a commander number, not a unit number (use commanderUnit for the unit). `ability` follows coe5.squarePlayerMaxAbility's rules (unknown or flag words raise a Lua error; numbers outside 0 to 1501 return nil).
 ---@param player integer a player slot
----@param ability integer|string an ability's word or id
----@return integer|nil result nil when refused (lua_refused)
-function coe5.aiRitualMaster(player, ability) end
+---@param ability integer|string ability number (0-1501) or lowercase .c5m ability word (unknown or flag words raise a Lua error)
+---@return integer|nil commander commander number (not unit number), -1 for none; nil when refused (lua_refused)
+function coe5.bestCommanderForAbility(player, ability) end
 
 ---The ship capacity a commander's army has left.
 ---@param commander integer a commander with a living unit
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.aiCommanderBoatPlaces(commander) end
+function coe5.aiCommanderShipCapacityLeft(commander) end
 
 ---Drops one follower from a commander's ship crew, true when it did.
 ---@param commander integer a commander with a living unit
@@ -2176,7 +2396,7 @@ function coe5.aiShipDropCrew(commander) end
 ---Links one free ship on a commander's square, true when it did.
 ---@param commander integer a commander with a living unit
 ---@return boolean|nil result nil when refused (lua_refused)
-function coe5.aiShipTakeBoat(commander) end
+function coe5.aiTakeShip(commander) end
 
 ---Links one free sailor on a commander's square, true when it did.
 ---@param commander integer a commander with a living unit
@@ -2186,12 +2406,13 @@ function coe5.aiShipTakeCrew(commander) end
 ---The ship capacity of a commander and its followers.
 ---@param commander integer a commander with a living unit
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.aiGroupBoatTotal(commander) end
+function coe5.aiArmyShipCapacity(commander) end
 
----The ship capacity on a player's ports, then their ships.
+---Free ship capacity and ship count across the citadel ports the player owns that hold an army.
 ---@param player integer a player slot
----@return integer|nil result nil when refused (lua_refused)
-function coe5.aiPortsBoatTotals(player) end
+---@return integer|nil freePlaces free carrying places; nil when refused (lua_refused)
+---@return integer|nil ships how many ships
+function coe5.aiPortShipTotals(player) end
 
 ---A player's ships on a square.
 ---@param player integer a player slot
@@ -2200,17 +2421,19 @@ function coe5.aiPortsBoatTotals(player) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.aiShipsAt(player, x, y) end
 
----A player's commanders planning a ritual, by the ritual's name.
+---A player's commanders planning a ritual. Takes a ritual's number and compares by name, so two rituals sharing a name count together.
 ---@param player integer a player slot
 ---@param ritual integer a ritual
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.aiCountPlanners(player, ritual) end
 
----What a square scores for a commander's planned ritual.
+---Bonus the AI adds to a destination with the terrain a planned ritual requires.
+---If the commander can pay, the bonus is 250 times the higher of the ritual's level and
+---`levelup`. Otherwise it's 5.
 ---@param commander integer a commander with a living unit
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil result bonus, 0 if no ritual is planned, it needs no terrain or the terrain is wrong, nil when refused (lua_refused)
 function coe5.aiPlanSquareBonus(commander, x, y) end
 
 ---Hands each item on a square to the player's unit there that values it most.
@@ -2220,43 +2443,60 @@ function coe5.aiPlanSquareBonus(commander, x, y) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.aiRedistributeItems(player, x, y) end
 
----The AI's ship handling for one commander.
+---If `commander` stands on a port with enough free ships and crew for its army, makes it a captain and links those ships and crew into its army (works for human commanders too; does nothing off a port). Returns 1 if the commander is on a port and is now (or already was) a captain, 0 otherwise (always 0 off a port, even for a captain at sea).
 ---@param commander integer a commander with a living unit
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil captain 1 if on a port and now or already a captain, 0 otherwise (0 off a port); nil when refused (lua_refused)
 function coe5.aiShips(commander) end
 
----The AI's conquest step for a commander: the best score, -999 for none, then its square.
----Windows only for now.
+-- The five AI move-choice steps below (aiRallyStep, aiFriendlyMoveStep, aiConquerStep, aiExploreStep,
+-- aiFarExploreStep) are read-only and callable any time in a game for any commander (human or AI). Each
+-- takes `strength` (army battle strength, as commanderBattleStrength) and returns (score, x, y) on one
+-- shared score scale, with x = -1 and y = -1 when nothing was found. The AI checks them in that order
+-- (explore only below score 50, far explore only below 10). Conquer, explore and far explore draw random
+-- numbers, so repeated calls can differ.
+
+---Chooses the best seen non-allied square to attack or take for a commander (read-only, callable any time for any commander; draws random numbers). Returns score, x, y, or -999, -1, -1 when none is worth it.
+---Windows only (nil on Mac).
 ---@param commander integer a commander with a living unit
----@param strength integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param strength integer army battle strength to test with (commanderBattleStrength)
+---@return integer|nil score best score, -999 for none; nil when refused (lua_refused)
+---@return integer|nil x target square's x, -1 for none
+---@return integer|nil y target square's y, -1 for none
 function coe5.aiConquerStep(commander, strength) end
 
----The AI's exploration step for a commander: the best score, then its square.
----Windows only for now.
+---Chooses a nearby unseen square or portal for a commander (read-only, callable any time; the AI asks only below score 50; draws random numbers, so 0 doesn't prove nothing is unseen). Returns score, x, y, or 0, -1, -1 when none was found.
+---Windows only (nil on Mac).
 ---@param commander integer a commander with a living unit
----@param strength integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param strength integer army battle strength to test with (commanderBattleStrength)
+---@return integer|nil score best score, 0 for none; nil when refused (lua_refused)
+---@return integer|nil x target square's x, -1 for none
+---@return integer|nil y target square's y, -1 for none
 function coe5.aiExploreStep(commander, strength) end
 
----The AI's far exploration step for a commander: the best score, then its square.
+---Chooses a distant unseen square for a commander (read-only, callable any time; the AI asks only below score 10; draws random numbers). Score is 40 minus route cost (at most 39; higher is nearer), or 0, -1, -1 when none was found.
 ---@param commander integer a commander with a living unit
----@param strength integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param strength integer army battle strength to test with (commanderBattleStrength)
+---@return integer|nil score 40 minus route cost, 0 for none; nil when refused (lua_refused)
+---@return integer|nil x target square's x, -1 for none
+---@return integer|nil y target square's y, -1 for none
 function coe5.aiFarExploreStep(commander, strength) end
 
----The AI's rally step for a commander: a score, then its square.
----Windows only for now.
+---Chooses a square where the player's commanderless troops wait to be gathered (read-only, callable any time; the AI's first step; higher strength demands more troops; always 0 for ship captains or non-gatherers). Returns score, x, y, or 0, -1, -1 when none is worth it.
+---Windows only (nil on Mac).
 ---@param commander integer a commander with a living unit
----@param strength integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param strength integer army battle strength to test with (commanderBattleStrength)
+---@return integer|nil score best score, 0 for none; nil when refused (lua_refused)
+---@return integer|nil x target square's x, -1 for none
+---@return integer|nil y target square's y, -1 for none
 function coe5.aiRallyStep(commander, strength) end
 
----The AI's move to a friendly square for a commander: a score, then its square.
----Windows only for now.
+---Chooses a square of the player or a teammate worth moving to, skipping squares near stronger enemy armies (read-only, callable any time; the AI's second step). Returns score, x, y, or 0, -1, -1 when none is worth it.
+---Windows only (nil on Mac).
 ---@param commander integer a commander with a living unit
----@param strength integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param strength integer army battle strength to test with (commanderBattleStrength)
+---@return integer|nil score best score, 0 for none; nil when refused (lua_refused)
+---@return integer|nil x target square's x, -1 for none
+---@return integer|nil y target square's y, -1 for none
 function coe5.aiFriendlyMoveStep(commander, strength) end
 
 ---The unit covering a battle cell, -1 for none.
@@ -2266,34 +2506,37 @@ function coe5.aiFriendlyMoveStep(commander, strength) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.battleUnitAt(x, y) end
 
----The summed fear a player's unit feels on a battle cell.
----Only during a battle or on an open test field.
+---Fear added to the roll against the unit's morale. Only in battle or on an open test field.
+---Each visible enemy within 6 cells adds its fear once per cell it covers if the squared
+---distance is at most `fear * (fear + 1)`. Fear without a value counts as 1.
+---For attackers, a terrifying cell on or beside the unit counts as 1 instead.
 ---@param x integer a battle cell's x
 ---@param y integer a battle cell's y
----@param player integer a player slot
----@return integer|nil result nil when refused (lua_refused)
+---@param player integer player slot of the unit at (x, y). Its team's units add nothing
+---@return integer|nil result total fear, 0 on an empty cell, nil when refused (lua_refused)
 function coe5.battleFearAt(x, y, player) end
 
----The best localleadership of a player's unit near a battle cell.
+---Highest `localleadership` in line of sight within squared distance 6 of the unit here
+---(up to 2 cells straight or 2 across and 1 over). Skips (x, y) itself and teammates' units.
 ---Only during a battle or on an open test field.
 ---@param x integer a battle cell's x
 ---@param y integer a battle cell's y
----@param player integer a player slot
----@return integer|nil result nil when refused (lua_refused)
+---@param player integer player slot whose units can give the bonus
+---@return integer|nil result highest value, 0 if none or the cell is empty, nil when refused (lua_refused)
 function coe5.battleLocalLeadership(x, y, player) end
 
----A team's living mobile units on the field of a rank range.
+---How many living mobile units of a player's team on the field have battle rank from lowRank to highRank inclusive (1 front, 0 middle, -1 back; pass -1, 1 for all ranks).
 ---Only during a battle or on an open test field.
----@param player integer a player slot
----@param lowRank integer integer
----@param highRank integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param player integer a player slot (counts that player and teammates)
+---@param lowRank integer lowest rank to count (-1 back, 0 middle, 1 front)
+---@param highRank integer highest rank to count (-1 back, 0 middle, 1 front)
+---@return integer|nil count matching units; nil outside a battle or when refused (lua_refused)
 function coe5.battleCountRank(player, lowRank, highRank) end
 
----The one team left on the field, as that team's first player.
+---When only one team has standing units left on the field (unimportant units don't count), returns a player on that team (compare teams, not the player number); -1 while two teams stand, -2 when none does. The battleWinner value holds the winner stored once the fight ends.
 ---Only during a battle or on an open test field.
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.battleWinner() end
+function coe5.battleRemainingSide() end
 
 ---Whether two units on the field can reach each other past a siege wall.
 ---Only during a battle or on an open test field.
@@ -2302,98 +2545,108 @@ function coe5.battleWinner() end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.battleLineOfSight(unit, other) end
 
----Whether a unit is in range of another, the line test counted.
+---Whether `other` is within `range` battle cells of `unit` (measured between closest footprint cells; range 1 reaches the 8 surrounding cells; does not read any weapon). `flags` below 0 ignores line of sight; 0 or above requires it.
 ---Only during a battle or on an open test field.
 ---@param unit integer a living unit
 ---@param other integer a living unit
----@param range integer integer
----@param flags integer integer
----@return boolean|nil result nil when refused (lua_refused)
+---@param range integer distance in battle cells
+---@param flags integer below 0 ignores line of sight; 0 or above requires line of sight
+---@return boolean|nil inRange nil outside a battle or when refused (lua_refused)
 function coe5.battleInRange(unit, other, range, flags) end
 
 ---Whether an enemy touches a unit on the field.
 ---Only during a battle or on an open test field.
 ---@param unit integer a living unit
 ---@return boolean|nil result nil when refused (lua_refused)
-function coe5.unitInContact(unit) end
+function coe5.battleEnemyAdjacent(unit) end
 
----Whether a unit fits on a battle cell.
+---Whether a unit fits on a battle cell. mode is the move rule from BATTLE_FIGHT_MOVE: 1 for an ordinary move, 3 for one that may push into a cell an enemy holds.
 ---Only during a battle or on an open test field.
 ---@param unit integer a living unit
 ---@param x integer a battle cell's x
 ---@param y integer a battle cell's y
----@param mode integer integer
+---@param mode integer 1 ordinary move, 3 may push into a cell an enemy holds
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.battleCanStand(unit, x, y, mode) end
 
----The squared distance between two units' footprints, then the distance in cells.
+---The squared distance between two units' footprints, then the cell distance (larger of dx and dy at closest cells, so a diagonal neighbour is 1); -1 and 9999 when a unit is off the field.
 ---Only during a battle or on an open test field.
 ---@param unit integer a living unit
 ---@param other integer a living unit
----@return integer|nil result nil when refused (lua_refused)
-function coe5.battleUnitDistance(unit, other) end
+---@return integer|nil squared squared distance between footprints, -1 if off the field; nil when refused (lua_refused)
+---@return integer|nil cells distance in cells (larger of dx and dy), 9999 if off the field
+function coe5.battleUnitDistanceSquared(unit, other) end
 
----A unit's nearest enemy, then its squared distance.
+---A unit's nearest enemy by the larger of dx and dy (siege gates count as enemies), then its squared distance; -1 and 999999 with no enemy.
 ---Only during a battle or on an open test field.
 ---@param unit integer a living unit
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil enemy nearest enemy unit, -1 for none; nil when refused (lua_refused)
+---@return integer|nil distanceSquared squared distance to it, 999999 for none
 function coe5.battleNearestEnemy(unit) end
 
----The lowest and highest column holding a player's enemies.
+---The lowest and highest column holding a player's enemies (9999 and -1 with no enemy on the field).
 ---Only during a battle or on an open test field.
 ---@param player integer a player slot
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil lowColumn lowest column holding an enemy, 9999 for none; nil when refused (lua_refused)
+---@return integer|nil highColumn highest column holding an enemy, -1 for none
 function coe5.battleEnemyExtent(player) end
 
----An ability of the battle cell under a unit, the unit's and a wall's or parapet's there added up; 0 for a unit on no cell.
----Only during a battle or on an open test field.
+---Adds the ability of the unit and that of the wall, parapet or scenery unit sharing its cell.
+---Each counts as in coe5.unitAbilitySum with sumSources 1 (monster, items, blessing and temporary
+---value). Ground adds nothing. Only during a battle or on an open test field.
 ---@param unit integer a living unit
 ---@param ability integer|string an ability's word or id
----@return integer|nil result nil when refused (lua_refused)
-function coe5.battleSquareAbility(unit, ability) end
+---@return integer|nil result total, 0 for a unit on no cell, nil when refused (lua_refused)
+function coe5.battleCellAbilitySum(unit, ability) end
 
----The Wall Cover of the cell under a unit.
+---Each weapon hit loses a random whole number of damage points from 0 to 3 times Wall Cover.
+---With cover 2, any reduction from 0 to 6 is possible.
 ---Only during a battle or on an open test field.
 ---@param unit integer a living unit
----@param kind integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param kind integer attack kind from monsterAttackType. Melee kinds 1, 4, 8 and 17 cap cover at 1
+---@return integer|nil result Wall Cover, 0 for no cover or no cell, nil when refused (lua_refused)
 function coe5.battleWallCover(unit, kind) end
 
----The rank a unit advances by this round.
+---The rank a unit moves as this round: 1 front (walks into contact), 0 middle, or -1 back (0 and -1 hold back while an enemy is near until charge). Usually equals coe5.unitBattleRank, except a caster with no target and no range 4+ weapon steps up to 1 when the front rank is thin.
 ---Only during a battle or on an open test field.
 ---@param unit integer a living unit
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil rank 1 front, 0 middle, -1 back; nil outside a battle or when refused (lua_refused)
 function coe5.battleAdvanceRank(unit) end
 
 ---A random living unit of a monster on a square, by string, a player's or, with -1, anyone's. -1 for none.
 ---@param player integer a player slot, -1 for any
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param monster string a string
+---@param monsterName string a monster's name
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.findUnitAt(player, x, y, monster) end
+function coe5.findUnitAt(player, x, y, monsterName) end
 
 ---A random living unit on a square holding an item, by string. -1 for none.
 ---@param player integer a player slot, -1 for any
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param item string a string
+---@param itemName string an item's name
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.findItemHolderAt(player, x, y, item) end
+function coe5.findItemHolderAt(player, x, y, itemName) end
 
----A random square of a plane and terrain code, as the game's rituals and world generation pick one: 1, then its x and y.
----@param plane integer a plane 0-10, -1 for any, -2 for Elysium, the Sky and Agartha
----@param terrain integer integer
----@return integer|nil result nil when refused (lua_refused)
+---Picks a random square matching a terrain code (see Game words and numbers in coe5.lua; refused with bad_terrain if invalid). Returns 1, x, y when found, or 0, -1, -1 after 500,000 tries with no match. Changes nothing on the map (for plane generation use coe5.gen.randomSquareOfTerrain).
+---@param plane integer 0-10, -1 whole world, -2 Elysium (50%) / Sky (25%) / Agartha (25%)
+---@param terrain integer terrain code (0-1999 terrain, -1 any, -2 to -120 groups, -1000 to -1499 mod groups, 8500-11999 negated)
+---@return integer|nil found 1 when found, 0 for none; nil when refused (lua_refused)
+---@return integer|nil x found square's x, -1 for none
+---@return integer|nil y found square's y, -1 for none
 function coe5.randomSquareOfTerrain(plane, terrain) end
 
----The ground the game falls back on for a square, by its 3x3.
+---Picks ground for a hot square (temperature 50 or more) whose terrain has no ground set.
+---Desert gives sand and jungle gives jungle. Otherwise count desert, jungle and other land
+---in the 3x3, including the centre. Ignore water. Desert wins ties with jungle. If neither
+---outnumbers the other land, the game uses savanna.
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil result squareGround number, 4 sand, 2 jungle or 3 savanna, nil when refused (lua_refused)
 function coe5.groundFromNeighbors(x, y) end
 
----Gives a unit one of the game's random afflictions.
+---Gives a unit one of five random vanilla injuries: Lost an eye; Battle fright or Death wish; Chest wound; Never healing wound or Festering wound; or Debilitating wound (returns true even when nothing is given, such as a mindless unit drawing Battle fright or Death wish).
 ---@param unit integer a living unit
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.unitRandomAffliction(unit) end
@@ -2405,51 +2658,53 @@ function coe5.unitRandomAffliction(unit) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.revealTerrainOnPlane(player, plane, terrain) end
 
----A square of a terrain code near a square, the nearest more often than not: 1, then its x and y; 0 for none.
----On Mac the plane is 0-10, since its function there has no -1 or -2.
----@param plane integer a plane 0-10, -1 for any, -2 for Elysium, the Sky and Agartha
----@param terrain integer integer
+---Finds a square matching a terrain code near (x, y) (see Game words and numbers in coe5.lua for terrain codes): takes matches nearest-first at 30% each (fallback to nearest), so calls can differ. Returns 1, x, y when found, or 0, -1, -1 when none matches.
+---On Windows, -1 and -2 search the whole map (-3 and lower are refused with bad_plane); on Mac `plane` must be 0-10.
+---@param plane integer 0-10, or -1 / -2 for the whole map on Windows (0-10 only on Mac; -3 and lower refused)
+---@param terrain integer terrain code (refused with bad_terrain if invalid)
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil found 1 when found, 0 for none; nil when refused (lua_refused)
+---@return integer|nil targetX found square's x, -1 for none
+---@return integer|nil targetY found square's y, -1 for none
 function coe5.nearTerrainSquare(plane, terrain, x, y) end
 
----Puts a random rare terrain on a square, as world generation does.
+---Replaces (x, y) (citadels and owned squares included) with a random terrain carrying the `rare` flag (`unique` ones only if absent), usable any time in a game (use coe5.alterTerrain for a specific terrain). Always returns true when it runs.
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
 function coe5.putRareSquare(x, y) end
 
----A grove's monthly step on a square: its spawns and its spread.
+---Runs the month-end forest spawns and grove or troll forest reversion checks for one square, as SQUARE_SPAWNS_AND_GROVE_REVERSION does at month's end (wild animals can still appear up to 3 squares away and storms on neighbouring squares).
 ---@param x integer a square's x
 ---@param y integer a square's y
 ---@return boolean|nil result nil when refused (lua_refused)
-function coe5.groveReversion(x, y) end
+function coe5.runSquareSpawnsAndGroveReversion(x, y) end
 
----Shows a player's team every square within a radius, on that square's plane, at sightLevel.
+---Sets `player`'s sight to `sightLevel` (overwriting higher values) on every square of that plane within `radius` squares (fractions allowed; the Crystal Globe uses 2.5, unlike the .c5m reveal command's tenths), and raises each teammate's sight there to at least 2 (in view).
 ---@param player integer a player slot
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param radius integer a number
----@param sightLevel integer squareSeen's numbers: 3 scried, as the Crystal Globe and the Scrying rituals; 1 seen before
----@param flag integer integer
----@return boolean|nil result nil when refused (lua_refused)
+---@param radius number radius in squares, fractions allowed
+---@param sightLevel integer squareSeen's numbers (0-3) set for player (overwrites higher levels): 3 scried, 1 seen before
+---@param flag integer below 0 only writes the disc, 0 also adds current team sight (never lowers), above 0 on a LAN client also sends the reveal to the host for teammates (host sends nothing)
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
 function coe5.revealDisc(player, x, y, radius, sightLevel, flag) end
 
----Sets what a player, or every player with -1, has seen within a radius.
----@param player integer a player slot, -1 for any
+---Sets `level` for `player` and every teammate, or every player with -1, on squares within `radius` squares (fractions allowed, unlike the .c5m reveal command's tenths).
+---@param player integer a player slot (sets for that player and teammates), -1 for every player
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param radius integer a number
----@param level integer integer
+---@param radius number radius in squares, fractions allowed
+---@param level integer squareSeen's sight level (0-3)
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.setSeenDisc(player, x, y, radius, level) end
 
----Plays one of the game's sounds, change raising or lowering it from its volume.
----@param sample integer integer
----@param change integer integer
----@return boolean|nil result nil when refused (lua_refused)
-function coe5.playSample(sample, change) end
+---Plays a sound effect (0 to sampleHighest; see PLAY_SAMPLE for common numbers; 170+ mod samples; use coe5.startTune for music). Plays nothing if muted, unseen, or out of range; sounds overlap and cannot be stopped. Returns true even when unheard.
+---@param sample integer sound number (0 to sampleHighest, as .c5m sound/flysound)
+---@param volumeChange integer percent added to sound volume (0 normal, -50 half, -100 silent, 100 double, capped at full)
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
+function coe5.playSample(sample, volumeChange) end
 
 ---A random name from one of the game's name lists, as nametype draws one.
 ---@param nameType integer a name list 0-61
@@ -2465,7 +2720,7 @@ function coe5.confirm(text) end
 ---@param x integer a square's x
 ---@param y integer a square's y
 ---@return boolean|nil result nil when refused (lua_refused)
-function coe5.squareSideWater(x, y) end
+function coe5.squareBordersWater(x, y) end
 
 ---Whether a square is flooded or its terrain is water, as a plane's flood reads it.
 ---@param x integer a square's x
@@ -2479,14 +2734,14 @@ function coe5.squareIsWet(x, y) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.wetNeighbors(x, y) end
 
----The Manhattan distance to the nearest other square of any of four terrains.
+---Manhattan distance (x steps plus y steps; diagonals are 2) across all planes to the nearest other square holding any of up to four exact terrain numbers (no terrain codes or groups; pass -1 for unused slots). Excludes (x, y) itself, and returns 99999 when none matches. Use coe5.aiNearestTerrain to get coordinates.
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param terrain1 integer integer
----@param terrain2 integer integer
----@param terrain3 integer integer
----@param terrain4 integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param terrain1 integer exact terrain number, or -1 if unused
+---@param terrain2 integer exact terrain number, or -1 if unused
+---@param terrain3 integer exact terrain number, or -1 if unused
+---@param terrain4 integer exact terrain number, or -1 if unused
+---@return integer|nil distance Manhattan distance, or 99999 if none; nil when refused (lua_refused)
 function coe5.nearestTerrainDistance(x, y, terrain1, terrain2, terrain3, terrain4) end
 
 ---The squares of a plane matching a terrain code. The plane comes first here and last in coe5.countTerrainOnPlane.
@@ -2518,12 +2773,12 @@ function coe5.openIncomeDetail(player, resource) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.openPlaneInfo(plane) end
 
----Opens the Square terrain info window for a player and a square. mode is the game's switch.
+---Opens the Square terrain info window for `player`'s view of (x, y) (in LAN, `player` must be a local player). `mode` 0 keeps the window open until closed (and Recruit works; pass 0 for a readable window); nonzero draws once and returns immediately without waiting (used on LAN wait screens). Returns true when shown (after close for mode 0).
 ---@param player integer a player slot
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param mode integer integer
----@return boolean|nil result nil when refused (lua_refused)
+---@param mode integer 0 waits until closed, nonzero draws once and returns immediately
+---@return boolean|nil result true when shown; nil when refused (lua_refused)
 function coe5.openSquareInfo(player, x, y, mode) end
 
 ---Opens the Ceremonies screen for a commander.
@@ -2565,13 +2820,13 @@ function coe5.openWeaponInfo(weapon) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.openItemInfo(item) end
 
----Opens the Select Monster screen on the monsters whose value of an ability lies in a range, and returns the monster picked.
----Windows only for now.
----@param low integer integer
----@param high integer integer
----@param ability integer|string an ability's word or id
----@return integer|nil result nil when refused (lua_refused)
-function coe5.monsterPicker(low, high, ability) end
+---Opens the battle map editor's structure picker (walls, parapets, stairs, gates; cannot list all monsters or filter by ability) and waits for a pick. CoE5SE validates `unusedLow`, `unusedHigh` and `unusedAbility` (pass 0, 0, 0), but the game ignores all three. Returns the monster number picked, -1 if closed without picking, or nil when refused.
+---Windows only (refused with windows_only on Mac).
+---@param unusedLow integer validated as integer, ignored by the game (pass 0)
+---@param unusedHigh integer validated as integer, ignored by the game (pass 0)
+---@param unusedAbility integer|string validated as ability id or word, ignored by the game (pass 0)
+---@return integer|nil monster picked monster number, -1 on cancel; nil when refused (lua_refused)
+function coe5.battleStructurePicker(unusedLow, unusedHigh, unusedAbility) end
 
 ---Opens the game's class picker, and returns the class picked: -1 for its Random line. It needs no
 ---game running, so it works from the main menu.
@@ -2585,7 +2840,7 @@ function coe5.countCommandersWithAp(player) end
 
 ---Marks the selected commander done for this turn, as Space does.
 ---@return boolean|nil result nil when refused (lua_refused)
-function coe5.selectedCommanderDone() end
+function coe5.markSelectedCommanderDone() end
 
 ---Selects the next commander and centres the map on it.
 ---@return boolean|nil result nil when refused (lua_refused)
@@ -2600,33 +2855,33 @@ function coe5.selectPrevCommander() end
 ---@param player integer a player slot, -1 for any
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param monster string a string
+---@param monsterName string a monster's name
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.countUnitsAt(player, x, y, monster) end
+function coe5.countUnitsAt(player, x, y, monsterName) end
 
----The living units of a monster on a plane, by string.
----@param player integer a player slot, -1 for any
+---The living units of a monster on a plane, by string; player 31's terrain units are never counted (neither by -1 nor 31).
+---@param player integer a player slot, -1 for any (never counts player 31)
 ---@param plane integer a plane 0-10, -1 for any, -2 for Elysium, the Sky and Agartha
----@param monster string a string
+---@param monsterName string a monster's name
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.countUnits(player, plane, monster) end
+function coe5.countUnits(player, plane, monsterName) end
 
----The nearest living unit on a plane to a square, in squares across plus squares down, whose value of an ability lies from `low` to `high`, both included: the highest of its and its items' values, its blessings and temporary abilities counted. -1 for none.
+---The nearest living unit on `plane` to (x, y) (world squares across plus down, lowest unit number on a tie, all players and (x, y) itself included) whose value of `ability` is in `low`..`high` inclusive, or -1 for none. Pass low = 1, high = 999999 to find any unit with the ability (low <= 0 also matches units without it). Uses max(monster, items) plus blessing and temporary ability (unlike coe5.squarePlayerMaxAbility, which sums). `ability` follows coe5.squarePlayerMaxAbility's rules (unknown or flag words raise a Lua error; numbers outside 0 to 1501 return nil).
 ---@param plane integer a plane 0-10, -1 for any, -2 for Elysium, the Sky and Agartha
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param ability integer|string an ability's word or id
----@param low integer integer
----@param high integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param ability integer|string ability number (0-1501) or lowercase .c5m ability word (unknown or flag words raise a Lua error)
+---@param low integer minimum value inclusive (pass 1 to require having the ability; 0 or less matches units without it)
+---@param high integer maximum value inclusive (pass 999999 for any positive value)
+---@return integer|nil unit unit number, -1 for none; nil when refused (lua_refused)
 function coe5.nearestUnitAbilityIs(plane, x, y, ability, low, high) end
 
----Whether a square holds an army, as a player's checks read it.
+---True when the square holds an army owned by the player or a teammate (-1 for any army), or is contested by players at war (true for every player then). Does not check what the player can see.
 ---@param player integer a player slot, -1 for any
 ---@param x integer a square's x
 ---@param y integer a square's y
 ---@return boolean|nil result nil when refused (lua_refused)
-function coe5.armyAtForPlayer(player, x, y) end
+function coe5.squareHasTeamArmy(player, x, y) end
 
 ---A commander's full name as messages give it: "Jazz the Dwarf Queen".
 ---@param commander integer a commander with a living unit
@@ -2648,17 +2903,17 @@ function coe5.countPlayersWithController(controller) end
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.findClass(name) end
 
----A weapon's value of an extra trait, 0 for none.
+---A weapon's value for an extra trait (at most two per weapon; 0 if absent). ids: 1 sndvol, 2 strike sound volume, 3 flight sound volume, 4 percent chance of Small Crater on empty cell, 5 percent chance of 5x damage vs walls or ships, 6 reloadsnd, 7 hit damage mark.
 ---@param weapon integer a weapon
----@param id integer integer
----@return integer|nil result nil when refused (lua_refused)
+---@param id integer extra trait id (1 to 7)
+---@return integer|nil value extra trait value, 0 for none; nil when refused (lua_refused)
 function coe5.weaponExtra(weapon, id) end
 
 ---Whether a unit's immunities stop an affliction, by its bits in unitStateFlags.
 ---@param unit integer a living unit
----@param affliction integer a mask of bits
+---@param afflictionMask integer a mask of bits
 ---@return boolean|nil result nil when refused (lua_refused)
-function coe5.afflictionImmune(unit, affliction) end
+function coe5.afflictionImmune(unit, afflictionMask) end
 
 ---The monster a Soulless made from a unit becomes.
 ---@param unit integer a living unit
@@ -2667,20 +2922,20 @@ function coe5.soullessForm(unit) end
 
 ---Gives a unit a benefit, by its bits, as a weapon's special benefit does.
 ---@param unit integer a living unit
----@param benefit integer a mask of bits
+---@param benefitMask integer a mask of bits
 ---@return boolean|nil result nil when refused (lua_refused)
-function coe5.addBenefit(unit, benefit) end
+function coe5.addBenefit(unit, benefitMask) end
 
----A player's class may send one of its heroes, as the game's turn does.
----@param player integer a player slot
----@return boolean|nil result nil when refused (lua_refused)
+---Rolls the game's small hero arrival chance for a player (class hero 9/500, village hero 3/500, or Old Weapon Master 1/500; never in turn 1; needs an owned matching square). Refused with `no_class` for a slot with no class. Always returns true when it runs, even if nobody arrives (use coe5.spawnCommander to spawn one directly).
+---@param player integer a player slot with a class
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused, e.g. no_class)
 function coe5.heroArrival(player) end
 
----Clears what lies on a square, its hold included. flag is the game's switch; world generation passes 0.
+---Tidies a square's ownership and holdit flags without removing units, items or corpses (removes invalid Plain owners, clears holdit when a player's army or no army is present, clears stale army owners). If a unit stands on a square its player can own but doesn't yet, this writes the square's old owner (24 for none) as army owner and only `flag` 0 recounts to fix it, so pass 0 after placing units on such a square (nonzero skips recounting; month's end passes 1). Always returns true when it runs.
 ---@param x integer a square's x
 ---@param y integer a square's y
----@param flag integer integer
----@return boolean|nil result nil when refused (lua_refused)
+---@param flag integer 0 recounts army owner (pass 0 after placing units on an unowned or other-player square); nonzero skips recounting
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
 function coe5.cleanSquare(x, y, flag) end
 
 ---Gives a square its starting gems by its terrain.
@@ -2699,45 +2954,49 @@ function coe5.initSquareCorpses(x, y) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.runHatreds() end
 
----Runs the month's desert clouds.
----Windows only for now.
----@return boolean|nil result nil when refused (lua_refused)
+---Steps all clouds on the Sky plane once (drifting, breaking up and growing as at SANDSTORM_CLOUD_UPDATE, which the game runs in half the months). Units left over open Sky fall only at the month's crash landing, not immediately.
+---Windows only (refused with windows_only on Mac).
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
 function coe5.sandstormCloudUpdate() end
 
----Starts one of the game's music tunes.
+---Fades into a music tune (125-150 class tunes, 155-168 general tunes, 161 main menu, or mod sampleismusic/sampleisloopmusic; 0 to sampleHighest). Does nothing if out of range or music/sound is off; returns true either way. Wrap START_TUNE to stop the game changing it later.
 ---Named after the game's debug log line "starttune".
----A top-level coe5 call runs the game's tune function directly; coe5.ui.screenMusic is CoE5SE's UI layer, which starts the menu screens' music.
----@param tune integer integer
----@param force integer integer
----@return boolean|nil result nil when refused (lua_refused)
+---A top-level coe5 call runs the game's tune function directly; coe5.ui.startScreenMusic is CoE5SE's UI layer, which starts the menu screens' music.
+---@param tune integer music sample number (0 to sampleHighest)
+---@param force integer 0 or less leaves it alone if already playing, above 0 (e.g. 1) restarts from the beginning
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
 function coe5.startTune(tune, force) end
 
----Shows the game's number entry box, and returns the number entered.
+---Shows the game's blocking number entry box (in LAN, only during a client's turn; refused elsewhere). Takes up to 6 characters (max 999999) with no range check (letters read as 0; a typed -1 can't be told from Cancel). For text input use coe5.ui.nameBox.
 ---A top-level coe5 call runs the game's number box directly; coe5.ui.nameBox is CoE5SE's UI layer, a box CoE5SE draws as the game does.
----@param title string a string
----@param prompt string a string
----@return integer|nil result nil when refused (lua_refused)
+---@param title string box title
+---@param prompt string prompt text
+---@return integer|nil value number entered, -1 on Cancel (Esc), -2 on Ok (Enter) with empty input; nil when refused (lua_refused)
 function coe5.numberBox(title, prompt) end
 
----The unit or terrain object on a battle cell's second layer: a tree, a boulder, or a second unit.
+---The unit number (player 31) on a battle cell's second layer (tree, boulder, wall or ship part; 2x2 objects match on all four cells), or -1 when empty (0 is a unit).
 ---Only during a battle or on an open test field.
 ---@param x integer a battle cell's x
 ---@param y integer a battle cell's y
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil unit unit number, or -1 if empty; nil outside a battle or when refused (lua_refused)
 function coe5.battleObjectAt(x, y) end
 
----The cheapest step for a unit toward a battle cell: a result, then the step.
+---Finds a path for a unit toward a battle cell: the whole path's length in steps (diagonals count 1), then the first step's dx and dy. On failure returns -2 (unit off the field), -3 (can't stand on goal) or -4 (no path), with dx and dy 0.
 ---Only during a battle or on an open test field.
 ---@param unit integer a living unit
 ---@param x integer a battle cell's x
 ---@param y integer a battle cell's y
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil steps path length in steps, or -2/-3/-4 on failure; nil when refused (lua_refused)
+---@return integer|nil dx first step x offset (0 on failure)
+---@return integer|nil dy first step y offset (0 on failure)
 function coe5.battlePathfind(unit, x, y) end
 
----A free neighbouring cell touching an enemy: a result, then the step.
+---A free neighbouring cell touching an enemy: 1 when found, then the step's dx and dy. Cells the unit would drown in are skipped (taken 1 in 10 from round 20 on), so 0 can still come back when one exists.
 ---Only during a battle or on an open test field.
 ---@param unit integer a living unit
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil found 1 when found, 0 for none (or skipped); nil when refused (lua_refused)
+---@return integer|nil dx step x offset
+---@return integer|nil dy step y offset
 function coe5.battleFindStepToEnemy(unit) end
 
 ---Banishes a unit from the battle, as dmgtype 23 does a banishsurv monster: it leaves the field, and after the
@@ -2766,42 +3025,53 @@ function coe5.battleBanishUnit(unit, plane, x, y) end
 ---@return integer|nil unit nil when refused (lua_refused)
 function coe5.battleSummon(monster, player, x, y, stays) end
 
----Whether a plane can be reached from a square, as the game's routes ask.
+---World generation's map test, independent of any player or unit. Portals count.
+---A square on the plane qualifies immediately. From another plane, a route costing at most
+---200 action points must reach the centre or a square exactly 10 east or west of it.
 ---@param plane integer a plane 0-10
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true if reachable, false if unreachable or (x, y) lies on no plane, nil when refused (lua_refused)
 function coe5.planeIsReachable(plane, x, y) end
 
----Ends the other players' active effects on a square that can't stand against a player taking it.
+---Ends enchantments from other teams, including `squareench`, as when `player` takes the square.
+---Keeps the player's and teammates' enchantments, guilds and any effect marked to stay.
 ---@param player integer a player slot
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true even if nothing ended, nil when refused (lua_refused)
 function coe5.destroyEnchantsAt(player, x, y) end
 
----A square's owner, if their class allows it, gets Storm Elementals and Storm Clouds there.
+---Requires the square owner's Perpetual Storm enchantment (14), regardless of class.
+---Picks a random square in the 3x3 twice. Each outdoor pick gives the owner 1 Storm Elemental
+---(20%) or 1d2 Storm Clouds (80%, open-ended). Then removes Storm Elementals and Storm Clouds
+---from (x, y) itself.
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true even without the enchantment, nil when refused (lua_refused)
 function coe5.stormSpawn(x, y) end
 
----A square's owner, if their class allows it, has a chance of Snakes, Moose and the like there.
+---Requires the square owner's Lord of the Wild enchantment (3), regardless of class.
+---Each call has a 50% chance to try spawning animals. The game tries up to 10 times to find
+---Forest, Ancient Forest or `wildspawn` terrain within 3 squares. If it finds one, the owner
+---gets one group there.
+---Rolls are open-ended. Wolves and Deer each have a 1 in 4 chance (1d4 animals).
+---Each other group has a 1 in 8 chance (1d4 Snakes, 1d2 Moose, 1d2 Bears or 1d3 Boars).
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true even if nothing spawns, nil when refused (lua_refused)
 function coe5.wildSpawn(x, y) end
 
----Maenads and Satyr Revelers come to a square.
+---Runs the monthly Incite Revelry spawn on (x, y) (does nothing unless enchantType 1 lies there, owned by the square's owner): 40% spawns Maenads or Satyr Revelers (and 5% a Hamadryad if absent) for the square's owner. Always returns true even when nothing spawns.
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
 function coe5.revelsSpawn(x, y) end
 
----A square's owner, if their class allows it, has a chance of a Forest Shepherd there.
+---Runs the monthly Shepherds of the Wood spawn on (x, y) (does nothing unless enchantType 2 lies there, owned by the square's owner): 33% spawns one Forest Shepherd for the square's owner. Always returns true even when nothing spawns.
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return boolean|nil result nil when refused (lua_refused)
+---@return boolean|nil result true when the call ran; nil when refused (lua_refused)
 function coe5.forestShepherdSpawn(x, y) end
 
 ---Writes a square's owner, as the game's conquest does; a mod that wants the rest of a conquest also calls what it needs.
@@ -2824,15 +3094,15 @@ function coe5.findAfflictedUnitAt(player, x, y, monster, stateFlags, traitFlags)
 ---The nth value of an ability in a class, from 0; 0 for none.
 ---@param class integer a class
 ---@param ability integer|string an ability's word or id
----@param n integer integer
+---@param index integer 0 for the first
 ---@return integer|nil result nil when refused (lua_refused)
-function coe5.classAbilityNth(class, ability, n) end
+function coe5.classAbilityNth(class, ability, index) end
 
----A side's units on a square, as the game sizes a battlefield.
----@param player integer a player slot
+---The battlefield space (in cells, not headcount) needed by living units of `player` and its teammates on (x, y) (each unit adds width x height, plus extra for huge, immobile, or mirror units; 0 for none). Callable any time; no battle needed.
+---@param player integer a player slot (counts that player and teammates)
 ---@param x integer a square's x
 ---@param y integer a square's y
----@return integer|nil result nil when refused (lua_refused)
+---@return integer|nil cells footprint space in battle cells; nil when refused (lua_refused)
 function coe5.countSideUnits(player, x, y) end
 
 ---The one slot with a human controller, -1 for none or several, worked out now.
@@ -2846,13 +3116,13 @@ function coe5.soleHumanPlayer() end
 function coe5.aiRandomEnemy(player) end
 
 ---Whether square (x, y) counts for a terrain code, as the game checks a ritual's terrain
----(ritualTerrainAt): -1 any terrain, a terrain type (terrainName takes it) by its name, so another
----type of the same name counts, and a group (-2 to -1500, as ritualTerrain and the newlocplanes,
----randnewloc and nearby words give them) by the game's test.
+---(ritualTerrainAt): -1 any terrain, 0 to 1999 a terrain type by name, or -2 to -1500 a terrain group
+---(see Terrain codes in coe5.lua). Takes no negated codes (8500 to 11999; write `not coe5.terrainMatch(-2, x, y)`
+---for "not temples") and refuses nothing: an unsupported code returns nil with no log line.
 ---@param code integer
 ---@param x integer
 ---@param y integer
----@return boolean|nil counts false for a square off the world; nil for a code the game can't check (below -1500, or 2000 and up)
+---@return boolean|nil counts false for a square off the world; nil for an unsupported code (below -1500, or 2000 and up) with no log line
 function coe5.terrainMatch(code, x, y) end
 
 ---Keeps only some of the game's debug trace lines (log.txt in the game folder on Windows, standard
@@ -2888,7 +3158,7 @@ function coe5.keepTraceLines(words) end
 ---declared again; a game without CoE5SE refuses it. A .c5se's newplane block declares the same plane
 ---without a script (the reference guide's "New Planes").
 ---@param plane coe5.Plane
----@return boolean declared false when refused (lua_refused reason=not_at_load, bad_name, name_taken, bad_size, bad_terrain, unknown_plane, no_recipe, bad_swap, too_many_swaps, recipes_not_loaded, bad_icon, icon_not_found, icon_wrong_case, icon_link, path_too_long, too_many_planes, plane_table_not_moved, hooks_not_installed)
+---@return boolean declared false when refused (lua_refused reason=not_at_load, bad_name, name_taken, bad_size, bad_terrain, unknown_plane, no_recipe, bad_swap, too_many_swaps, recipes_not_loaded, path_too_long, too_many_planes, plane_table_not_moved, hooks_not_installed). An icon that can't be used is left out and the rest stands: true, with lua_refused reason=bad_icon, icon_not_found, icon_wrong_case, icon_link or bad_picture
 function coe5.addPlane(plane) end
 
 ---Gives a monster a shape on a mod's plane, at script load only: a unit of that monster turns into
@@ -2914,7 +3184,7 @@ function coe5.planeIndex(name) end
 ---The player number of the faction with that name in this game: a mod's faction (a .c5se newfaction block),
 ---or a vanilla independent faction by its name ("Independents", "Special Monsters", "Horrors", "Hades",
 ---"Inferno", "Celestial", "Empire"); nil when there is none. Every call that takes a player takes it, and
----takes the name itself too (coe5.get("playerName", "Ash Court"), coe5.spawnUnit("Ash Court", m, x, y)), as .c5m
+---takes the name itself too (coe5.get("playerName", "Ash Court"), coe5.spawnUnit("Ash Court", monster, x, y)), as .c5m
 ---lines take the quoted name; a name no faction has is an error there. A mod's faction gets its number at each game's start, so ask in the game.
 ---@param name string
 ---@return integer|nil player
@@ -2939,12 +3209,12 @@ function coe5.addFaction(faction) end
 ---saved, so set it again from the mod's events. coe5.get("planeTint", plane) reads it back. Not in
 ---network games.
 ---@param plane integer|string
----@param r number 0 to 1
----@param g number 0 to 1
----@param b number 0 to 1
+---@param red number 0 to 1
+---@param green number 0 to 1
+---@param blue number 0 to 1
 ---@param strength number 0 to 1: how much of the colour covers the map (the Blood Sun's 0.15)
 ---@return boolean set false when refused (lua_refused reason=no_such_plane, out_of_range, hooks_not_installed)
-function coe5.setPlaneTint(plane, r, g, b, strength) end
+function coe5.setPlaneTint(plane, red, green, blue, strength) end
 
 ---Drops your tint on a plane: from the game's next tint update (each map screen, after each ritual)
 ---the plane has the game's tint again.
@@ -2955,21 +3225,27 @@ function coe5.clearPlaneTint(plane) end
 ---Switches off the game's dice-rolled events for the game being played: each listed event's roll is
 ---still thrown, and a roll that would start it does nothing, as a failed roll does. Every event not
 ---listed is on again, so {} turns them all back on. An event already under way runs to its end. The
----set is saved with the game and comes back with each load; a new game starts with every event on, so
----call it at "Creating World" (a NEW_WORLD_CREATING_WORLD wrap) or later. Names, in the game's
----monthly order: "hadesshift", "monument" (Monument of Hades), "foretelling", "taintedmagic",
----"elementalanomaly", "heatwave", "bumperharvest", "fungusyear", "meteor", "insanefisherman",
----"drought", "strangemist", "eviltimes", "infernogate", "primalgate", "goldmine" (a gold mine
----invaded), "youngdvala", "merchant", then "hero" (A Hero), "unexpectedhero", "weaponmaster" (Old
----Weapon Master; each of the three may bring a class hero) and "antspawn" (the Giant Ant Hills'
----monthly spawns). In a LAN game the host's set counts: a call on a client is refused
----(client_write_lost).
+---set is saved with the game and comes back with each load; a new game starts with every event on,
+---so call it at "Creating World" (a NEW_WORLD_CREATING_WORLD wrap) or later. Names, in the game's
+---monthly order: "longsummer", "longautumn", "longwinter", "hadesshift", "monument" (Monument of
+---Hades), "foretelling", "taintedmagic", "elementalanomaly", "heatwave", "bumperharvest",
+---"fungusyear", "meteor", "voidcube", "insanefisherman", "fishermancube" (his cube over a crater),
+---"drought", "strangemist", "eviltimes", "banditking", "brigandlair", "piratehaven",
+---"infernogate", "primalgate", "cardinal" (Cardinal Intervenes), "seal6", "seal7",
+---"fairycircle", "goldmine" (a gold mine invaded), "youngdvala", "merchant", "sealedchamber",
+---then "hero" (A Hero),
+---"unexpectedhero", "weaponmaster" (Old Weapon Master; each of the three may bring a class hero)
+---and "antspawn" (the Giant Ant Hills' monthly spawns). In a LAN game the host's set counts: a call
+---on a client is refused (client_write_lost).
 ---@param names string[]
----@return boolean set false when a name was refused (lua_refused reason=not_a_table, unknown_event, not_a_string; the other names still go in) or an event's gate couldn't be switched on this game build (code_toggle_refused in coe5mod.log)
+---@return boolean set false when a name was refused (lua_refused reason=not_a_table, unknown_event, class_event, not_a_string; the other names still go in) or an event's gate couldn't be switched on this game build (code_toggle_refused in coe5mod.log)
 function coe5.setRandomEventsOff(names) end
 
----The events coe5.setRandomEventsOff switched off for this game, by name, in the game's order.
----@return string[]
+---The events coe5.setRandomEventsOff switched off for this game, by name, in the game's order. An
+---event a mod's disableevent line switches off isn't listed: coe5.randomEventsOff("mods") gives
+---those instead, each with the list of the mods that switch it off ({drought = {"SomeMod"}}).
+---@overload fun(list: "mods"): table<string, string[]>
+---@return string[] off nil for another list name (lua_refused)
 function coe5.randomEventsOff() end
 
 ---The game's world events, in the game's monthly order: the long seasons, Hades, the Monument of
@@ -2989,25 +3265,27 @@ function coe5.gameEvents() end
 ---The game still finds the event's place and unit as it always does (an Ancient Forest's Green
 ---Enchantress for the Primal gate), and with none on the map the event doesn't happen. A gold mine's
 ---attack and Young Dvala happen at the first square the game finds. Cardinal Intervenes and the
----sixth and seventh seals need fewer than 7 seals broken, and the sixth and seventh leave the count
----at 6 and 7. Two events queued for one month that change the same code two ways, or that both set
+---sixth seal need fewer than 6 seals broken and the seventh fewer than 7, and the sixth and seventh
+---leave the count at 6 and 7. Two events queued for one month that change the same code two ways, or that both set
 ---or break seals, wait: the second fires the month after. Only the host fires events in a LAN game.
 ---@param name string an event's name, from coe5.gameEvents()
----@return boolean queued false when refused: outside a game (reason=no_game), no such event (unknown_event), one already queued (already_queued), a seal breaker at 7 seals (seals_done), 16 events already queued (queue_full), a patch this game build can't take (game_code_differs, patch_unavailable), each logged as lua_refused; on a LAN client, client_write_lost
+---@return boolean queued false when refused: outside a game (reason=no_game), no such event (unknown_event), one already queued (already_queued), a seal breaker with its seals broken already (seals_done), 16 events already queued (queue_full), a patch this game build can't take (game_code_differs, patch_unavailable), each logged as lua_refused; on a LAN client, client_write_lost
 function coe5.queueGameEvent(name) end
 
 ---Draws a mod's terrain (a number past 355) on the world map with a game terrain's looks, at script
----load only, as a terrainlooks block does. `ground`: the game terrain whose ground it takes (its
+---load only, as a terrainart block does. `ground`: the game terrain whose ground it takes (its
 ---place in the blend order, its edges and its snow; a Sea's, Shallow Sea's or Lake's stays water all
 ---year, a Frozen Sea's stays ice all year, and a River's or Frozen River's is river water when warm
 ---and ice below freezing); `picture` ("./file.tga",
 ---sides powers of two) is drawn instead of that ground's picture on this terrain's squares only. `decor`: the game terrain whose
 ---decorations it takes, exactly; `sprites` = {[40] = "./pool.tga"} draws tree.trs sprite 40 of them
----as the picture (a .tga or .png), on this terrain only. Terrains by number or name.
----@param looks {terrain: integer|string, ground: integer|string|nil, picture: string|nil, decor: integer|string|nil, sprites: table<integer, string>|nil}
+---as the picture (a .tga or .png), on this terrain only. The ground stays on its
+---squares under a terrain placed there later, and a burned one turns back into this terrain, unless
+---this terrain is a forest. Terrains by number or name.
+---@param art {terrain: integer|string, ground: integer|string|nil, picture: string|nil, decor: integer|string|nil, sprites: table<integer, string>|nil}
 ---The ground picture also shows in battle, on the cells of the battle square's ground.
----@return boolean set false when refused (lua_refused reason=not_at_load, no_terrain, unknown_terrain, not_a_mod_terrain, not_a_game_terrain, no_looks, no_decor, no_ground, looks_taken, bad_sprite, too_many_sprites, not_a_tga, size_not_power_of_two, icon_not_found, hook_not_installed)
-function coe5.setTerrainLooks(looks) end
+---@return boolean set false when refused (lua_refused reason=not_at_load, no_terrain, unknown_terrain, not_a_mod_terrain, not_a_game_terrain, no_looks, no_decor, no_ground, bad_sprite, too_many_sprites, hook_not_installed). A picture that can't be used is left out and the rest stands: true, with lua_refused reason=icon_not_found, not_a_tga or size_not_power_of_two
+function coe5.setTerrainArt(art) end
 
 ---Declares a sprite pack of the running mod, at script load only, as a newspritepack and its spr lines do: `pictures`
 ---is a "./file.tga" (or .png) or "./folder/" (every .tga and .png in it, in name order), or a list of them,
@@ -3015,7 +3293,7 @@ function coe5.setTerrainLooks(looks) end
 ---pack is its mod's: another mod's lines can't name it.
 ---@param name string
 ---@param pictures string|string[]
----@return boolean set false when refused (lua_refused reason=not_at_load, no_name, no_pictures, bad_list, pack_taken, icon_not_found, icon_wrong_case, bad_icon, bad_picture, folder_not_found, folder_wrong_case, bad_folder, empty_folder, too_many_pictures, out_of_memory)
+---@return boolean set false when refused (lua_refused reason=not_at_load, no_name, no_pictures, bad_list, icon_not_found, icon_wrong_case, bad_icon, bad_picture, folder_not_found, folder_wrong_case, bad_folder, empty_folder, too_many_pictures, out_of_memory)
 function coe5.setSpritePack(name, pictures) end
 
 ---Draws the running mod's sprite packs on a terrain (by number or name), at script load only, as a
@@ -3124,53 +3402,59 @@ function coe5.addModCommand(name, handler) end
 ---map's event file, before CoE5SE or the game reads it, and returns nil to leave the line as it is, a
 ---new line to read in its place, or false (or "") to drop it. A new line is read as if the mod had
 ---written it, CoE5SE's words included, and goes on to the next alterCommand of the same command: they
----run in load order. A content line comes at the level the game reads its command (t.level: 2, or 1 for
+---run in load order. A content line comes at the level the game reads its command (line.level: 2, or 1 for
 ---icon, description, coeversion, modversion and modprio, or 4 for spr1, spr2, spr and sample); a line
----in an event only in an event pass (level 3), with t.event true, t.player, t.squareEvent, and t.x and
----t.y, the event's square (-1 in a squareevent). t.command is the command in lowercase (a trigger
----without its + or -, which is t.sign, 1 or -1), t.args the rest of the line, t.line the whole line,
----t.mod the mod's name (nil for a map's events). In a LAN game it runs for a content mod only.
+---in an event only in an event pass (level 3), with line.event true, line.player, line.squareEvent, and line.x and
+---line.y, the event's square (-1 in a squareevent). line.command is the command in lowercase (a trigger
+---without its + or -, which is line.sign, 1 or -1), line.args the rest of the line, line.line the whole line,
+---line.mod the mod's name (nil for a map's events). In a LAN game it runs for a content mod only.
 ---@param command string one of the game's commands, any case; a trigger with or without its sign
----@param fn fun(t: {command: string, args: string, line: string, mod: string|nil, level: integer, event: boolean|nil, sign: integer|nil, player: integer|nil, squareEvent: boolean|nil, x: integer|nil, y: integer|nil}): string|false|nil
+---@param fn fun(line: {command: string, args: string, line: string, mod: string|nil, level: integer, event: boolean|nil, sign: integer|nil, player: integer|nil, squareEvent: boolean|nil, x: integer|nil, y: integer|nil}): string|false|nil
 ---@return boolean added false when refused (lua_refused reason=not_in_commands_file, not_a_game_command, out_of_memory, script_stopped); a result that is not a string, false or nil is lua_refused reason=bad_result, once, and a new line over 49,999 bytes or with a line break is lua_refused reason=line_too_long or two_lines, and the line is read as it was
 function coe5.alterCommand(command, fn) end
 
 ---Answers one of the game's event triggers in place of the game, from your <ModName>_commands.lua
 ---only, while it loads. `fn` runs where the game would check the trigger: in a playerevent once, on
 ---the event's square (not at all when it has none, as the game skips the line), and in a squareevent
----once for each square still marked, with t.x and t.y; after randloc, setloc or the like it is the
+---once for each square still marked, with line.x and line.y; after randloc, setloc or the like it is the
 ---event's square each time, as for the game. It returns whether the trigger holds there, as written
 ---with +; CoE5SE turns the answer around for a - line, as the game does. True keeps the square (the
 ---event goes on), false drops it (a playerevent fails, and a squareevent fails when no square is
 ---left), and nil leaves the square to the next alterEventTrigger or to the game. For hascom, hascomhere, hasunit,
 ---hasunithere and hasaffunithere, a unit holds too and becomes the unit the actions after act on
 ---(killunit, promote, makeaff, comname, gainxp, newitem), as the unit the game finds does. The fields
----of t are coe5.alterCommand's. In a LAN game it runs for a content mod only, on the host, where
+---of line are coe5.alterCommand's. In a LAN game it runs for a content mod only, on the host, where
 ---events run.
 ---@param trigger string one of the game's triggers, with or without its + or -
----@param fn fun(t: {command: string, args: string, line: string, mod: string|nil, level: integer, event: boolean, sign: integer, player: integer, squareEvent: boolean, x: integer, y: integer}): boolean|integer|nil
+---@param fn fun(line: {command: string, args: string, line: string, mod: string|nil, level: integer, event: boolean, sign: integer, player: integer, squareEvent: boolean, x: integer, y: integer}): boolean|integer|nil
 ---@return boolean added false when refused (lua_refused reason=not_in_commands_file, not_a_game_command, not_a_trigger, out_of_memory, script_stopped); a result of another type, or a unit past 98998, is lua_refused reason=bad_result, once
 function coe5.alterEventTrigger(trigger, fn) end
 
----Does one of the game's event actions in place of the game, from your <ModName>_commands.lua only,
----while it loads. `fn` runs where the game would act: in a playerevent once, on the event's square
----(not at all when it has none), and in a squareevent once for each marked square, with t.x and t.y
----(the event's square each time after randloc and the like). It returns true when it did the
----action there, so the game's action skips that square; anything else leaves the square to the next
----alterEventAction or to the game. The fields of t are coe5.alterCommand's. In a LAN game it runs for a content
----mod only, on the host, where events run.
----@param action string one of the game's event actions
----@param fn fun(t: {command: string, args: string, line: string, mod: string|nil, level: integer, event: boolean, player: integer, squareEvent: boolean, x: integer, y: integer}): boolean|nil
+---Does one of the game's 36 Event Actions in place of the game, from your <ModName>_commands.lua only,
+---while it loads (any case). Valid actions: randloc, scatterloc, setloc, targetunitloc, alterterrain,
+---killsquare, addresources, namesquare, holdit, reveal, newunits, removecorpses, removehumanoidcorpses,
+---removeanimalcorpses, changeowner, killunit, promote, promoteunits, comname, gainxp, newitem, randitem,
+---randmisc, removeitem, makestationary, makeblind, makediseased, makenhwound, makeaff, makeben,
+---makeminoraff, cureoneaff, message, setvar, addvar, copyvar. Triggers (such as varequal), event
+---headers (playerevent, squareevent, endevent), and putcorpses are refused with not_an_action;
+---openportal, closeportal and portalloc are refused with not_a_game_command.
+---`fn` runs once in a playerevent (skipped if it has no square) and once per marked square in a
+---squareevent: return true to skip the game's action on that square (for single-run actions like
+---setvar or message in a squareevent, return true on every square or the game still runs it).
+---line.args holds the text after the word (e.g. "<var> <value>" for setvar; ritual setvar uses
+---coe5.alterCommand instead). In LAN, runs for a content mod only, on the host.
+---@param action string one of the game's 36 event actions
+---@param fn fun(line: {command: string, args: string, line: string, mod: string|nil, level: integer, event: boolean, sign: integer, player: integer, squareEvent: boolean, x: integer, y: integer}): boolean|nil
 ---@return boolean added false when refused (lua_refused reason=not_in_commands_file, not_a_game_command, not_an_action, out_of_memory, script_stopped)
 function coe5.alterEventAction(action, fn) end
 
 ---Runs `fn` after the game reads each content line whose first word is `command`, from your
----<ModName>_commands.lua only, while it loads, to set right what the line did with coe5.set. t has
----coe5.alterCommand's fields and the records the line's block is on, -1 for none: t.monster, t.weapon,
----t.item, t.class, t.terrain, t.ritual (coe5.set("monster", t.monster, "hp", 30)). Its result is unused.
+---<ModName>_commands.lua only, while it loads, to set right what the line did with coe5.set. line has
+---coe5.alterCommand's fields and the records the line's block is on, -1 for none: line.monster, line.weapon,
+---line.item, line.class, line.terrain, line.ritual (coe5.set("monster", line.monster, "hp", 30)). Its result is unused.
 ---In a LAN game it runs for a content mod only.
 ---@param command string one of the game's content commands
----@param fn fun(t: {command: string, args: string, line: string, mod: string|nil, level: integer, monster: integer, weapon: integer, item: integer, class: integer, terrain: integer, ritual: integer})
+---@param fn fun(line: {command: string, args: string, line: string, mod: string|nil, level: integer, monster: integer, weapon: integer, item: integer, class: integer, terrain: integer, ritual: integer})
 ---@return boolean added false when refused (lua_refused reason=not_in_commands_file, not_a_game_command, not_a_content_command, out_of_memory, script_stopped)
 function coe5.alterCommandAfter(command, fn) end
 
@@ -3183,16 +3467,16 @@ function coe5.alterCommandAfter(command, fn) end
 ---mod's .c5se has a maxdata line (maxdata 50).
 ---@param name string up to 64 characters, no / \ : * ? " < > |, not starting or ending with a space or a dot
 ---@return boolean named false for a name that isn't one plain folder name (logged as lua_refused)
-function coe5.dataFolder(name) end
+function coe5.setDataFolder(name) end
 
 ---Reads data file `name`.ini from your data folder, as t[section][key] = value. Values are strings:
 ---use tonumber for numbers. Keys before the first [section] line are in t[""]. A line it can't read
 ---(a [ with no ], a line with no =) is skipped, and the rest still reads (logged as bad_lines).
----@param name string the file's name without .ini: the same rules as coe5.dataFolder's
+---@param name string the file's name without .ini: the same rules as coe5.setDataFolder's
 ---@return table<string, table<string, string>>|nil t nil when there is no such file, the file is over 1 MB, or the name breaks a rule (logged as lua_refused); in a LAN game nil for a content mod (lan_local_data)
 function coe5.readIni(name) end
 
----Writes t[section][key] = value as data file `name`.ini in your data folder, in place of the old
+---Writes data[section][key] = value as data file `name`.ini in your data folder, in place of the old
 ---file, sections and keys in sorted order. Section names and keys are strings, each section a table,
 ---and values strings or numbers: a number or other key, a NUL byte in a section name or key, or a
 ---value of another type (problem=not_text) is refused. A section name, key or value over 1,024 bytes
@@ -3201,9 +3485,9 @@ function coe5.readIni(name) end
 ---or a space or tab at either end. One refused section name, key or value fails the whole write:
 ---nothing is written and the old file stays as it was. Split a long list over several keys.
 ---@param name string the file's name without .ini
----@param t table<string, table<string, string|number>>
+---@param data table<string, table<string, string|number>>
 ---@return boolean written false when something is refused, the file would pass 1 MB, your mod's area would pass 10 MB or its .c5se's maxdata (data_quota), or it can't be written (logged as lua_refused)
-function coe5.writeIni(name, t) end
+function coe5.writeIni(name, data) end
 
 ---The names of the data files in your data folder, without .ini, sorted.
 ---@return string[] names empty in a LAN game for a content mod (lan_local_data)
@@ -3231,12 +3515,10 @@ function coe5.deleteIni(name) end
 ---@return string|nil reason with an editor field's table, the reason when the fight was refused
 function coe5.testBattle(monster, spell, enemy, count, standIn) end
 
----Adds a line to the unit card's traits, after vanilla and CoE5SE's (Polymorph Immunity and the rest), on
----each unit `visible` says true for. Call it while your script loads.
+---Adds a line to the unit card's traits (not item cards), after vanilla and CoE5SE traits, on each unit `visible` returns true for. Call while your script loads.
 ---@param line {label: string, text?: string, icon?: integer|string, visible: fun(unit: integer, monster: integer): boolean}
----label up to 63 characters; icon a game icon number (0 to 667) or a picture in your mod's folder ("./icon.tga",
----32 x 32), 211 (Magic Shield) when left out; visible runs each time the card draws, on every machine of a LAN game that draws it.
----@return integer|false id false when refused (lua_refused): no_label, label_too_long, no_visible, bad_icon (plus findModImage's), too_many_pictures, out_of_memory
+---label 1 to 63 characters; text optional description (up to 511 characters, truncated without refusal) shown when the player clicks the line on the unit card; icon 0 to 667 or mod image path (defaults to 211; bad icons fall back to 211 and log trait_icon_fallback instead of refusing); visible runs each draw.
+---@return integer|false id false when refused (lua_refused): no_label, label_too_long, no_visible, out_of_memory
 function coe5.addTraitLine(line) end
 
 ---Gives a unit an affliction. A name a mod declared with newaffliction "<name>" is given as makeaff "<name>" does:
@@ -3260,40 +3542,40 @@ function coe5.giveAffliction(unit, affliction) end
 ---@return boolean|nil cured a mod's: true when the unit held it, false when not; the game's: true; nil when refused (lua_refused): no_unit, unknown_affliction, out_of_memory
 function coe5.cureAffliction(unit, affliction) end
 
----Whether a unit holds one of the mods' afflictions.
+---Whether a unit holds a mod-declared affliction (newaffliction). For vanilla afflictions, test bits of unitStateFlags (for example Blind is bit 26: coe5.get("unitStateFlags", unit) & (1 << 26) ~= 0, after checking the unit is alive so the read isn't nil).
 ---@param unit integer a unit
 ---@param name string the affliction's name
 ---@return boolean|nil holds nil when refused (lua_refused): no_unit, unknown_affliction, out_of_memory
-function coe5.hasAffliction(unit, name) end
+function coe5.hasModAffliction(unit, name) end
 
 ---The names of the mods' afflictions a unit holds, in the order the mods declared them.
 ---@param unit integer a unit
 ---@return string[]|nil names nil when refused (lua_refused): no_unit
-function coe5.unitAfflictions(unit) end
+function coe5.unitModAfflictions(unit) end
 
 ---The living units holding one of the mods' afflictions, lowest index first; no walk of the unit table.
 ---@param name string the affliction's name
 ---@return integer[]|nil units nil when refused (lua_refused): unknown_affliction, out_of_memory
-function coe5.afflictedUnits(name) end
+function coe5.unitsWithModAffliction(name) end
 
 ---The turn (coe5.turn()) a unit was given one of the mods' afflictions.
 ---@param unit integer a unit
 ---@param name string the affliction's name
 ---@return integer|nil turn nil when the unit doesn't hold it, or when refused (lua_refused): no_unit, unknown_affliction, out_of_memory
-function coe5.afflictionTurn(unit, name) end
+function coe5.modAfflictionGivenTurn(unit, name) end
 
----The number a script keeps with a unit's affliction (coe5.setAfflictionValue), 0 until one is set.
+---The number a script keeps with a unit's affliction (coe5.setModAfflictionValue), 0 until one is set.
 ---@param unit integer a unit
 ---@param name string the affliction's name
 ---@return integer|nil value nil when the unit doesn't hold it, or when refused (lua_refused): no_unit, unknown_affliction, out_of_memory
-function coe5.afflictionValue(unit, name) end
+function coe5.modAfflictionValue(unit, name) end
 
 ---Sets the turn a unit's affliction counts as given. In a battle replay it lasts until the replay ends.
 ---@param unit integer a unit
 ---@param name string the affliction's name
 ---@param turn integer a turn
 ---@return boolean|nil set false when the unit doesn't hold it, nil when refused (lua_refused): no_unit, unknown_affliction, bad_value, out_of_memory
-function coe5.setAfflictionTurn(unit, name, turn) end
+function coe5.setModAfflictionGivenTurn(unit, name, turn) end
 
 ---Keeps a number with a unit's affliction, such as the player whose monster gave it. It goes with the unit into
 ---saves, LAN turns and battle replays. In a battle replay it lasts until the replay ends.
@@ -3301,7 +3583,7 @@ function coe5.setAfflictionTurn(unit, name, turn) end
 ---@param name string the affliction's name
 ---@param value integer any 32-bit number
 ---@return boolean|nil set false when the unit doesn't hold it, nil when refused (lua_refused): no_unit, unknown_affliction, bad_value, out_of_memory
-function coe5.setAfflictionValue(unit, name, value) end
+function coe5.setModAfflictionValue(unit, name, value) end
 
 ---What one of your mod's afflictions does to a unit holding it: fn runs at each read of the site's stat for such a
 ---unit, as the game's afflictions change a stat inside the function that works it out. fn(unit, value, ...)
@@ -3309,11 +3591,12 @@ function coe5.setAfflictionValue(unit, name, value) end
 ---UNIT_INCAPACITATED return true or false; for BATTLE_ATTACK and BATTLE_ADVANCE_UNIT value is true, and false skips the
 ---attack or the move. Sites: UNIT_STRENGTH_BONUS (Strength), UNIT_MORALE, UNIT_MR, UNIT_BATTLE_RANK, UNIT_MAX_HP,
 ---UNIT_PATH_BONUS, UNIT_BLINDNESS, UNIT_INCAPACITATED, UNIT_FIRE_RESISTANCE, UNIT_ARMOR, UNIT_TRAIT_FLAGS,
----UNIT_MOVE_FLAGS, UNIT_BATTLE_STRENGTH, UNIT_STATE_FLAGS, BATTLE_ATTACK, BATTLE_ADVANCE_UNIT, ATTACK_INIT, and UNIT_ABILITY, which is
+---UNIT_MOVE_FLAGS, UNIT_BATTLE_STRENGTH, UNIT_STATE_FLAGS, BATTLE_ATTACK, BATTLE_ADVANCE_UNIT, BATTLE_ATTACK_INITIATIVE, and UNIT_ABILITY, which is
 ---no site: fn(unit, value, ability) gives the unit an amount of an ability, value what the afflictions gave it so far (0 at
 ---first), and the game takes it in every total of the ability as one more item holding it: added where the game adds an
----ability's values, the larger kept where it takes the largest. No temporary ability slot is used. A unit holding none runs no
----Lua. Inside fn, coe5.afflictionValue, coe5.afflictionTurn and coe5.hasAffliction of `unit` always answer.
+---ability's values, the larger kept where it takes the largest. An amount of an ability that points at another monster is left out
+---where coe5.set("unitAbility") would refuse it (out_of_range). No temporary ability slot is used. A unit holding none runs no
+---Lua. Inside fn, coe5.modAfflictionValue, coe5.modAfflictionGivenTurn and coe5.hasModAffliction of `unit` always answer.
 ---Effects run inside every coe5.wrap of the site, in the order the mods declared the afflictions; nothing is kept
 ---between reads. A name no newaffliction declares yet waits for its mod. A shield, fast or teleport bit an effect adds on
 ---UNIT_TRAIT_FLAGS or UNIT_MOVE_FLAGS reaches the battle as a wrap's does.
@@ -3321,18 +3604,19 @@ function coe5.setAfflictionValue(unit, name, value) end
 ---@param site coe5.Site|"UNIT_ABILITY" one of the sites above, or UNIT_ABILITY
 ---@param fn fun(unit: integer, value: integer|boolean, ...: integer): integer|boolean|nil
 ---@return boolean|nil added true, nil when refused (lua_refused): unknown_site, bad_value, too_many_afflictions, site_unavailable, out_of_memory
-function coe5.afflictionEffect(name, site, fn) end
+function coe5.modAfflictionEffect(name, site, fn) end
 
 ---The words of one of your mod's afflictions on the unit stats screen, worked out for each unit holding it: fn(unit, value)
 ---returns the line's label in place of the affliction's name, and the text its click shows in place of descr.
----value is the unit's coe5.afflictionValue. A label that isn't a string keeps the name and descr; a text that isn't
+---value is the unit's coe5.modAfflictionValue. A label that isn't a string keeps the name and descr; a text that isn't
 ---a string keeps descr. The line keeps the affliction's icon. fn runs each time the card draws, on every machine
----of a LAN game that draws it. One function an affliction: another mod's is refused while the first's runs.
+---of a LAN game that draws it. When several mods give one affliction a function, the mod latest in load order has the
+---line, and an earlier mod's has it again if that script stops. A second call from one script replaces its first.
 ---A name no newaffliction declares yet waits for its mod.
 ---@param name string the affliction's name, case ignored
 ---@param fn fun(unit: integer, value: integer): string|nil, string|nil label up to 63 characters, text up to 511 (cut beyond)
----@return boolean|nil added true, nil when refused (lua_refused): bad_value, card_line_taken, too_many_afflictions, out_of_memory
-function coe5.afflictionCardLine(name, fn) end
+---@return boolean|nil added true, nil when refused (lua_refused): bad_value, too_many_afflictions, out_of_memory
+function coe5.modAfflictionCardLine(name, fn) end
 
 ---One record of the game's spell table, mods' spells included: its name, path, level, the weapon that is
 ---its effect, and the damage value the weapon is used with.
@@ -3428,7 +3712,7 @@ function coe5.showTestFieldReport(report, first, second, third) end
 
 ---Ends the test field's running battle (coe5.fightTestField) as the battle screen's skip to the end does:
 ---nothing more drawn, no delay, the battle over. Call it from a BATTLE_WAIT wrap during the battle.
-function coe5.stopTestFight() end
+function coe5.stopTestFieldFight() end
 
 ---Closes the test field: its units gone, and everything it borrowed put back.
 ---On an editor field only the units it made go, wherever they stand, and it returns true, or false and a reason.
@@ -3444,18 +3728,31 @@ function coe5.closeTestField() end
 ---@return integer[] terrains
 function coe5.testFieldTerrains() end
 
----The Windows stock contexts that can be verified on open. Does not load a field.
----Reports field bounds, minimumWidthVersion, context API versions and loaded terrain rows.
----@return table|nil info
----@return string|nil reason
+-- Shared rules for the test field calls below:
+-- - Callable only at the main menu (no game running) for the mod that opened the field (coe5.openTestField),
+--   except testFieldEditorCapabilities, testFieldEnvironmentInfo, testFieldTerrainInfo and testFieldSceneryTypes,
+--   which need no open field. Calling from a coroutine is a Lua error. An editor field is one opened with terrain,
+--   allowMultipleUnique, emptyEditor, or minimumWidth.
+-- - Battle cells: x 0 to width - 1, y 0 to 19 (upward); a unit's x, y is its lowest x, y cell. Owners: 0 friends,
+--   24 enemies, 31 objects/scenery.
+-- - `session` counts editor fields opened since launch; `generation` identifies one unit/object instance in its slot.
+-- - Safe update calls: outside BATTLE_DRAW (after coe5.drawTestField() returns, or in BATTLE_WAIT after next).
+-- - Read refusal reasons: game_code_differs, not_open, not_owner, not_main_menu.
+-- - Unit-edit refusal reasons add: field_transaction_active, retirement_in_progress, not_editor_field, in_fight,
+--   final_read_only, cleanup_unverified, bad_unit, not_on_field, dead_unit.
+-- - Scenery refusal reasons: read reasons plus draw_read_only, not_editor_field, not_editor_preparation,
+--   water_scenery_unverified, field_context_mismatch, scenery_identity_unverified.
+-- - If a failure returns cleanup_unverified (field locked), call coe5.closeTestField() before opening a new field.
+
+---Windows-only stock test-field bounds, API versions and terrain catalog, without opening a field.
+---`minimumColumns` (32) and `maximumColumns` (1536) are openTestField's `minimumWidth` bounds; `rows` is 20.
+---@return {rows: integer, minimumColumns: integer, maximumColumns: integer, minimumWidthVersion: integer, actorStateVersion: integer, environmentStateVersion: integer, templateContextVersion: integer, towerContextVersion: integer, waterContextVersion: integer, terrains: {id: integer, name: string, battleMapFlags: integer, verifiedNeutralField: boolean, verifiedTemplateField: boolean, nativeTemplate?: string}[]}|nil info
+---@return string|nil reason game_code_differs when refused
 function coe5.testFieldEnvironmentInfo() end
 
----Read the owner's explicit stock test-field context and native template selection.
----Windows 5.43. Reports the current plane, dimensions, siege/tower/sea flags,
----observed stock template name, whether a replacement was selected, and the ships of each side at sea
----(attackerShips, defenderShips; boatCountA and boatCountB are their archived names, the same values).
----@return table|nil state
----@return string|nil reason
+---Reads the open field's terrain context, dimensions, flags, template name and ships (Windows only; field must have been opened with `terrain` given, else unverified_context).
+---@return {version: integer, session: integer, terrain: integer, plane: integer, ground: integer, temperature: integer, width: integer, height: integer, fortParts: integer, atSea: boolean, siege: boolean, tower: boolean, underground: boolean, attackerShips: integer, defenderShips: integer, boatCountA: integer, boatCountB: integer, nativeTemplate: string, setupReturned: boolean, nativeTemplateObserved: boolean, customMapReplaced: boolean, scope: string}|nil state
+---@return string|nil reason read reasons or unverified_context
 function coe5.testFieldEnvironmentState() end
 
 ---Read a loaded terrain's native name, flag bits and complete fort parts. On Windows with matching
@@ -3468,75 +3765,73 @@ function coe5.testFieldEnvironmentState() end
 ---@return string|nil reason bad_terrain or game_code_differs if no record was returned
 function coe5.testFieldTerrainInfo(id) end
 
----Verified stock scenery definitions for Windows 5.43, without opening a field.
----Version 0 means unavailable. Each type has an exact loaded monster ID, owner, layer, dimensions, standable flag and role.
----@return {version: integer, types: table[]} catalog
+---Stock scenery catalog (Windows only, needs no open field; version 0 if unavailable). Pass `monster` to addTestFieldScenery (`coe5.get("monsterName", monster)` gives its name); `role` is "wall", "parapet", "stairs" or "other"; `standable` is true for parapets and stairs.
+---@return {version: integer, types: {monster: integer, role: string, standable: boolean, owner: integer, width: integer, height: integer, layer: string}[]} catalog
 function coe5.testFieldSceneryTypes() end
 
----Read authored scenery in the owner's preparation field.
----Each object includes its generation, exact monster ID, anchor, owner, health and standable flag.
----@return {version: integer, session: integer, objects: table[]}|nil state
----@return string|nil reason
+---Reads script-placed scenery on an `emptyEditor = true` field before its fight (Windows only). Pass `object.unit`, top-level `state.session`, and `object.generation` to moveTestFieldScenery and removeTestFieldScenery.
+---@return {version: integer, session: integer, objects: {unit: integer, generation: integer, monster: integer, owner: integer, hp: integer, x: integer, y: integer, width: integer, height: integer, standable: boolean, anchorLayer: string, creationSource: string}[]}|nil state
+---@return string|nil reason read reasons, not_editor_field, not_editor_preparation, water_scenery_unverified, cleanup_unverified, field_context_mismatch, scenery_identity_unverified
 function coe5.testFieldSceneryState() end
 
----Place an exact verified scenery definition at a zero-based battlefield cell.
----The object layer must be free. Standable scenery may share a verified army footprint.
----@param monster integer
----@param x integer
----@param y integer
----@return integer|nil unit
----@return string|nil reason
+---Places a scenery object on an `emptyEditor = true` field before its fight, outside BATTLE_DRAW (Windows only). `monster` comes from testFieldSceneryTypes().types[i].monster. Parapets and stairs may be placed under one unit; walls are refused with blocked. Ends any initial deployment receipt.
+---@param monster integer monster number from testFieldSceneryTypes()
+---@param x integer battle cell x
+---@param y integer battle cell y
+---@return integer|nil unit new scenery unit number (read generation from testFieldSceneryState()); nil when refused
+---@return string|nil reason scenery reasons, field_transaction_active, unsupported_scenery, off_field, blocked, native_scenery_refused, native_scenery_rejected, cleanup_unverified
 function coe5.addTestFieldScenery(monster, x, y) end
 
----Move an authored scenery object while keeping its native generation and health.
----@param unit integer
----@param session integer
----@param generation integer
----@param x integer
----@param y integer
+---Moves placed scenery on an `emptyEditor = true` field before its fight, outside BATTLE_DRAW, keeping unit, generation and hp (Windows only). Target cell must hold no unit or scenery (even for parapets). Ends any initial deployment receipt.
+---@param unit integer object.unit from testFieldSceneryState().objects
+---@param session integer state.session from testFieldSceneryState()
+---@param generation integer object.generation from testFieldSceneryState().objects
+---@param x integer new battle cell x
+---@param y integer new battle cell y
 ---@return true|nil moved
----@return string|nil reason
+---@return string|nil reason scenery reasons, field_transaction_active, stale_scenery, scenery_occupied, off_field, blocked, native_scenery_rejected, cleanup_unverified
 function coe5.moveTestFieldScenery(unit, session, generation, x, y) end
 
----Permanently remove the authored scenery with this session and generation.
----@param unit integer
----@param session integer
----@param generation integer
+---Removes placed scenery on an `emptyEditor = true` field before its fight, outside BATTLE_DRAW (Windows only; removeTestFieldUnit doesn't take scenery). Ends any initial deployment receipt.
+---@param unit integer object.unit from testFieldSceneryState().objects
+---@param session integer state.session from testFieldSceneryState()
+---@param generation integer object.generation from testFieldSceneryState().objects
 ---@return true|nil removed
----@return string|nil reason
+---@return string|nil reason scenery reasons, field_transaction_active, stale_scenery, scenery_occupied, out_of_memory, cleanup_unverified
 function coe5.removeTestFieldScenery(unit, session, generation) end
 
----Open the read-only native card for a verified feature at this zero-based cell.
----A final capture is inspectable only while its live identity and position still match.
----@param x integer
----@param y integer
----@param final? boolean
----@return true|nil shown
----@return string|nil reason
+---Opens the game's read-only card for a verified battlefield feature at (x, y) (battle-map wall/object, scattered tree/boulder, placed scenery, or gate; never a side's unit; a unit standing on scenery is checked first and returns not_a_verified_scenery_or_structure). Needs at least one draw (drawTestField or BATTLE_WAIT), outside BATTLE_DRAW (Windows only).
+---@param x integer battle cell x
+---@param y integer battle cell y
+---@param final? boolean required (true) after the fight ends; refused before
+---@return true|nil shown true once closed; nil when refused
+---@return string|nil reason read reasons, in_fight, no_final_state, feature_inspect_unavailable, feature_card_not_ready, off_field, feature_identity_unverified, not_a_verified_scenery_or_structure, final_feature_unavailable, final_feature_changed_or_removed, field_transaction_active
 function coe5.inspectTestFieldFeature(x, y, final) end
 
----Windows 5.43. Read the visible state and rectangle of the owned field's
----native battle-log overlay. Reports the native toggle action and line count
----when available. The overlay has no reserved map space.
----@return table|nil state
----@return string|nil reason
+---Reads the battle-log overlay state on an editor field (Windows only). `toggleAction` is 12 (the id a BATTLE_WAIT wrap returns to toggle the log, not coe5.keyAction.battleLog). `rect` (UI units, left/bottom) and `lineCount` (0 to 2500) are present when their valid flags are true.
+---@return {version: integer, session: integer, phase: string, visible: boolean, overlay: boolean, reservesMapSpace: boolean, toggleAction: integer, rectValid: boolean, rect?: {x: number, y: number, width: number, height: number}, lineCountValid: boolean, lineCount?: integer, scrollOffset: integer, scope: string}|nil state
+---@return string|nil reason read reasons, not_editor_field, field_transaction_active, cleanup_unverified, log_session_unverified, log_state_unverified
 function coe5.testFieldLogState() end
 
----Windows 5.43. Show or hide the owner's native battle-log overlay.
----Requires a safe update call, outside drawing. The original visibility
----is restored on close. Combat, message generation and reports continue.
+---Shows or hides the battle-log overlay on an editor field (Windows only; restored on close). Call outside BATTLE_DRAW: right after coe5.drawTestField() returns, or in a BATTLE_WAIT wrap (refused in BATTLE_DRAW with draw_read_only).
 ---@param visible boolean
 ---@return boolean accepted
----@return string|nil reason
+---@return string|nil reason bad_type, draw_read_only, testFieldLogState's reasons, log_verification_failed, log_rollback_failed
 function coe5.setTestFieldLogVisible(visible) end
 
----Read the native water cover and drowning predicate for a living owned actor
----at a hypothetical anchor. Windows 5.43. Does not move, damage or board the actor.
----@param unit integer
----@param x integer
----@param y integer
----@return table|nil state fields include cellWater, willDrown, waterMobile and ship
----@return string|nil reason
+---Tests whether a unit would drown without moving, damaging or boarding it (Windows 5.43).
+---`cellWater` means water with no living unit to stand on at (x, y). `waterMobile` means the
+---unit flies, swims or floats. `willDrown` requires water at both the first and last cells
+---of the unit and no water mobility. `ship` means the unit is a ship.
+---Refused for bad_anchor if the unit won't fit, or for not_actor, bad_unit, dead_unit,
+---not_on_field, bad_monster, bad_sprite, bad_footprint, not_open, not_editor_field, not_owner,
+---not_main_menu, in_fight, final_read_only, field_transaction_active, retirement_in_progress,
+---cleanup_unverified, context_changed or game_code_differs.
+---@param unit integer living unit on the calling mod's open editor test field
+---@param x integer battle cell x for the unit's top left corner
+---@param y integer battle cell y for the unit's top left corner
+---@return {cellWater: boolean, willDrown: boolean, waterMobile: boolean, ship: boolean, version: integer, x: integer, y: integer, moveFlags: integer, scope: string, monster: integer, unit: integer, width: integer, height: integer, exact: boolean, instance: boolean, source: string, anchor: string, spawnVariantVerified: boolean}|nil state water and size at the proposed position, nil when refused
+---@return string|nil reason refusal reason, absent on success
 function coe5.testFieldWaterState(unit,x,y) end
 
 ---@class coe5.TestFieldPlacement
@@ -3545,24 +3840,18 @@ function coe5.testFieldWaterState(unit,x,y) end
 ---@field x integer exact anchor column
 ---@field y integer exact anchor row
 
----Windows 5.43. Apply a complete roster's exact anchors inside an owned field.
----Retains verified fixed structures and scenery. Checks the entire footprint,
----native passability, unchanged actor bodies and final anchor readback.
----Optional initialReceipt permits only evacuation of verified native initial
----actor overlap. Reports byteRollbackVerified separately from healthy rollback; detail.debug holds
----byteRollbackVerified, nativeStand0 and nativeStand4 again, CoE5SE's diagnostics.
----If rollback cannot be verified, close the quarantined field and use the saved setup.
----@param targets coe5.TestFieldPlacement[]
----@param options? {initialReceipt: integer}
+---Applies exact cell anchors for every living unit of both sides at once (all or none) on an editor field opened with `terrain`, before its fight, outside BATTLE_DRAW (after drawTestField or in BATTLE_WAIT; Windows only).
+---If vanilla deployment overlapped units (`current_actor_overlap`), pass `options = {initialReceipt = receipt.token}` from testFieldInitialDeployment() (only when `receipt.eligible` is true, with every row's `generation` set; one-use; a refusal while using a receipt locks the field).
+---@param targets coe5.TestFieldPlacement[] one row per living unit of both sides (missing any gives incomplete_actor_roster)
+---@param options? {initialReceipt: integer} pass testFieldInitialDeployment().token only when eligible is true
 ---@return boolean accepted
----@return string|nil reason
----@return table detail
+---@return string|nil reason nil on success; read/context reasons, current_actor_overlap, bad_initial_receipt, initial_receipt_unavailable, incomplete_actor_roster, off_field, blocked, native_stand_rejected, native_terrain_rejected, deployment_verification_failed, field_transaction_active, draw_read_only
+---@return {version: integer, units: integer, unit: integer, x: integer, y: integer, object: integer, phase: string, blockerKind: string, wroteAnchors: boolean, anchorsRestored: boolean, rollbackVerified: boolean, byteRollbackVerified: boolean, rollbackResult: string, finalHealthy: boolean, initialReceiptUsed: boolean, initialSession?: integer, sourceHealthy?: boolean, objectScope?: string, objectGeneration?: integer, objectMonster?: integer, objectOwner?: integer, objectSource?: string, debug?: table}|nil detail omitted on field_transaction_active
 function coe5.setTestFieldDeployment(targets, options) end
 
----Windows 5.43. Get one-use evidence captured by native opening for the current
----owner and generation. A receipt is eligible only for verified initial
----actor-only overlap and becomes invalid if the captured source changes.
----@return table receipt version, session, token, fresh, eligible, actors, overlaps and reason
+---Reads the one-use opening deployment snapshot for an editor field opened with `terrain` (Windows only; always returns a table, never nil).
+---When vanilla deployment overlapped units, `eligible` is true and `token` goes into setTestFieldDeployment's `options.initialReceipt`. When `reason` is "initial_repair_not_required", no units overlap: call setTestFieldDeployment(targets) without options. Any move or scenery edit invalidates the receipt (`no_initial_receipt`).
+---@return {version: integer, session: integer, token?: integer, fresh: boolean, eligible: boolean, sourceHealthy: boolean, completeRoster: boolean, actorOverlapOnly: boolean, reason?: string, actors: {unit: integer, generation: integer, monster: integer, owner: integer, x: integer, y: integer, width: integer, height: integer, kind: string, creationSource: string, provenanceVerified: boolean}[], overlaps: {unit: integer, otherUnit: integer, x: integer, y: integer}[]} receipt
 function coe5.testFieldInitialDeployment() end
 
 ---Windows 5.43. Change the owned field's duplicate-unique constructor policy
@@ -3593,33 +3882,21 @@ function coe5.setTestFieldMultipleUnique(enabled) end
 ---@return string|nil reason
 function coe5.testFieldUnitCondition(unit) end
 
----Windows 5.43. Restore the bounded condition subset after loadout restoration.
----Checks monster, footprint and derived maximum health. Preserves other flags,
----items and spells, and reports any unverified rollback.
+---Sets a living unit's condition on an editor field before its fight, all fields or none (Windows only). Start from testFieldUnitCondition(unit): may change `hp` (1 to 32767, not capped to maxHp), `xp` (0 to 32767), `kills` (0 to 32767), and `afflictionFlags` (or alias `injuryFlags`, bits 2^20 to 2^30, replacing all eleven). `version`, `monster`, `width` and `height` must match, and `maxHp` is not set here; it must already equal the derived maximum for the new xp, items and wounds (`native_max_hp_changed`).
 ---@param unit integer
 ---@param state coe5.TestFieldUnitCondition
 ---@return boolean accepted
----@return string|nil reason
----@return table detail
+---@return string|nil reason unit reasons, bad_actor_state, bad_injury_flags, actor_identity_changed, native_max_hp_changed, actor_state_readback_failed, restore_failed
+---@return {rollbackVerified: boolean, scope: string} detail
 function coe5.setTestFieldUnitCondition(unit, state) end
 
----What this CoE5SE's test field offers, for a script to check before it opens a field: uniqueGuard, state,
----pointerButtons, lifecycle, multipleUnique, emptyEditor, configuration, cursedRemoval, schoolLevelReduction.
----Windows-only optional capabilities include multipleUniquePolicy, battleLogVisibility and clearHeldItems.
----battleZoom, battleViewport, battleCenter and nativeMonsterInspectVersion advertise the Windows native presentation APIs.
----battleCombatZoom == 1 permits zoom and wheel input during your own editor fight.
----nativeReportVersion == 1 means fightTestField takes {report=true} on Windows.
----sceneryVersion advertises verified native scenery editing on supported Windows builds.
----and restoreHigherKnown, each 1 or 0; spellRecords, the spell table's size; equipmentPositions, 20; maxBaseSchoolLevel, 3.
----Windows adds minimumWidthVersion (1 for supported game code and lifecycle), minimumWidthMin and minimumWidthMax.
----@return {uniqueGuard: integer, state: integer, pointerButtons: integer, lifecycle: integer, multipleUnique: integer, emptyEditor: integer, spellRecords: integer, configuration: integer, cursedRemoval: integer, schoolLevelReduction: integer, restoreHigherKnown: integer, equipmentPositions: integer, maxBaseSchoolLevel: integer} capabilities
+---Capabilities of this CoE5SE's test field (1 supported, 0 not, plus sizes). Core fields appear on both builds; Windows adds optional fields including `unitRetirement` (omitted on Mac even though removeTestFieldUnit works there), `battleLogVisibility`, `clearHeldItems`, `battleZoom`, `battleCombatZoom`, `battleViewport`, `battleCenter`, `sceneryVersion`, `minimumWidthVersion`, `minimumWidthMin` (32), `minimumWidthMax` (1536), `individualNameVersion`, `individualNameMaxBytes` (47), `nativeLogLineBytes` (63).
+---@return {uniqueGuard: integer, state: integer, pointerButtons: integer, lifecycle: integer, multipleUnique: integer, emptyEditor: integer, spellRecords: integer, configuration: integer, cursedRemoval: integer, schoolLevelReduction: integer, restoreHigherKnown: integer, equipmentPositions: integer, maxBaseSchoolLevel: integer, unitRetirement?: integer, clearHeldItems?: integer, battleLogVisibility?: integer, nativeReportVersion?: integer, battleZoom?: integer, battleCombatZoom?: integer, battleViewport?: integer, battleCenter?: integer, nativeMonsterInspectVersion?: integer, sceneryVersion?: integer, structureProvenance?: integer, exactDeploymentVersion?: integer, initialDeploymentVersion?: integer, multipleUniquePolicy?: integer, individualNameVersion?: integer, individualNameMaxBytes?: integer, nativeLogLineBytes?: integer, minimumWidthVersion?: integer, minimumWidthMin?: integer, minimumWidthMax?: integer} capabilities
 function coe5.testFieldEditorCapabilities() end
 
----Takes one owned unit off your editor field and empties its cells. Windows uses permanent native retirement so
----a removed regenerative unit cannot re-enter a later fight. Check capabilities.unitRetirement == 1 for this behavior.
----If retirement_unverified is returned, keep the saved setup and close the field before attempting another edit.
----@param unit integer a unit of the field
----@return boolean removed false when refused (lua_refused): game_code_differs, not_open, not_editor_field, not_owner, in_fight, final_read_only, bad_unit, not_on_field, dead_unit, primary_commander (the commander of a field with one), bad_field, ambiguous_token (the unit stands on two cells), remove_failed
+---Removes one owned unit from an editor field before its fight without triggering death events or kills (scenery isn't accepted: not_on_field). Windows permanently retires it (`capabilities.unitRetirement == 1`, Windows-only field). On `retirement_unverified` (Windows), the field is locked: call closeTestField().
+---@param unit integer a unit from testFieldState().units
+---@return boolean removed false when refused (lua_refused): unit reasons (including field_transaction_active, retirement_in_progress, cleanup_unverified), primary_commander, bad_field, ambiguous_token, retirement_unverified (Windows), remove_failed (Mac)
 ---@return string|nil reason the reason, with that false
 function coe5.removeTestFieldUnit(unit) end
 
@@ -3689,10 +3966,9 @@ function coe5.testFieldSpellState(unit) end
 ---@return {stage: string, code: string, path: integer, spell: integer, actual: integer, allowed: integer, allowance: integer, level: integer}|nil detail
 function coe5.memorizeTestFieldSpell(unit, spell, on) end
 
----The units the game made for your last editor field: created, beforeCleanup and afterCleanup, each row a unit, its
----generation, monster, owner and square, and a reason: active, cleaned, already_dead, identity_replaced or
----cleanup_failed. Readable after the field closes, until the next editor field opens.
----@return table|nil lifecycle nil when refused (lua_refused): game_code_differs, lifecycle_unavailable, no_session, not_owner
+---Audit table of every unit, scenery piece and battle-map object created for your last editor field, readable after close until a new editor field opens (both computers).
+---In each row of `created`, `beforeCleanup` and `afterCleanup`, `worldX` and `worldY` are the borrowed world-map square (1, 1) (not a battle cell); `created` keeps each unit's values as created, and on Windows `beforeCleanup` and `afterCleanup` read -1 once removed (on Mac they stay set).
+---@return {session: integer, open: boolean, allowMultipleUnique: boolean, creationDepth: integer, uniqueOverrideDepth: integer, createdCount: integer, complete: boolean, created: {unit: integer, generation: integer, createdMonster: integer, createdOwner: integer, createdWorldX: integer, createdWorldY: integer, monster: integer, owner: integer, hp: integer, worldX: integer, worldY: integer, kind: string, creationSource: string, provenanceVerified: boolean, identityMatches: boolean, reason: string}[], beforeCleanup: table[], afterCleanup: table[], issues: {code: string}[]}|nil lifecycle nil when refused (lua_refused): game_code_differs, lifecycle_unavailable, no_session, not_owner
 ---@return string|nil reason the reason, with that nil
 function coe5.testFieldLifecycle() end
 
@@ -3700,19 +3976,18 @@ function coe5.testFieldLifecycle() end
 ---editor field, that unit as it is now.
 ---@param monster integer a monster
 ---@param unit? integer a unit of the field; -1 when left out
----@return {monster: integer, unit: integer, width: integer, height: integer, exact: boolean, instance: boolean, source: string}|nil footprint nil when refused (lua_refused): bad_unit, game_code_differs, not_open, not_owner, in_fight, bad_monster, bad_sprite, bad_sprite_size, bad_footprint, and with a unit coe5.removeTestFieldUnit's first nine
+---@return {monster: integer, unit: integer, width: integer, height: integer, exact: boolean, instance: boolean, source: string}|nil footprint nil when refused (lua_refused): bad_unit, game_code_differs, not_open, not_owner, in_fight, bad_monster, bad_sprite, bad_sprite_size, bad_footprint, and with a unit the unit reasons
 ---@return string|nil reason the reason, with that nil
 function coe5.testFieldFootprint(monster, unit) end
 
----For each cell a token at (x, y) would take, its token's lowest x and y there: whether it is on the field and what
----covers it (status clear, occupied, terrain, unknown or out_of_bounds), and where it is on screen; valid when every cell
----is clear. Size and cover only: the game's placement still decides. ignoreSelf true leaves unit's token out.
+---Checks each cell a token at lowest-x, lowest-y cell (x, y) would cover, in a BATTLE_DRAW or BATTLE_WAIT wrap before the fight (both computers; `valid` is true when all cells are clear).
+---Mac checks size and cover alone; Windows also asks the game whether `unit` can stand on parapets, stairs or siege objects (`objectDecision`). `reason = "geometry_and_occupancy_only"` is fixed text, not a refusal. `ignoreSelf = true` requires `unit`.
 ---@param monster integer a monster
 ---@param x integer
 ---@param y integer
 ---@param unit? integer a unit of the field; -1 when left out
----@param ignoreSelf? boolean
----@return table|nil preflight nil when refused (lua_refused): coe5.testFieldFootprint's reasons, bad_type, not_battle_frame, bad_anchor
+---@param ignoreSelf? boolean true ignores `unit`'s current cells (requires `unit`)
+---@return {monster: integer, unit: integer, width: integer, height: integer, anchor: string, valid: boolean, cells: {x: integer, y: integer, unit: integer, object: integer, status: string, screenX: number, screenY: number, objectDecision?: string}[], instance: boolean, source: string, exact: boolean, partial: boolean, reason: string, version?: integer, spawnVariantVerified?: boolean}|nil preflight nil when refused (lua_refused): testFieldFootprint's reasons, bad_type, not_battle_frame, bad_anchor
 ---@return string|nil reason the reason, with that nil
 function coe5.testFieldPlacementPreflight(monster, x, y, unit, ignoreSelf) end
 
@@ -3780,21 +4055,21 @@ function coe5.takeTestFieldTextEvents() end
 ---Where the test field's battlefield is on screen now, in UI units (x from the left, y up from the bottom), in a
 ---BATTLE_DRAW or BATTLE_WAIT frame. originX and originY are the field's corner: baseX plus cameraX, baseY plus cameraY.
 ---@return {cellSize: number, originX: number, originY: number, baseX: number, baseY: number, cameraX: number, cameraY: number, width: integer, height: integer, screenW: number, screenH: number, windowW: integer, windowH: integer}|nil view nil when refused (lua_refused): not_open, game_code_differs, not_battle_frame, invalid_battle_view
-function coe5.battleView() end
+function coe5.testFieldView() end
 
 ---The test field's battle cell under a point in UI units, found as the game finds the cell under the pointer.
 ---@param uiX number
 ---@param uiY number
----@return integer|nil x nil off the field, or when refused as coe5.battleView()
+---@return integer|nil x nil off the field, or when refused as coe5.testFieldView()
 ---@return integer|nil y
-function coe5.battleScreenToCell(uiX, uiY) end
+function coe5.testFieldScreenToCell(uiX, uiY) end
 
 ---The centre of a battle cell on screen, in UI units.
 ---@param x integer
 ---@param y integer
----@return number|nil uiX nil off the field, or when refused as coe5.battleView()
+---@return number|nil uiX nil off the field, or when refused as coe5.testFieldView()
 ---@return number|nil uiY
-function coe5.battleCellToScreen(x, y) end
+function coe5.testFieldCellToScreen(x, y) end
 
 ---Windows 5.43 owned field view with the supported Clang 23 build. Getter reads validated native globals without
 ---installing a hook; values describe the current projection, not proof that pixels were redrawn.
@@ -3842,22 +4117,16 @@ function coe5.testFieldViewport() end
 ---@return string|nil reason
 function coe5.fitTestFieldViewport() end
 
----Pan in native UI units, clamped to the accepted viewport's full reachable map extent.
----The scoped native pan clamp runs before native cursor/effect-cache delta translations.
----@param dx number finite
----@param dy number finite
+---Pans the battlefield in UI units inside a BATTLE_WAIT wrap (after next) before the fight, once setTestFieldViewport has succeeded (Windows only). `+dx` moves the battlefield right and `+dy` moves it up (raising originX/originY, so the view shifts the opposite way); clamped to field edges (returns true even if already at an edge).
+---@param dx number UI units to move the battlefield right
+---@param dy number UI units to move the battlefield up
 ---@return boolean accepted
----@return string|nil reason
+---@return string|nil reason bad_pan, viewport_not_set, draw_read_only, not_battle_frame, read reasons, not_editor_field, in_fight, final_read_only, cleanup_unverified, field_transaction_active, inspect_active
 function coe5.panTestFieldViewport(dx,dy) end
 
----Windows owned field input in BATTLE_WAIT, including fights with battleCombatZoom == 1. Returns
----the native frame-latched cumulative wheel count as unsigned 32-bit (wraps).
----Read-only/non-consuming; compute successive deltas modulo 2^32, initializing
----a fresh baseline on entering the field. Discard deltas over menus, text focus,
----panels/modals/scrollable controls; never replay them on return to the map.
----This getter alone does not suppress native input or choose a scroll region.
+---Cumulative mouse-wheel count in a BATTLE_WAIT wrap of an editor field, including during its fight (Windows only; compare consecutive reads modulo 2^32). Scrolling up (away from the player) raises the count; scrolling down lowers it (wrapping below 0 to just under 2^32).
 ---@return integer|nil count
----@return string|nil reason
+---@return string|nil reason not_battle_frame, read reasons, not_editor_field, in_fight, final_read_only, cleanup_unverified, field_transaction_active, inspect_active
 function coe5.testFieldPointerWheel() end
 
 ---Queue a one-shot camera center for the next verified fight in this owned editor field.
@@ -3867,11 +4136,9 @@ function coe5.testFieldPointerWheel() end
 ---@return string|nil reason
 function coe5.requestTestFieldBattleCenter() end
 
----Read the current owned session's camera request, including status and applied native geometry.
----A queued or armed request has no observed camera position. An applied request includes
----fieldWidth, fieldHeight, initialCellSize, initialOriginX/Y and initialScreenW/H.
----@return table|nil state
----@return string|nil reason
+---Reads the battle-centering request state for this editor field (Windows only). `status` is "none", "queued" (requested before fight), "armed" (fight begun, not centered yet), "applied" (centered; initial geometry fields present), "failed", or "not_observed".
+---@return {version: integer, session: integer, scope: string, status: string, queued: boolean, armed: boolean, applied: boolean, failed: boolean, completed: boolean, requestedZoom?: number, setupZoom?: number, reason?: string, fieldWidth?: integer, fieldHeight?: integer, initialCellSize?: number, initialOriginX?: number, initialOriginY?: number, initialScreenW?: number, initialScreenH?: number, initialZoom?: number}|nil state
+---@return string|nil reason read reasons, not_editor_field, cleanup_unverified
 function coe5.testFieldBattleCenterState() end
 
 ---A unit's items by position (0 to 19: id, -1 for none, slotType, and an item's name, cursed and permanentEffects), its
@@ -3896,10 +4163,10 @@ function coe5.testFieldLoadout(unit) end
 ---@return table detail
 function coe5.setTestFieldLoadout(unit, state) end
 
----A weapon look's name in the game's visual effect table, the numbers look and flylook take ("Fireball").
----@param look integer
----@return string|nil name nil past the table or for an unnamed row
-function coe5.lookName(look) end
+---A visual effect's name: the game's, from its visual effect table ("Fireball"), or a mod's (newvfx). Takes the number a weapon's look or flylook holds.
+---@param vfx integer
+---@return string|nil name nil for a number that is no visual effect, or for an unnamed row
+function coe5.vfxName(vfx) end
 
 ---Puts `text` on the system clipboard as plain text, for the player to paste.
 ---@param text string
@@ -3970,10 +4237,10 @@ coe5.ui = {}
 ---@class coe5.gen
 coe5.gen = {}
 
----The game's random draw, 0 to n - 1, as its map generator draws (0 for n below 2, with no draw).
----@param n integer
+---The game's random draw, 0 to limit - 1, as its map generator draws (0 for a limit below 2, with no draw).
+---@param limit integer
 ---@return integer
-function coe5.gen.random(n) end
+function coe5.gen.random(limit) end
 
 ---A square's mark, 0 for none.
 ---@param x integer
@@ -4000,21 +4267,22 @@ function coe5.gen.setTerrain(x, y, terrain) end
 ---@return integer
 function coe5.gen.terrainFlags(terrain) end
 
----The squares within radius of (x, y), on its plane, holding the terrain or in the terrain group.
+---Counts matching squares in a square centred on (x, y), including (x, y) itself.
+---Each side is `2 * radius + 1` squares, cut off at the plane's edge.
 ---@param x integer
 ---@param y integer
 ---@param code integer a terrain number, or a terrain group (a negative terrain number)
----@param radius integer
----@return integer
+---@param radius integer 0 to 160 squares
+---@return integer count number of matches, 0 for none
 function coe5.gen.terrainNear(x, y, code, radius) end
 
 ---Marks a rectangle, cut to the plane.
 ---@param x integer
 ---@param y integer
----@param w integer
----@param h integer
+---@param width integer
+---@param height integer
 ---@param mark integer
-function coe5.gen.markRect(x, y, w, h, mark) end
+function coe5.gen.markRect(x, y, width, height, mark) end
 
 ---The map generator's random walk ("markmapcave") from a square of the plane, marking count new squares;
 ---with a terrain each step keeps to squares whose whole 3 x 3 is that terrain, with -1 it goes anywhere.
@@ -4033,15 +4301,14 @@ function coe5.gen.markWalk(x, y, terrain, count, mark) end
 ---@param mark integer
 function coe5.gen.markBlob(x, y, size, mark) end
 
----Marks the cheapest path between two squares of the plane (the game's river path): mode 0 any
----ground, 1 through Cave Wall and Magma River, 2 around Cave Wall; it stops at water.
+---Marks the cheapest path from (x1, y1) to (x2, y2) on the plane being built (skipping (x1, y1) and stopping before water): mode 0 any ground, 1 through Cave Wall and Magma River, 2 around Cave Wall. The returned integer tells nothing (always 1 on Windows, meaningless on Mac); check coe5.gen.markAt(x2, y2) to test arrival.
 ---@param x1 integer
 ---@param y1 integer
 ---@param x2 integer
 ---@param y2 integer
----@param mark integer
+---@param mark integer 1 to 32767
 ---@param mode integer 0 to 2
----@return integer
+---@return integer|nil result unused integer (1 on Windows, meaningless on Mac); nil when refused
 function coe5.gen.markRiver(x1, y1, x2, y2, mark, mode) end
 
 ---Every square of the plane with the mark and terrain from becomes to ("mmct").
@@ -4083,16 +4350,16 @@ function coe5.gen.findCaveSpot(need) end
 ---Temperature 25 on the rectangle ("setfixtemp").
 ---@param x integer
 ---@param y integer
----@param w integer
----@param h integer
-function coe5.gen.setFixedTemperature(x, y, w, h) end
+---@param width integer
+---@param height integer
+function coe5.gen.setFixedTemperature(x, y, width, height) end
 
 ---The game's temperature step: 25, -10 on Frozen Waste, the heat of mountains, deserts and jungles, the cold flags.
 ---@param x integer
 ---@param y integer
----@param w integer
----@param h integer
-function coe5.gen.setTemperatures(x, y, w, h) end
+---@param width integer
+---@param height integer
+function coe5.gen.setTemperatures(x, y, width, height) end
 
 ---The game's heat blob, a step of setTemperatures: a random walk from (x, y) adds amount to the temperature of each
 ---new square it reaches, going back to (x, y) after each, until squares are counted. Squares the walk reaches off
@@ -4106,10 +4373,10 @@ function coe5.gen.heatBlob(x, y, squares, amount) end
 ---The ground kinds of the rectangle from each square's terrain, only on squares of terrain unless -1.
 ---@param x integer
 ---@param y integer
----@param w integer
----@param h integer
+---@param width integer
+---@param height integer
 ---@param terrain integer a terrain, or -1
-function coe5.gen.setGround(x, y, w, h, terrain) end
+function coe5.gen.setGround(x, y, width, height, terrain) end
 
 ---One flooding pass: the plane's open squares joined to water flood (Agartha's sea).
 ---@return integer flooded
@@ -4118,39 +4385,45 @@ function coe5.gen.floodPlane() end
 ---Cave Wall next to water becomes Moist Cave Wall.
 function coe5.gen.updateMoistWalls() end
 
----Rock Ground touching open ground only at a corner becomes Cave Wall, until none is left.
----@return integer
+---Turns Rock Ground touching open ground only at a corner into Cave Wall across the plane being built (leaving squares beside an Ancient Statue of Dvalin alone). On Windows returns how many squares became Cave Wall; on Mac the number has no meaning.
+---@return integer|nil filled squares turned into Cave Wall (Windows only; meaningless on Mac); nil when refused
 function coe5.gen.fixDiagonals() end
 
----tries times, a random neighbour holding terrain onto takes the square's terrain (the Sky's cloud forests).
+---Each try picks one of the nine squares in the 3x3 centred on (x, y), including diagonals
+---and the centre. A match for `onto` takes the centre's terrain. Picks can repeat.
+---The new terrain never spreads beyond this block.
 ---@param x integer
 ---@param y integer
----@param tries integer
----@param onto integer
----@return integer changed
+---@param tries integer 0 to 1000
+---@param onto integer one terrain number to replace, 0 to terrainLastIndex. Groups are refused (out_of_range)
+---@return integer|nil changed number of squares changed, often fewer than tries, nil when refused
 function coe5.gen.spreadTerrain(x, y, tries, onto) end
 
----Elysium's terrain blob: n squares of t1 or t2 grown from (x, y), wx and wy weighting east-west and
----north-south growth (forests 40 to 99 each way, deserts 999 and 999). a, b, c are the game's last
----three numbers (forests 0, 0, 0; deserts 0, 0, 1). Squares grown off the plane are put back.
+---Starts a new walk from (x, y) for each square in the patch. Each new square takes terrain1
+---or terrain2 at random. Skips water, Void, `nostart` and squares already holding either terrain.
+---Each step rolls the two chances separately. For each successful roll, the change along
+---that axis is -1, 0 or +1 with equal chances. A step can go diagonally or stay put.
+---With eastWestChance 999, each step picks just one axis (50% each), then rolls -1, 0 or +1.
+---After 5000 tries for one square the game gives up. Changes outside the plane are undone.
+---Poison fog clears monthly except near miasma.
 ---@param x integer
 ---@param y integer
----@param wx integer
----@param wy integer
----@param n integer
----@param t1 integer
----@param t2 integer
----@param a? integer
----@param b? integer
----@param c? integer
-function coe5.gen.specBlob(x, y, wx, wy, n, t1, t2, a, b, c) end
+---@param eastWestChance integer percent chance to roll an east-west step, or 999 for one axis per step as in deserts
+---@param northSouthChance integer percent chance to roll a north-south step, ignored with eastWestChance 999
+---@param squares integer number of new squares to aim for, from 1 to the plane's area
+---@param terrain1 integer first terrain number
+---@param terrain2 integer second terrain number
+---@param squareFlags? integer sum of squarespec bits (16 holdit, 16384 converted to El, 65536 poison fog, 131072 strange mist), 0 for none
+---@param unused? integer the game never reads it
+---@param hotOnly? integer 1 to change only squares at temperature 50 or higher, as for deserts. Cooler squares still count
+function coe5.gen.specBlob(x, y, eastWestChance, northSouthChance, squares, terrain1, terrain2, squareFlags, unused, hotOnly) end
 
 ---Elysium's river from one square of the plane to another: River on the cheapest path.
----@param x integer
----@param y integer
+---@param x1 integer
+---@param y1 integer
 ---@param x2 integer
 ---@param y2 integer
-function coe5.gen.drawRiver(x, y, x2, y2) end
+function coe5.gen.drawRiver(x1, y1, x2, y2) end
 
 ---Elysium's random special terrain for one square by its terrain (villages, farms, mines, ports; towers, castles and
 ---ruins only on Elysium).
@@ -4158,11 +4431,11 @@ function coe5.gen.drawRiver(x, y, x2, y2) end
 ---@param y integer
 function coe5.gen.decorateSquare(x, y) end
 
----count random items lying on the square, at level (Agartha's statue: 2 to 6 at 25).
----@param x integer
----@param y integer
----@param count integer 1 to 50
----@param level integer
+---Places `count` random items of any type on (x, y)'s ground (a square holds at most 6 items; extras are lost). Usable only while building a mod's plane, on that plane (Agartha's statue uses 2 to 6 at level 25). Returns nothing; read squareItem to check.
+---@param x integer a square's x on the plane being built
+---@param y integer a square's y on the plane being built
+---@param count integer 1 to 50 (at most 6 fit on the square)
+---@param level integer 0 to 1000: percent chance per item that a rare item may be picked (0 common only, 100+ always allowed; not item strength)
 function coe5.gen.addGroundItems(x, y, count, level) end
 
 ---A random square of the plane holding the terrain or in the terrain group (randloc's search,
@@ -4182,17 +4455,17 @@ function coe5.gen.randomSquareOfTerrain(code) end
 ---@return integer|nil y
 function coe5.gen.randomMarkedSquare(mark, code, openLand) end
 
----The map generator's terrain blob ("terrblob", the Sky's cloud banks): n times a random walk of up to 25 steps
+---The map generator's terrain blob ("terrblob", the Sky's cloud banks): walks times, a random walk of up to 25 steps
 ---from (x, y), held within maxDistance of it and on the plane, lays terrain on the first square holding onto (-1: any
 ---square not already that terrain). Squares reached off the plane are put back.
 ---@param terrain integer
 ---@param x integer
 ---@param y integer
----@param n integer 1 to the plane's squares
+---@param walks integer how many walks, 1 to the plane's squares
 ---@param onto integer a terrain, or -1
 ---@param maxDistance integer
 ---@return integer laid
-function coe5.gen.terrainBlob(terrain, x, y, n, onto, maxDistance) end
+function coe5.gen.terrainBlob(terrain, x, y, walks, onto, maxDistance) end
 
 ---A random square of the plane matching code whose 3 x 3, itself included, holds min to max squares matching
 ---nearCode (the Sky's Castle Arcanum: Sky, Sky, 9, 100), 500,000 tries.
@@ -4269,7 +4542,8 @@ function coe5.ui.sectionEnd() end
 function coe5.ui.text(id, text) end
 
 ---Draws one checkbox line. A click on it makes wait return `id`; your script then flips its
----boolean value, as with choice.
+---boolean value, as with choice. Id 0 draws it greyed, as the game's greyed checkbox: a click
+---changes nothing, and wait returns 0.
 ---@param id integer
 ---@param checked boolean
 ---@param label string
@@ -4337,7 +4611,7 @@ function coe5.ui.wait() end
 ---@param text string
 function coe5.ui.sectionHeader(text) end
 
----Sets the screen's width. screenBegin uses Random Map Settings' width, coe5.ui.mapSettingsScreenWidth().
+---Sets your custom screen's width in UI units for this frame (clamped to screen width). Call AFTER coe5.ui.screenBegin(title) and before coe5.ui.wait(), every frame, because screenBegin resets width to coe5.ui.mapSettingsScreenWidth() each frame.
 ---NaN, an infinity, or a negative width changes nothing (lua_refused reason=not_finite or negative).
 ---@param width number
 function coe5.ui.setScreenWidth(width) end
@@ -4348,7 +4622,7 @@ function coe5.ui.mapSettingsScreenWidth() end
 
 ---Starts the menu screens' music, as the game does once before a screen's loop. Does nothing on Mac.
 ---Part of coe5.ui, CoE5SE's UI layer; coe5.startTune runs the game's tune function directly, with any tune.
-function coe5.ui.screenMusic() end
+function coe5.ui.startScreenMusic() end
 
 ---Moves where the next line of the row starts, `x` from the row's left edge: a new column
 ---in a row the game draws, such as the file browser's (FILE_BROWSER_ROW_DATE). NaN or an infinity
@@ -4357,7 +4631,7 @@ function coe5.ui.screenMusic() end
 function coe5.ui.columnX(x) end
 
 ---Opens a row `width` UI units wide, all of it clicked as `id` (0 for none), with a background in
----r, g, b (each 0 to 1) at `alpha` (none when left out or 0): a table's row, or its highlighted
+---red, green and blue (each 0 to 1) at `alpha` (none when left out or 0): a table's row, or its highlighted
 ---one. Draw the cells with coe5.ui.text at coe5.ui.columnX, then close it with coe5.ui.rowEnd.
 ---Refused (lua_refused), drawing nothing: a row already open (row_open), a width of 0 or less, an
 ---id past the game's 32-bit int, or a colour outside 0 to 1 (out_of_range), NaN or an infinity
@@ -4365,16 +4639,16 @@ function coe5.ui.columnX(x) end
 ---screenBegin (row_open).
 ---@param id integer
 ---@param width number
----@param r? number
----@param g? number
----@param b? number
+---@param red? number
+---@param green? number
+---@param blue? number
 ---@param alpha? number
-function coe5.ui.rowBegin(id, width, r, g, b, alpha) end
+function coe5.ui.rowBegin(id, width, red, green, blue, alpha) end
 
 ---Closes the row coe5.ui.rowBegin opened. With none open it does nothing (lua_refused reason=no_row).
 function coe5.ui.rowEnd() end
 
----Draws a button with a colored face, `width` by `height` UI units, in r, g, b (each 0 to 1; a slate
+---Draws a button with a colored face, `width` by `height` UI units, in red, green and blue (each 0 to 1; a slate
 ---grey when left out): an edge, a lit top and a shaded bottom, lighter under the pointer, its label
 ---centered and `line2` in smaller text under it. A click on it makes wait return `id`. The screen lays
 ---it out as a row, with a small gap under it. Refused (lua_refused), drawing nothing: a row open
@@ -4384,11 +4658,11 @@ function coe5.ui.rowEnd() end
 ---@param label string cut to 99 characters
 ---@param width number
 ---@param height number 28 fits one line, 42 fits line2 too
----@param r? number
----@param g? number
----@param b? number
+---@param red? number
+---@param green? number
+---@param blue? number
 ---@param line2? string cut to 99 characters
-function coe5.ui.button(id, label, width, height, r, g, b, line2) end
+function coe5.ui.button(id, label, width, height, red, green, blue, line2) end
 
 ---The game's "Enter name" box, with a monster's picture. It runs a separate loop until Ok or Cancel.
 ---Enter clicks Ok, and Esc clicks Cancel. CoE5SE draws the box itself, as the game draws it, because
@@ -4399,7 +4673,7 @@ function coe5.ui.button(id, label, width, height, r, g, b, line2) end
 ---@param prompt string cut to 499 characters
 ---@param sprite integer a monster's picture: coe5.get("monsterSprite", monster)
 ---@param maxLength? integer 1 to 42; 32 when left out. The game's field takes two characters fewer (32 takes 30)
----@return string|nil text the typed text, or nil on Cancel, or at once for a sprite no monster has (lua_refused reason=bad_sprite)
+---@return string|nil text the typed text, or nil on Cancel, or at once for a sprite no monster has (lua_refused reason=bad_sprite) and in a LAN game where no one can answer (lan_host, content_on_client, wait_screen)
 function coe5.ui.nameBox(title, prompt, sprite, maxLength) end
 
 ---Draws one striped row: the monster's picture, then `text`, all clicked as `id`. With `text` only it
@@ -4415,7 +4689,7 @@ function coe5.ui.nameBox(title, prompt, sprite, maxLength) end
 ---@param line2? string a second line under it
 function coe5.ui.monsterRow(id, monster, text, line2) end
 
----Draws one line from (x1, y1) to (x2, y2) at UI coordinates, in r, g, b (each 0 to 1) at `alpha`
+---Draws one line from (x1, y1) to (x2, y2) at UI coordinates, in red, green and blue (each 0 to 1) at `alpha`
 ---(0 clear, 1 solid), `width` screen pixels wide. A line straight across or straight up the screen
 ---is drawn on whole pixels, a pixel it covers in part at that part of `alpha`, so it moves by
 ---fractions of a pixel with the map while the zoom glides. Only inside a MAP_EDITOR_DRAW, MAP_DRAW or BATTLE_DRAW
@@ -4425,39 +4699,39 @@ function coe5.ui.monsterRow(id, monster, text, line2) end
 ---@param y1 number
 ---@param x2 number
 ---@param y2 number
----@param r number
----@param g number
----@param b number
+---@param red number
+---@param green number
+---@param blue number
 ---@param alpha number
 ---@param width? number 1 when left out
-function coe5.ui.drawLine(x1, y1, x2, y2, r, g, b, alpha, width) end
+function coe5.ui.drawLine(x1, y1, x2, y2, red, green, blue, alpha, width) end
 
 ---Draws one line of text in the game's GUI font with its bottom left at (x, y), UI coordinates,
----`size` UI units high, in r, g, b at `alpha`. Only inside a MAP_EDITOR_DRAW, MAP_DRAW or BATTLE_DRAW wrap, as drawLine.
+---`size` UI units high, in red, green and blue at `alpha`. Only inside a MAP_EDITOR_DRAW, MAP_DRAW or BATTLE_DRAW wrap, as drawLine.
 ---The text is cut to 499 bytes (logged as api_cut).
 ---@param x number
 ---@param y number
 ---@param size number
 ---@param text string
----@param r number
----@param g number
----@param b number
+---@param red number
+---@param green number
+---@param blue number
 ---@param alpha number
-function coe5.ui.drawText(x, y, size, text, r, g, b, alpha) end
+function coe5.ui.drawText(x, y, size, text, red, green, blue, alpha) end
 
 ---Draws a filled rectangle with its bottom left corner at (x, y), UI coordinates, `width` across
----and `height` up, in r, g, b at `alpha`: a panel behind drawn text, or a square of fog over the
+---and `height` up, in red, green and blue at `alpha`: a panel behind drawn text, or a square of fog over the
 ---map. Only inside a MAP_EDITOR_DRAW, MAP_DRAW or BATTLE_DRAW wrap, as drawLine. A width or height of 0 or
 ---less draws nothing (out_of_range), and so does NaN or an infinity (not_finite).
 ---@param x number
 ---@param y number
 ---@param width number
 ---@param height number
----@param r number
----@param g number
----@param b number
+---@param red number
+---@param green number
+---@param blue number
 ---@param alpha number
-function coe5.ui.drawRect(x, y, width, height, r, g, b, alpha) end
+function coe5.ui.drawRect(x, y, width, height, red, green, blue, alpha) end
 
 ---Draws the game's icon for a resource as the next element of a screen's line: the icon the
 ---recruit screen shows beside a cost, as high as the text. In a row (coe5.ui.rowBegin) a
@@ -4559,8 +4833,8 @@ function coe5.damageUnitPlain(unit, damage) end
 ---@return string|nil result nil when refused (lua_refused)
 function coe5.commanderTheName(commander) end
 
----@deprecated Archived alias for coe5.takeItemNumber. Kept for older mods.
----@see coe5.takeItemNumber
+---@deprecated Archived alias for coe5.takeItemById. Kept for older mods.
+---@see coe5.takeItemById
 ---@param unit integer a living unit
 ---@param item integer an item
 ---@return integer|nil result nil when refused (lua_refused)
@@ -4654,8 +4928,8 @@ function coe5.unitAddXp(unit, xp) end
 ---@return boolean|nil result nil when refused (lua_refused)
 function coe5.unitRemoveTempAbility(unit, ability) end
 
----@deprecated Archived alias for coe5.armyBurnForest. Kept for older mods.
----@see coe5.armyBurnForest
+---@deprecated Archived alias for coe5.armyMaxBurnForest. Kept for older mods.
+---@see coe5.armyMaxBurnForest
 ---@param commander integer a commander with a living unit
 ---@return integer|nil result nil when refused (lua_refused)
 function coe5.armyBurnValue(commander) end
@@ -4774,3 +5048,404 @@ function coe5.ui.setupScreenWidth() end
 
 ---@deprecated Archived name of coe5.TestFieldUnitCondition. Kept for older mods.
 ---@alias TestFieldActorSubset coe5.TestFieldUnitCondition
+
+---@deprecated Archived alias for coe5.battleEnemyAdjacent. Kept for older mods.
+---@see coe5.battleEnemyAdjacent
+---@param unit integer a living unit
+---@return boolean|nil result nil when refused (lua_refused)
+function coe5.unitInContact(unit) end
+
+---@deprecated Archived alias for coe5.battleDefaultGround. Kept for older mods.
+---@see coe5.battleDefaultGround
+---@param x integer a square's x
+---@param y integer a square's y
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.squareDefaultGround(x, y) end
+
+---@deprecated Archived alias for coe5.battleRemainingSide. Kept for older mods.
+---@see coe5.battleRemainingSide
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.battleWinner() end
+
+---@deprecated Archived alias for coe5.battleCellAbilitySum. Kept for older mods.
+---@see coe5.battleCellAbilitySum
+---@param unit integer a living unit
+---@param ability integer|string an ability's word or id
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.battleSquareAbility(unit, ability) end
+
+---@deprecated Archived alias for coe5.testFieldView. Kept for older mods.
+---@see coe5.testFieldView
+---@return {cellSize: number, originX: number, originY: number, baseX: number, baseY: number, cameraX: number, cameraY: number, width: integer, height: integer, screenW: number, screenH: number, windowW: integer, windowH: integer}|nil view nil when refused (lua_refused): not_open, game_code_differs, not_battle_frame, invalid_battle_view
+function coe5.battleView() end
+
+---@deprecated Archived alias for coe5.testFieldScreenToCell. Kept for older mods.
+---@see coe5.testFieldScreenToCell
+---@param uiX number
+---@param uiY number
+---@return integer|nil x nil off the field, or when refused as coe5.testFieldView()
+---@return integer|nil y
+function coe5.battleScreenToCell(uiX, uiY) end
+
+---@deprecated Archived alias for coe5.testFieldCellToScreen. Kept for older mods.
+---@see coe5.testFieldCellToScreen
+---@param x integer
+---@param y integer
+---@return number|nil uiX nil off the field, or when refused as coe5.testFieldView()
+---@return number|nil uiY
+function coe5.battleCellToScreen(x, y) end
+
+---@deprecated Archived alias for coe5.stopTestFieldFight. Kept for older mods.
+---@see coe5.stopTestFieldFight
+function coe5.stopTestFight() end
+
+---@deprecated Archived alias for coe5.hasModAffliction. Kept for older mods.
+---@see coe5.hasModAffliction
+---@param unit integer a unit
+---@param name string the affliction's name
+---@return boolean|nil holds nil when refused (lua_refused): no_unit, unknown_affliction, out_of_memory
+function coe5.hasAffliction(unit, name) end
+
+---@deprecated Archived alias for coe5.unitModAfflictions. Kept for older mods.
+---@see coe5.unitModAfflictions
+---@param unit integer a unit
+---@return string[]|nil names nil when refused (lua_refused): no_unit
+function coe5.unitAfflictions(unit) end
+
+---@deprecated Archived alias for coe5.unitsWithModAffliction. Kept for older mods.
+---@see coe5.unitsWithModAffliction
+---@param name string the affliction's name
+---@return integer[]|nil units nil when refused (lua_refused): unknown_affliction, out_of_memory
+function coe5.afflictedUnits(name) end
+
+---@deprecated Archived alias for coe5.modAfflictionGivenTurn. Kept for older mods.
+---@see coe5.modAfflictionGivenTurn
+---@param unit integer a unit
+---@param name string the affliction's name
+---@return integer|nil turn nil when the unit doesn't hold it, or when refused (lua_refused): no_unit, unknown_affliction, out_of_memory
+function coe5.afflictionTurn(unit, name) end
+
+---@deprecated Archived alias for coe5.modAfflictionValue. Kept for older mods.
+---@see coe5.modAfflictionValue
+---@param unit integer a unit
+---@param name string the affliction's name
+---@return integer|nil value nil when the unit doesn't hold it, or when refused (lua_refused): no_unit, unknown_affliction, out_of_memory
+function coe5.afflictionValue(unit, name) end
+
+---@deprecated Archived alias for coe5.setModAfflictionGivenTurn. Kept for older mods.
+---@see coe5.setModAfflictionGivenTurn
+---@param unit integer a unit
+---@param name string the affliction's name
+---@param turn integer a turn
+---@return boolean|nil set false when the unit doesn't hold it, nil when refused (lua_refused): no_unit, unknown_affliction, bad_value, out_of_memory
+function coe5.setAfflictionTurn(unit, name, turn) end
+
+---@deprecated Archived alias for coe5.setModAfflictionValue. Kept for older mods.
+---@see coe5.setModAfflictionValue
+---@param unit integer a unit
+---@param name string the affliction's name
+---@param value integer any 32-bit number
+---@return boolean|nil set false when the unit doesn't hold it, nil when refused (lua_refused): no_unit, unknown_affliction, bad_value, out_of_memory
+function coe5.setAfflictionValue(unit, name, value) end
+
+---@deprecated Archived alias for coe5.modAfflictionEffect. Kept for older mods.
+---@see coe5.modAfflictionEffect
+---@param name string the affliction's name, case ignored
+---@param site coe5.Site|"UNIT_ABILITY" one of the sites above, or UNIT_ABILITY
+---@param fn fun(unit: integer, value: integer|boolean, ...: integer): integer|boolean|nil
+---@return boolean|nil added true, nil when refused (lua_refused): unknown_site, bad_value, too_many_afflictions, site_unavailable, out_of_memory
+function coe5.afflictionEffect(name, site, fn) end
+
+---@deprecated Archived alias for coe5.modAfflictionCardLine. Kept for older mods.
+---@see coe5.modAfflictionCardLine
+---@param name string the affliction's name, case ignored
+---@param fn fun(unit: integer, value: integer): string|nil, string|nil label up to 63 characters, text up to 511 (cut beyond)
+---@return boolean|nil added true, nil when refused (lua_refused): bad_value, too_many_afflictions, out_of_memory
+function coe5.afflictionCardLine(name, fn) end
+
+---@deprecated Archived alias for coe5.unitBattleAfflictionCount. Kept for older mods.
+---@see coe5.unitBattleAfflictionCount
+---@param unit integer a living unit
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.unitAfflictionCount(unit) end
+
+---@deprecated Archived alias for coe5.markSelectedCommanderDone. Kept for older mods.
+---@see coe5.markSelectedCommanderDone
+---@return boolean|nil result nil when refused (lua_refused)
+function coe5.selectedCommanderDone() end
+
+---@deprecated Archived alias for coe5.learnStartRituals. Kept for older mods.
+---@see coe5.learnStartRituals
+---@param commander integer a commander with a living unit
+---@return integer|boolean|nil result nil when refused (lua_refused)
+function coe5.getStartRituals(commander) end
+
+---@deprecated Archived alias for coe5.releaseInvalidFollowers. Kept for older mods.
+---@see coe5.releaseInvalidFollowers
+---@param commander integer a commander with a living unit
+---@return boolean|nil result nil when refused (lua_refused)
+function coe5.checkFollowerLinks(commander) end
+
+---@deprecated Archived alias for coe5.setUnitsToHold. Kept for older mods.
+---@see coe5.setUnitsToHold
+---@param player integer a player slot
+---@param x integer a square's x
+---@param y integer a square's y
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.squareHold(player, x, y) end
+
+---@deprecated Archived alias for coe5.setDataFolder. Kept for older mods.
+---@see coe5.setDataFolder
+---@param name string up to 64 characters, no / \ : * ? " < > |, not starting or ending with a space or a dot
+---@return boolean named false for a name that isn't one plain folder name (logged as lua_refused)
+function coe5.dataFolder(name) end
+
+---@deprecated Archived alias for coe5.ui.startScreenMusic. Kept for older mods.
+---@see coe5.ui.startScreenMusic
+function coe5.ui.screenMusic() end
+
+---@deprecated Archived alias for coe5.giveItemByName. Kept for older mods.
+---@see coe5.giveItemByName
+---@param unit integer a living unit
+---@param itemName string a string
+---@return boolean|nil result nil when refused (lua_refused)
+function coe5.giveItem(unit, itemName) end
+
+---@deprecated Archived alias for coe5.takeItemByName. Kept for older mods.
+---@see coe5.takeItemByName
+---@param unit integer a living unit
+---@param itemName string a string
+---@return boolean|nil result nil when refused (lua_refused)
+function coe5.takeItem(unit, itemName) end
+
+---@deprecated Archived alias for coe5.takeItemById. Kept for older mods.
+---@see coe5.takeItemById
+---@param unit integer a living unit
+---@param itemId integer an item
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.takeItemNumber(unit, itemId) end
+
+---@deprecated Archived alias for coe5.swapSquareUnits. Kept for older mods.
+---@see coe5.swapSquareUnits
+---@param x1 integer a square's x
+---@param y1 integer a square's y
+---@param x2 integer a square's x
+---@param y2 integer a square's y
+---@return integer|boolean|nil result nil when refused (lua_refused)
+function coe5.swapLocations(x1, y1, x2, y2) end
+
+---@deprecated Archived alias for coe5.teleportSquareUnits. Kept for older mods.
+---@see coe5.teleportSquareUnits
+---@param fromX integer the x it moves from
+---@param fromY integer the y it moves from
+---@param toX integer the x it moves to
+---@param toY integer the y it moves to
+---@return boolean|nil result nil when refused (lua_refused)
+function coe5.teleportSquare(fromX, fromY, toX, toY) end
+
+---@deprecated Archived alias for coe5.aiReleaseFollower. Kept for older mods.
+---@see coe5.aiReleaseFollower
+---@param unit integer 0-98999
+---@return boolean ok true when the unit follows no one now (released, or it followed no one)
+function coe5.releaseFollower(unit) end
+
+---@deprecated Archived alias for coe5.aiTransferFollower. Kept for older mods.
+---@see coe5.aiTransferFollower
+---@param unit integer 0-98999
+---@param commander integer 0-9989
+---@return boolean ok true when the unit follows the commander now
+function coe5.transferFollower(unit, commander) end
+
+---@deprecated Archived alias for coe5.aiPlanRitual. Kept for older mods.
+---@see coe5.aiPlanRitual
+---@param commander integer 0-9989
+---@param ritual integer a ritual the commander knows
+---@return boolean ok true when the plan is set
+function coe5.planRitual(commander, ritual) end
+
+---@deprecated Archived alias for coe5.aiScrapRitualPlan. Kept for older mods.
+---@see coe5.aiScrapRitualPlan
+---@param commander integer 0-9989
+---@return boolean ok true when the commander has no plan now (scrapped, or it had none)
+function coe5.scrapRitualPlan(commander) end
+
+---@deprecated Archived alias for coe5.buyShopOffer. Kept for older mods.
+---@see coe5.buyShopOffer
+---@param player integer|string a player number (0-31, a mod's faction 32-47) or a faction's name (coe5.factionPlayer's names), the player of the AI_RECRUIT call
+---@param offer integer coe5.Offer.offer
+---@param x integer
+---@param y integer
+---@param receiver? integer magic items only: the unit on (x, y) that gets the item; left out or nil, the unit there the AI values it most for (coe5.aiItemValue, commander on a tie)
+---@return boolean bought
+---@return string? reason the lua_refused reason when refused
+function coe5.aiBuyOffer(player, offer, x, y, receiver) end
+
+---@deprecated Archived alias for coe5.aiTakeShip. Kept for older mods.
+---@see coe5.aiTakeShip
+---@param commander integer a commander with a living unit
+---@return boolean|nil result nil when refused (lua_refused)
+function coe5.aiShipTakeBoat(commander) end
+
+---@deprecated Archived alias for coe5.aiCommanderShipCapacityLeft. Kept for older mods.
+---@see coe5.aiCommanderShipCapacityLeft
+---@param commander integer a commander with a living unit
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.aiCommanderBoatPlaces(commander) end
+
+---@deprecated Archived alias for coe5.aiArmyShipCapacity. Kept for older mods.
+---@see coe5.aiArmyShipCapacity
+---@param commander integer a commander with a living unit
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.aiGroupBoatTotal(commander) end
+
+---@deprecated Archived alias for coe5.aiPortShipTotals. Kept for older mods.
+---@see coe5.aiPortShipTotals
+---@param player integer a player slot
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.aiPortsBoatTotals(player) end
+
+---@deprecated Archived alias for coe5.runSquareSpawnsAndGroveReversion. Kept for older mods.
+---@see coe5.runSquareSpawnsAndGroveReversion
+---@param x integer a square's x
+---@param y integer a square's y
+---@return boolean|nil result nil when refused (lua_refused)
+function coe5.groveReversion(x, y) end
+
+---@deprecated Archived alias for coe5.squareBordersWater. Kept for older mods.
+---@see coe5.squareBordersWater
+---@param x integer a square's x
+---@param y integer a square's y
+---@return boolean|nil result nil when refused (lua_refused)
+function coe5.squareSideWater(x, y) end
+
+---@deprecated Archived alias for coe5.unitApPerTurn. Kept for older mods.
+---@see coe5.unitApPerTurn
+---@param unit integer a living unit
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.unitSpeedClass(unit) end
+
+---@deprecated Archived alias for coe5.squareCanBurn. Kept for older mods.
+---@see coe5.squareCanBurn
+---@param x integer a square's x
+---@param y integer a square's y
+---@return boolean|nil result nil when refused (lua_refused)
+function coe5.terrainBurnableAt(x, y) end
+
+---@deprecated Archived alias for coe5.unitWeaponRange. Kept for older mods.
+---@see coe5.unitWeaponRange
+---@param unit integer a living unit
+---@param attackType integer integer
+---@param weapon integer a weapon
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.weaponRangeFor(unit, attackType, weapon) end
+
+---@deprecated Archived alias for coe5.squarePlayerMaxAbility. Kept for older mods.
+---@see coe5.squarePlayerMaxAbility
+---@param player integer a player slot, -1 for any
+---@param x integer a square's x
+---@param y integer a square's y
+---@param ability integer|string an ability's word or id
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.squareUnitsAbility(player, x, y, ability) end
+
+---@deprecated Archived alias for coe5.squareHasTeamArmy. Kept for older mods.
+---@see coe5.squareHasTeamArmy
+---@param player integer a player slot, -1 for any
+---@param x integer a square's x
+---@param y integer a square's y
+---@return boolean|nil result nil when refused (lua_refused)
+function coe5.armyAtForPlayer(player, x, y) end
+
+---@deprecated Archived alias for coe5.ritualHasValidSeenLocation. Kept for older mods.
+---@see coe5.ritualHasValidSeenLocation
+---@param commander integer a commander with a living unit
+---@param ritual integer a ritual
+---@return boolean|nil result nil when refused (lua_refused)
+function coe5.ritualCastableAnywhere(commander, ritual) end
+
+---@deprecated Archived alias for coe5.routeCost. Kept for older mods.
+---@see coe5.routeCost
+---@param commander integer 0-9989
+---@param x integer below mainMapWidth
+---@param y integer below mapHeight
+---@param battleStrength? integer -1 to 21474836; -1 routes as a player's move order does
+---@return integer|nil length the route's cost in moves, about 1 a square on open ground, 0 on the commander's square; nil for no route, a commander with no living unit on a square, or a refused call (reason=outside_ai_site, bad_commander, off_map, out_of_range)
+function coe5.route(commander, x, y, battleStrength) end
+
+---@deprecated Archived alias for coe5.aiScriptActions. Kept for older mods.
+---@see coe5.aiScriptActions
+---@param player integer|string
+---@return {mod: string, call: string, offer?: integer, monster?: integer, item?: integer, count?: integer, x?: integer, y?: integer, commander?: integer, receiver?: integer, ritual?: integer}[] actions
+---@return integer cut
+function coe5.aiActions(player) end
+
+---@deprecated Archived alias for coe5.battleUnitDistanceSquared. Kept for older mods.
+---@see coe5.battleUnitDistanceSquared
+---@param unit integer a living unit
+---@param other integer a living unit
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.battleUnitDistance(unit, other) end
+
+---@deprecated Archived alias for coe5.playerIncomeBeforeAiBonus. Kept for older mods.
+---@see coe5.playerIncomeBeforeAiBonus
+---@param player integer a player slot
+---@param resource integer integer
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.playerIncomeByType(player, resource) end
+
+---@deprecated Archived alias for coe5.bestCommanderForAbility. Kept for older mods.
+---@see coe5.bestCommanderForAbility
+---@param player integer a player slot
+---@param ability integer|string an ability's word or id
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.aiRitualMaster(player, ability) end
+
+---@deprecated Archived alias for coe5.countMemorizedSpellsByDmgType. Kept for older mods.
+---@see coe5.countMemorizedSpellsByDmgType
+---@param unit integer a living unit
+---@param path integer integer
+---@param dmgType integer integer
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.countMemorizedOfType(unit, path, dmgType) end
+
+---@deprecated Archived alias for coe5.armyMaxBurnForest. Kept for older mods.
+---@see coe5.armyMaxBurnForest
+---@param commander integer a commander with a living unit
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.armyBurnForest(commander) end
+
+---@deprecated Archived alias for coe5.countCommanders. Kept for older mods.
+---@see coe5.countCommanders
+---@param player integer a player slot
+---@param nonFollowersOnly integer integer
+---@return integer|nil result nil when refused (lua_refused)
+function coe5.countFreeCommanders(player, nonFollowersOnly) end
+
+---@deprecated Archived alias for coe5.startPositionsScore. Kept for older mods.
+---@see coe5.startPositionsScore
+---@param scoreToBeat integer score threshold (any integer)
+---@param routeToX integer x of a square every start location must have a route to
+---@param routeToY integer y of a square every start location must have a route to
+---@return integer|nil score whole-set start score (0 if any start can't reach (routeToX, routeToY)); nil when refused (lua_refused)
+---@return integer|nil minDistanceSquared smallest squared distance between two starts, or 999999 with fewer than two
+function coe5.startPlacementScore(scoreToBeat, routeToX, routeToY) end
+
+---@deprecated Archived alias for coe5.battleStructurePicker. Kept for older mods.
+---@see coe5.battleStructurePicker
+---@param unusedLow integer validated as integer, ignored by the game (pass 0)
+---@param unusedHigh integer validated as integer, ignored by the game (pass 0)
+---@param unusedAbility integer|string validated as ability id or word, ignored by the game (pass 0)
+---@return integer|nil monster picked monster number, -1 on cancel; nil when refused (lua_refused)
+function coe5.monsterPicker(unusedLow, unusedHigh, unusedAbility) end
+
+---@deprecated Archived alias for coe5.vfxName. Kept for older mods.
+---@see coe5.vfxName
+---@param vfx integer
+---@return string|nil name nil for a number that is no visual effect, or for an unnamed row
+function coe5.lookName(vfx) end
+
+---@deprecated Archived alias for coe5.setTerrainArt. Kept for older mods.
+---@see coe5.setTerrainArt
+---@param art {terrain: integer|string, ground: integer|string|nil, picture: string|nil, decor: integer|string|nil, sprites: table<integer, string>|nil}
+---@return boolean set false when refused (lua_refused)
+function coe5.setTerrainLooks(art) end

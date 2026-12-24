@@ -62,20 +62,31 @@ static int sightFirstTeamUnitAt(int player, int x, int y) {
     return -1;
 }
 
-static int sightTeamAbility(int player, int x, int y, int ability) {
+static int sightUnitAbility(int player, int x, int y, int unit, int ability) {
+    size_t at = (size_t)unit * UNIT_SIZE;
+    if ((short)G16(RVA_UNIT_HP + at) <= 0 || G32(RVA_UNIT_X + at) != x || G32(RVA_UNIT_X + 4 + at) != y) return 0;
+    if (player != -1 && !playerSameTeam(player, (short)G16(RVA_UNIT_PLAYER + at))) return 0;
+    return GAME_FN(int (*)(int, int, int, char *, int, int *), RVA_UNIT_ABILITY_TOTAL)(unit, ability, 0, NULL, 0, NULL);
+}
+static int sightTeamFarsight(int player, int x, int y) {
     if (x < 0 || y < 0) return 0;
     int best = 0, last = G32(RVA_UNIT_COUNT);
     for (int u = 0; u <= last && u < UNIT_TABLE_MAX; u++) {
-        size_t at = (size_t)u * UNIT_SIZE;
-        if ((short)G16(RVA_UNIT_HP + at) <= 0 || G32(RVA_UNIT_X + at) != x || G32(RVA_UNIT_X + 4 + at) != y) continue;
-        if (player != -1 && !playerSameTeam(player, (short)G16(RVA_UNIT_PLAYER + at))) continue;
-        int v = GAME_FN(int (*)(int, int, int, char *, int, int *), RVA_UNIT_ABILITY_TOTAL)(u, ability, 0, NULL, 0, NULL);
+        int v = sightUnitAbility(player, x, y, u, ABILITY_FARSIGHT);
         if (v > best) best = v;
     }
     return best;
 }
-static int sightTeamFarsight(int player, int x, int y) { return sightTeamAbility(player, x, y, ABILITY_FARSIGHT); }
-static int sightTeamFarsightSea(int player, int x, int y) { return sightTeamAbility(player, x, y, ABILITY_FARSIGHTSEA); }
+static int sightTeamFarsightSea(int player, int x, int y) {
+    if (x < 0 || y < 0) return 0;
+    int best = 0, last = G32(RVA_LAST_COMMANDER);
+    for (int c = 0; c <= last; c++) {
+        int u = (int)G32(RVA_COMMANDERS + (size_t)c * COMMANDER_SIZE);
+        int v = u >= 0 && u < UNIT_TABLE_MAX ? sightUnitAbility(player, x, y, u, ABILITY_FARSIGHTSEA) : 0;
+        if (v > best) best = v;
+    }
+    return best;
+}
 
 static int sightSourceNear(int player, int x, int y) {
     int mapW = G32(RVA_MAP_W), mapH = G32(RVA_MAP_H);
@@ -156,7 +167,7 @@ static void factionSightPass(int faction, int x0, int y0, int x1, int y1) {
                         if (!playerSameTeam(unitOwner, faction) || (short)G16(RVA_UNIT_HP + at) <= 0 || G32(RVA_UNIT_X + at) != x ||
                             G32(RVA_UNIT_X + 4 + at) != y)
                             continue;
-                        seeing = GAME_FN(int (*)(int), RVA_UNIT_BLINDNESS)(u) <= 1;
+                        seeing = unitNumberThroughSite(SITE_UNIT_BLINDNESS, RVA_UNIT_BLINDNESS, u) <= 1;
                     }
                 }
                 if (seeing) {
@@ -415,7 +426,8 @@ static const FactionRedirectSite FACTION_REDIRECT_SITES[] = {
     {RVA_WANDERER_TRUE_SEEN_READ, SQUARE_TRUE_TERRAIN_SEEN}, {RVA_WANDERER_TRUE_SEEN_READ_B, SQUARE_TRUE_TERRAIN_SEEN},
     {RVA_TOP_UNIT_SEEN_READ, SQUARE_SEEN},                 {RVA_TOP_UNIT_SEEN_READ_B, SQUARE_SEEN},
     {RVA_RITUAL_PORTAL_SEEN_WRITE, SQUARE_SEEN},           {RVA_RITUAL_PORTAL_SEEN_WRITE_B, SQUARE_SEEN},
-    {RVA_RITUAL_PORTAL_SEEN_WRITE_C, SQUARE_SEEN},
+    {RVA_RITUAL_PORTAL_SEEN_WRITE_C, SQUARE_SEEN},         {RVA_COUNT_PORTALS_SEEN_READ, SQUARE_SEEN},
+    {RVA_PORTAL_EXITS_SEEN_READ, SQUARE_SEEN},             {RVA_PORTAL_EXITS_SEEN_WRITE, SQUARE_SEEN},
 };
 #define FACTION_REDIRECT_COUNT (int)(sizeof FACTION_REDIRECT_SITES / sizeof FACTION_REDIRECT_SITES[0])
 typedef struct { unsigned int rva; unsigned char array, value; } FactionMirrorSite;
@@ -720,10 +732,10 @@ static void revealDiscHook(int player, int x, int y, float radius, int value, in
 }
 
 #ifndef __APPLE__
-typedef void (*AutoRecruitFn)(int player);
+typedef void (*AutoRecruitFn)(void);
 static AutoRecruitFn gameAutoRecruit;
-static void autoRecruitHook(int player) {
-    gameAutoRecruit(player);
+static void autoRecruitHook(void) {
+    gameAutoRecruit();
     int f = G32(RVA_ACTIVE_PLAYER);
     if (!factionSlot(f)) return;
     int depth = G32(RVA_MAP_DEPTH), mapW = G32(RVA_MAP_W), mapH = G32(RVA_MAP_H);

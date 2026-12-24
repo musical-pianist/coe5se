@@ -21,5 +21,12 @@ static void carryCopiedRitualWords(int source, int mod) {
     ok &= copyRitualMenu(source, target);
     ok &= copyFactionRefs(FACTION_REF_RITUAL, source, target);
     ok &= copyPlaneRefs(source, target);
+    ok &= copyAfflictionRitualLines(source, target);
     if (!ok) refuseC5mLine("copyritual", spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
+}
+
+static void clearritspecLineHook(const char *line, int level) {
+    if (level != 2 || !spellWordIs(line, strcspn(line, " \t\r\n"), "clearritspec")) return;
+    int ritual = G32(RVA_RITUAL_CURRENT);
+    if (ritual < 0 || ritual >= ritualSlotCount()) return;
 }

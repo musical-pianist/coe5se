@@ -7,7 +7,7 @@ static int attackInitAsGame(int unit, int slot, int weapon, int init) { return (
 
 static int attackInitOf(int unit, int slot, int weapon, int init) {
     typedef int (*InitFn)(int, int, int, int);
-    return ((InitFn)siteEntry(SITE_ATTACK_INIT, (void *)attackInitAsGame))(unit, slot, weapon, init);
+    return ((InitFn)siteEntry(SITE_BATTLE_ATTACK_INITIATIVE, (void *)attackInitAsGame))(unit, slot, weapon, init);
 }
 
 static int attackInitIsSpell(int type) {
@@ -57,12 +57,12 @@ static int putAttackInitHooks(void) {
     static const unsigned char SPELL_ARGS[] = {0x44, 0x89, 0xe1, 0x45, 0x89, 0xe8}, SPELL_RESULT[] = {0x48, 0x89, 0xc2, 0x33, 0xc9};
     _Static_assert(FRAME_STATS_SCREEN_UNIT < 0x80, "an imm8 rsp offset");
     if (!gameCodeMatches) {
-        writeLogError("hook_skipped", "site=attack_init reason=game_code_differs");
+        writeLogError("hook_skipped", "site=battle_attack_initiative reason=game_code_differs");
         return 0;
     }
     unsigned char *page = allocNearBytes(gameBase + RVA_TEXT_SECTION, 2 * ATTACK_INIT_DATA);
     if (!page) {
-        writeLogError("hook_skipped", "site=attack_init reason=no_near_page");
+        writeLogError("hook_skipped", "site=battle_attack_initiative reason=no_near_page");
         return 0;
     }
     RUNTIME_FUNCTION *functions = (RUNTIME_FUNCTION *)(page + ATTACK_INIT_FUNCTIONS);
@@ -88,7 +88,7 @@ static int putAttackInitHooks(void) {
         functions[i].UnwindData = (DWORD)(unwind - page);
     }
     if (!RtlAddFunctionTable(functions, ATTACK_INIT_SITES, (DWORD64)(uintptr_t)page)) {
-        writeLogError("hook_skipped", "site=attack_init reason=unwind_not_added");
+        writeLogError("hook_skipped", "site=battle_attack_initiative reason=unwind_not_added");
         return 0;
     }
     makePagesReadExecute(page, ATTACK_INIT_DATA);
@@ -127,7 +127,7 @@ static int putAttackInitHooks(void) {
         {&spell, attackInitSpellMac, RVA_UNIT_CARD_SPELL_INIT, 1, "attack_init_spell"},
     };
     if (!gameCodeMatches) {
-        writeLogError("hook_skipped", "site=attack_init reason=game_code_differs");
+        writeLogError("hook_skipped", "site=battle_attack_initiative reason=game_code_differs");
         return 0;
     }
     for (size_t i = 0; i < sizeof HOOKS / sizeof HOOKS[0]; i++) {

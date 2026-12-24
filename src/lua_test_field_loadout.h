@@ -11,13 +11,8 @@ static TestFieldTraining testFieldTraining[TEST_FIELD_TRAINING_MAX];
 static int testFieldTrainingIndex[UNIT_TABLE_MAX];
 static int testFieldTrainingCount;
 static unsigned testFieldTrainingCombatReads;
-static int (*gameUnitSpellWeaponLevel)(int unit, int path);
-static int (*gameUnitPathLevel)(int unit, int path);
 static struct {
-    int spellLevel, pathLevel, attackRow;
-#ifdef __APPLE__
-    int (*pathExpansionLevel)(int, int);
-#endif
+    int levels, attackRow;
 } testFieldTrainingHooks;
 
 static int isTestFieldTrainingLive(const TestFieldTraining *t) {
@@ -41,7 +36,7 @@ static int testFieldTrainingLevel(const TestFieldTraining *t, int path) {
 }
 
 static int testFieldSpellWeaponLevelHook(int unit, int path) {
-    int level = gameUnitSpellWeaponLevel(unit, path);
+    int level = taughtSpellWeaponLevel(unit, path);
     const TestFieldTraining *t = testFieldTrainingOf(unit);
     if (path >= 0) {
         int set = testFieldTrainingLevel(t, path);
@@ -69,7 +64,7 @@ static int testFieldPathLevelHook(int unit, int path) {
         highest += GAME_FN(int (*)(int, int), RVA_UNIT_PATH_BONUS)(unit, -1);
         return highest > 0 ? highest : 0;
     }
-    return gameUnitPathLevel(unit, path);
+    return taughtPathLevel(unit, path);
 }
 
 static void adjustTestFieldTrainingRow(int unit, int type, int weapon, long long *value) {
@@ -81,15 +76,7 @@ static void adjustTestFieldTrainingRow(int unit, int type, int weapon, long long
 }
 
 static void turnOffTestFieldTraining(void) {
-    if (testFieldTrainingHooks.pathLevel && fanpatchHookEnable(gameBase + RVA_UNIT_PATH_LEVEL, 0)) testFieldTrainingHooks.pathLevel = 0;
-#ifdef __APPLE__
-    if (testFieldTrainingHooks.spellLevel) {
-        unitSpellWeaponLevel = testFieldTrainingHooks.pathExpansionLevel;
-        if (macRestoreCalls(RVA_UNIT_SPELL_WEAPON_LEVEL, (void *)testFieldSpellWeaponLevelHook, "unit_spell_weapon_level")) testFieldTrainingHooks.spellLevel = 0;
-    }
-#else
-    if (testFieldTrainingHooks.spellLevel && fanpatchHookEnable(gameBase + RVA_UNIT_SPELL_WEAPON_LEVEL, 0)) testFieldTrainingHooks.spellLevel = 0;
-#endif
+    if (testFieldTrainingHooks.levels && returnUnitLevelHooks()) testFieldTrainingHooks.levels = 0;
     if (testFieldTrainingHooks.attackRow) {
         adjustTestFieldAttackRow = NULL;
         if (returnUnitAttackRowHook()) testFieldTrainingHooks.attackRow = 0;
@@ -97,30 +84,13 @@ static void turnOffTestFieldTraining(void) {
     testFieldTrainingCount = 0;
 }
 
-// @platform-split test_field_spell_level: Windows hooks the spell level reader's entry; Mac points its callers at the hook (macRedirectCalls), and spell_path_expansion.h's reads through its function pointer
 static int turnOnTestFieldTraining(void) {
-    if (testFieldTrainingHooks.spellLevel && testFieldTrainingHooks.pathLevel && testFieldTrainingHooks.attackRow) return 1;
-    void *pathLevel = gameBase + RVA_UNIT_PATH_LEVEL;
+    if (testFieldTrainingHooks.levels && testFieldTrainingHooks.attackRow) return 1;
     if (!testFieldTrainingHooks.attackRow) testFieldTrainingHooks.attackRow = lendUnitAttackRowHook();
-    if (!testFieldTrainingHooks.pathLevel)
-        testFieldTrainingHooks.pathLevel = fanpatchHookCreate(pathLevel, (void *)testFieldPathLevelHook, (void **)&gameUnitPathLevel) && fanpatchHookEnable(pathLevel, 1);
-#ifdef __APPLE__
-    if (!testFieldTrainingHooks.spellLevel) {
-        gameUnitSpellWeaponLevel = GAME_FN(int (*)(int, int), RVA_UNIT_SPELL_WEAPON_LEVEL);
-        testFieldTrainingHooks.spellLevel = macHookCalls(RVA_UNIT_SPELL_WEAPON_LEVEL, (void *)testFieldSpellWeaponLevelHook, "unit_spell_weapon_level") > 0;
-        if (testFieldTrainingHooks.spellLevel) {
-            testFieldTrainingHooks.pathExpansionLevel = unitSpellWeaponLevel;
-            unitSpellWeaponLevel = testFieldSpellWeaponLevelHook;
-        }
-    }
-#else
-    void *spellLevel = gameBase + RVA_UNIT_SPELL_WEAPON_LEVEL;
-    if (!testFieldTrainingHooks.spellLevel)
-        testFieldTrainingHooks.spellLevel = fanpatchHookCreate(spellLevel, (void *)testFieldSpellWeaponLevelHook, (void **)&gameUnitSpellWeaponLevel) && fanpatchHookEnable(spellLevel, 1);
-#endif
-    int ok = testFieldTrainingHooks.spellLevel && testFieldTrainingHooks.pathLevel && testFieldTrainingHooks.attackRow;
-    writeResultLog(ok, "test_field_training_hooks", "spell_level=%d path_level=%d attack_row=%d", testFieldTrainingHooks.spellLevel, testFieldTrainingHooks.pathLevel,
-                   testFieldTrainingHooks.attackRow);
+    testFieldTrainingHooks.levels = 1;
+    int levels = installUnitLevelHooks(), ok = levels && testFieldTrainingHooks.attackRow;
+    if (levels) testFieldPathLevel = testFieldPathLevelHook, testFieldSpellWeaponLevel = testFieldSpellWeaponLevelHook;
+    writeResultLog(ok, "test_field_training_hooks", "levels=%d attack_row=%d", levels, testFieldTrainingHooks.attackRow);
     if (ok) adjustTestFieldAttackRow = adjustTestFieldTrainingRow;
     else turnOffTestFieldTraining();
     return ok;
@@ -241,7 +211,7 @@ static const char *readTestFieldSchools(lua_State *L, int state, int unit, TestF
             lua_pop(L, 1);
             return "bad_school_level";
         }
-        int native = gameUnitSpellWeaponLevel(unit, (int)path);
+        int native = taughtSpellWeaponLevel(unit, (int)path);
         if (native <= 0) {
             lua_pop(L, 1);
             return "school_not_existing";
@@ -260,7 +230,7 @@ static const char *readTestFieldSchools(lua_State *L, int state, int unit, TestF
     }
     int nativeCount = 0;
     for (int path = 0; path < spellPathCount(); path++)
-        if (gameUnitSpellWeaponLevel(unit, path) > 0) nativeCount++;
+        if (taughtSpellWeaponLevel(unit, path) > 0) nativeCount++;
     if (nativeCount != wanted->count) {
         lua_pop(L, 1);
         return "missing_school_configuration";
@@ -310,7 +280,7 @@ static int lTestFieldLoadoutState(lua_State *L) {
     lua_newtable(L);
     int n = 0;
     for (int path = 0; path < spellPathCount(); path++) {
-        int base = gameUnitSpellWeaponLevel((int)unit, path);
+        int base = taughtSpellWeaponLevel((int)unit, path);
         if (base <= 0) continue;
         const char *name = spellPathNames()[path];
         lua_newtable(L);
@@ -472,7 +442,7 @@ static int lSetTestFieldConfiguration(lua_State *L) {
         for (int j = 0; j < oldCaster.knownCount; j++)
             if (oldCaster.known[j] == spell) known = 1;
         if (!known && (candidate.level[path] <= 0 || spellSlot(spell)->level > candidate.level[path])) {
-            int native = gameUnitSpellWeaponLevel((int)unit, path), supported = native > 3 ? native : 3;
+            int native = taughtSpellWeaponLevel((int)unit, path), supported = native > 3 ? native : 3;
             if (!restoreKnown || native <= 0 || spellSlot(spell)->level > supported) reason = "new_spell_above_level";
         }
     }

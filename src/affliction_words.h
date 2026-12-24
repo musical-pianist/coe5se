@@ -14,56 +14,94 @@ static int installCustomAfflictions(void);
 static struct {
     int open, kind, mod, line;
     unsigned fileId;
-    int again;
+    int strings;
     int refused;
 } afflictionBlock;
 
 static void finishAfflictionBlock(void) { afflictionBlock.open = 0; }
 
-static void refuseAfflictionBlock(int mod) {
-    afflictionBlock.open = 1, afflictionBlock.refused = 1, afflictionBlock.kind = -1, afflictionBlock.mod = mod;
-    afflictionBlock.line = G32(RVA_MOD_LINE), afflictionBlock.fileId = modFileNow(), afflictionBlock.again = 0;
+static int isAfflictionOutcomeWord(const char *line, size_t len);
+static int afflictionOutcomeLine(const char *line, size_t len, const char *args, int k, int mod);
+static const char *afflictionDmgLine(const char *line, const char *args, int named, int mod);
+static void afflictionItemLine(const char *args, int mod);
+static void afflictionOutcomesBeforePass(void);
+static void clearAfflictionOutcomes(int k);
+static void clearItemAfflictions(int item);
+static void copyItemAfflictions(int source, int target);
+
+static int isAfflictionBlockWord(const char *line, size_t len) {
+    return spellWordIs(line, len, "descr") || spellWordIs(line, len, "battleaff") || spellWordIs(line, len, "icon") ||
+           spellWordIs(line, len, "clearaffliction") || isAfflictionOutcomeWord(line, len);
 }
 
-static void newafflictionLine(const char *args, int mod, int level) {
-    if (level != 2) return;
+static int isAfflictionOpener(const char *line, size_t len) {
+    return spellWordIs(line, len, "newaffliction") || spellWordIs(line, len, "selectaffliction");
+}
+
+static void refuseAfflictionBlock(int mod) {
+    afflictionBlock.open = 1, afflictionBlock.refused = 1, afflictionBlock.kind = -1, afflictionBlock.mod = mod;
+    afflictionBlock.line = G32(RVA_MOD_LINE), afflictionBlock.fileId = modFileNow();
+}
+
+static int readAfflictionBlockName(const char *word, const char *args, int mod, char *name) {
     finishSpellBlock();
     finishAfflictionBlock();
     clearParserCurrentRecords();
     const char *p = args;
+    int length = readSpellQuoted(&p, name, CUSTOM_AFFLICTION_NAME_SIZE);
+    const char *reason = length <= 0 ? "no_name" : length >= CUSTOM_AFFLICTION_NAME_SIZE ? "name_too_long" : !isLineEnd(p) ? "bad_value" : NULL;
+    if (!reason) return 1;
+    refuseC5mLine(word, spellModName(mod), reason, "line=%d text=%.60s max=%d", G32(RVA_MOD_LINE), args, CUSTOM_AFFLICTION_NAME_SIZE - 1);
+    refuseAfflictionBlock(mod);
+    return 0;
+}
+
+static void openAfflictionBlock(int k, int mod) {
+    afflictionBlock.open = 1, afflictionBlock.refused = 0, afflictionBlock.strings = 0, afflictionBlock.kind = k, afflictionBlock.mod = mod, afflictionBlock.line = G32(RVA_MOD_LINE);
+    afflictionBlock.fileId = modFileNow();
+}
+
+static void declareAffliction(int k, const char *name, int mod) {
+    CustomAffliction *a = &customAfflictions[k];
+    char by[sizeof a->mod];
+    snprintf(by, sizeof by, "%s", spellModName(mod));
+    if (a->declared) {
+        clearAfflictionOutcomes(k);
+        if (strcmp(a->mod, by)) writeLog("affliction_replaced", "name=%.63s mod=%s by=%s line=%d", name, a->mod, by, G32(RVA_MOD_LINE));
+    }
+    a->declared = 1, a->battleaff = 0, a->descr[0] = '\0', a->icon = a->picture = -1;
+    snprintf(a->name, sizeof a->name, "%s", name);
+    memcpy(a->mod, by, sizeof a->mod);
+    if (traitDescriptions) traitDescriptions[TRAIT_DESCRIPTION_SLOTS + k] = a->descr;
+}
+
+static void newafflictionLine(const char *args, int mod, int level) {
+    if (level != 2) return;
     char name[CUSTOM_AFFLICTION_NAME_SIZE];
-    int length = readSpellQuoted(&p, name, sizeof name);
-    if (length <= 0) {
-        refuseC5mLine("newaffliction", spellModName(mod), "no_name", "line=%d text=%.60s", G32(RVA_MOD_LINE), args);
-        refuseAfflictionBlock(mod);
-        return;
-    }
-    if (length >= CUSTOM_AFFLICTION_NAME_SIZE) {
-        refuseC5mLine("newaffliction", spellModName(mod), "name_too_long", "line=%d max=%d", G32(RVA_MOD_LINE), CUSTOM_AFFLICTION_NAME_SIZE - 1);
-        refuseAfflictionBlock(mod);
-        return;
-    }
-    if (!isLineEnd(p)) {
-        refuseC5mLine("newaffliction", spellModName(mod), "bad_value", "line=%d text=%.60s", G32(RVA_MOD_LINE), args);
-        refuseAfflictionBlock(mod);
-        return;
-    }
-    int k = findCustomAffliction(name), again = customAfflictionDeclared(k);
+    if (!readAfflictionBlockName("newaffliction", args, mod, name)) return;
+    int k = findCustomAffliction(name);
     if (k < 0 && (k = addCustomAffliction(name)) < 0) {
         refuseC5mLine("newaffliction", spellModName(mod), "too_many_afflictions", "line=%d name=%.63s max=%d", G32(RVA_MOD_LINE), name,
                       CUSTOM_AFFLICTIONS_MAX);
         refuseAfflictionBlock(mod);
         return;
     }
-    CustomAffliction *a = &customAfflictions[k];
-    if (!again) {
-        a->declared = 1, a->battleaff = 0, a->descr[0] = '\0', a->icon = a->picture = -1;
-        snprintf(a->mod, sizeof a->mod, "%s", spellModName(mod));
-        if (traitDescriptions) traitDescriptions[TRAIT_DESCRIPTION_SLOTS + k] = a->descr;
-    }
-    afflictionBlock.open = 1, afflictionBlock.refused = 0, afflictionBlock.kind = k, afflictionBlock.mod = mod, afflictionBlock.line = G32(RVA_MOD_LINE);
-    afflictionBlock.fileId = modFileNow(), afflictionBlock.again = again;
+    declareAffliction(k, name, mod);
+    openAfflictionBlock(k, mod);
     installCustomAfflictions();
+}
+
+static void selectafflictionLine(const char *args, int mod, int level) {
+    if (level != 2) return;
+    char name[CUSTOM_AFFLICTION_NAME_SIZE];
+    if (!readAfflictionBlockName("selectaffliction", args, mod, name)) return;
+    int k = findCustomAffliction(name);
+    if (!customAfflictionDeclared(k)) {
+        refuseC5mLine("selectaffliction", spellModName(mod), "unknown_affliction", "line=%d name=%.63s", G32(RVA_MOD_LINE), name);
+        refuseAfflictionBlock(mod);
+        return;
+    }
+    openAfflictionBlock(k, mod);
 }
 
 static void afflictionDescrLine(const char *args, int mod) {
@@ -71,14 +109,12 @@ static void afflictionDescrLine(const char *args, int mod) {
     const char *p = args;
     char text[CUSTOM_AFFLICTION_DESCR_SIZE];
     int length = readSpellQuoted(&p, text, sizeof text);
-    const char *reason = length < 0 || !isLineEnd(p) ? "no_text" : length >= CUSTOM_AFFLICTION_DESCR_SIZE ? "text_too_long"
-                       : afflictionBlock.again && strcmp(a->descr, text) ? "other_declaration" : NULL;
+    const char *reason = length < 0 || !isLineEnd(p) ? "no_text" : length >= CUSTOM_AFFLICTION_DESCR_SIZE ? "text_too_long" : NULL;
     if (reason) {
-        refuseC5mLine("descr", spellModName(mod), reason, "line=%d name=%.63s max=%d first_mod=%.63s", G32(RVA_MOD_LINE), a->name,
-                      CUSTOM_AFFLICTION_DESCR_SIZE - 1, a->mod);
+        refuseC5mLine("descr", spellModName(mod), reason, "line=%d name=%.63s max=%d", G32(RVA_MOD_LINE), a->name, CUSTOM_AFFLICTION_DESCR_SIZE - 1);
         return;
     }
-    snprintf(a->descr, sizeof a->descr, "%s", text);
+    snprintf(a->descr, sizeof a->descr, "%s", textToDraw(text));
 }
 
 static int afflictionWithText(const char *name) {
@@ -104,9 +140,9 @@ static void afflictionIconLine(const char *args, int mod) {
         reason = !readSpellNumber(&p, &n) || !isLineEnd(p) || n < 0 || n >= RES_TRS_SPRITES ? "bad_icon" : NULL;
         if (!reason) icon = (int)n;
     }
-    if (!reason && afflictionBlock.again && (a->icon != icon || a->picture != picture)) reason = "other_declaration";
     if (reason) {
-        refuseC5mLine("icon", spellModName(mod), reason, "line=%d name=%.63s text=%.60s first_mod=%.63s", G32(RVA_MOD_LINE), a->name, args, a->mod);
+        refuseC5mLine("icon", spellModName(mod), reason, "line=%d name=%.63s text=%.60s cause=%s", G32(RVA_MOD_LINE), a->name, args,
+                      strcmp(reason, "too_many_pictures") ? "-" : CAUSE_ALL_MODS);
         return;
     }
     a->icon = icon, a->picture = picture;
@@ -123,12 +159,27 @@ static int afflictionCardIcon(int k) {
 
 static void afflictionBattleaffLine(const char *args, int mod) {
     CustomAffliction *a = &customAfflictions[afflictionBlock.kind];
-    if (!isLineEnd(args) || (afflictionBlock.again && !a->battleaff)) {
-        refuseC5mLine("battleaff", spellModName(mod), isLineEnd(args) ? "other_declaration" : "bad_value", "line=%d name=%.63s first_mod=%.63s",
-                      G32(RVA_MOD_LINE), a->name, a->mod);
+    if (!isLineEnd(args)) {
+        refuseC5mLine("battleaff", spellModName(mod), "bad_value", "line=%d name=%.63s", G32(RVA_MOD_LINE), a->name);
         return;
     }
     a->battleaff = 1;
+}
+
+static void afflictionClearLine(const char *args, int mod) {
+    CustomAffliction *a = &customAfflictions[afflictionBlock.kind];
+    if (!isLineEnd(args)) {
+        refuseC5mLine("clearaffliction", spellModName(mod), "bad_value", "line=%d name=%.63s", G32(RVA_MOD_LINE), a->name);
+        return;
+    }
+    a->battleaff = 0;
+    clearAfflictionOutcomes(afflictionBlock.kind);
+}
+
+static void clearafflictionLine(const char *args, int mod, int level) {
+    (void)args;
+    if (level != 2) return;
+    refuseC5mLine("clearaffliction", spellModName(mod), "no_affliction_block", "line=%d", G32(RVA_MOD_LINE));
 }
 
 static void battleaffLine(const char *args, int mod, int level) {
@@ -138,6 +189,7 @@ static void battleaffLine(const char *args, int mod, int level) {
 }
 
 // ---- affres, afftarg and cureoneaff with a name ----------------------------------------------------------
+#define RITUAL_LINE_TEACH 2
 typedef struct { int ritual, number, cure, kind, chance; } AfflictionRitualLine;
 static AfflictionRitualLine *afflictionRitualLines;
 static int afflictionRitualLineCount, afflictionRitualLineCapacity;
@@ -185,8 +237,24 @@ static void affresNamedLine(const char *args, int mod) {
     affresRules[affresRuleCount++] = (AffresRule){isItem, record, k, (int)chance};
 }
 
-static const char *ritualAfflictionLine(const char *word, const char *args, int cure, int mod) {
+static const char *addRitualStandIn(const char *word, int cure, int kind, int chance, int mod) {
     static char standIn[64];
+    int number = 0, ritual = G32(RVA_RITUAL_CURRENT);
+    for (int i = 0; i < afflictionRitualLineCount; i++) number += afflictionRitualLines[i].ritual == ritual;
+    if (number >= RITUAL_FX_MAX) {
+        refuseC5mLine(word, spellModName(mod), "too_many_effects", "line=%d max=%d", G32(RVA_MOD_LINE), RITUAL_FX_MAX);
+        return NULL;
+    }
+    if (!growList((void **)&afflictionRitualLines, &afflictionRitualLineCapacity, afflictionRitualLineCount + 1, sizeof afflictionRitualLines[0])) {
+        refuseC5mLine(word, spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
+        return NULL;
+    }
+    afflictionRitualLines[afflictionRitualLineCount++] = (AfflictionRitualLine){ritual, number, cure, kind, chance};
+    snprintf(standIn, sizeof standIn, "afftarg %llu", AFFLICTION_STAND_IN_MARK | (unsigned long long)number << 47);
+    return standIn;
+}
+
+static const char *ritualAfflictionLine(const char *word, const char *args, int cure, int mod) {
     const char *p = args, *m = spellModName(mod);
     int ritual = G32(RVA_RITUAL_CURRENT);
     if (ritual < 0 || ritual >= ritualSlotCount()) {
@@ -201,19 +269,7 @@ static const char *ritualAfflictionLine(const char *word, const char *args, int 
         refuseC5mLine(word, m, "bad_value", "line=%d text=%.60s min=0 max=100", G32(RVA_MOD_LINE), args);
         return NULL;
     }
-    int number = 0;
-    for (int i = 0; i < afflictionRitualLineCount; i++) number += afflictionRitualLines[i].ritual == ritual;
-    if (number >= RITUAL_FX_MAX) {
-        refuseC5mLine(word, m, "too_many_effects", "line=%d max=%d", G32(RVA_MOD_LINE), RITUAL_FX_MAX);
-        return NULL;
-    }
-    if (!growList((void **)&afflictionRitualLines, &afflictionRitualLineCapacity, afflictionRitualLineCount + 1, sizeof afflictionRitualLines[0])) {
-        refuseC5mLine(word, m, "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
-        return NULL;
-    }
-    afflictionRitualLines[afflictionRitualLineCount++] = (AfflictionRitualLine){ritual, number, cure, k, (int)chance};
-    snprintf(standIn, sizeof standIn, "afftarg %llu", AFFLICTION_STAND_IN_MARK | (unsigned long long)number << 47);
-    return standIn;
+    return addRitualStandIn(word, cure, k, (int)chance, mod);
 }
 
 static int namedAfflictionWord(const char *line, size_t len, const char *word) {
@@ -225,9 +281,12 @@ static int namedAfflictionWord(const char *line, size_t len, const char *word) {
 
 static struct { int open, mod, level, prefixed, banner; unsigned int file; } afflictionOuterBlock = {0, -1, -1, 0, 0, 0};
 
+static int isBlessBlockWord(const char *line, size_t len);
+static int isBlessPoolOpener(const char *line, size_t len);
+
 static void followAfflictionOuterBlock(const char *word, size_t len) {
-    if (spellWordIs(word, len, "newaffliction")) afflictionOuterBlock.open = 1;
-    else if (!spellWordIs(word, len, "descr") && !spellWordIs(word, len, "battleaff") && !spellWordIs(word, len, "icon")) afflictionOuterBlock.open = 0;
+    if (isAfflictionOpener(word, len) || isBlessPoolOpener(word, len)) afflictionOuterBlock.open = 1;
+    else if (!isAfflictionBlockWord(word, len) && !isBlessBlockWord(word, len)) afflictionOuterBlock.open = 0;
 }
 
 static void noteAfflictionHeaderLine(const char *line) {
@@ -257,6 +316,7 @@ static int afflictionIconOutsideContent(const char *line, size_t len, int mod, i
     afflictionOuterBlock.prefixed = 0;
     afflictionOuterBlock.mod = mod, afflictionOuterBlock.level = level, afflictionOuterBlock.file = modFileNow();
     followAfflictionOuterBlock(line, len);
+    if (afflictionOuterBlock.open && isAfflictionOutcomeWord(line, len)) return 1;
     if (!spellWordIs(line, len, "icon")) return 0;
     if (afflictionIconNeverMods() || (afflictionOuterBlock.open && (afflictionOuterBlock.banner || !isBannerIconText(line + len)))) return 1;
     afflictionOuterBlock.banner = 1;
@@ -269,20 +329,23 @@ static const char *afflictionWordLineHook(const char *line, size_t len, int mod,
     skipSpaces(&args);
     if (afflictionBlock.open && (afflictionBlock.mod != mod || afflictionBlock.fileId != modFileNow())) finishAfflictionBlock();
     if (afflictionBlock.open && afflictionBlock.refused) {
-        int descr = spellWordIs(line, len, "descr"), icon = spellWordIs(line, len, "icon");
-        if (descr || icon || spellWordIs(line, len, "battleaff")) {
-            refuseC5mLine(descr ? "descr" : icon ? "icon" : "battleaff", spellModName(mod), "no_affliction_block", "line=%d declaration_line=%d",
-                          G32(RVA_MOD_LINE), afflictionBlock.line);
+        if (isAfflictionBlockWord(line, len)) {
+            char word[24];
+            snprintf(word, sizeof word, "%.*s", (int)len, line);
+            refuseC5mLine(word, spellModName(mod), "no_affliction_block", "line=%d declaration_line=%d", G32(RVA_MOD_LINE), afflictionBlock.line);
             return NULL;
         }
-        if (spellWordIs(line, len, "end")) return finishAfflictionBlock(), NULL;
+        if (isEndLine(line, len)) return finishAfflictionBlock(), NULL;
         finishAfflictionBlock();
     }
     if (afflictionBlock.open) {
+        if (!spellWordIs(line, len, "addstring")) afflictionBlock.strings = 0;
         if (spellWordIs(line, len, "descr")) return afflictionDescrLine(args, mod), NULL;
         if (spellWordIs(line, len, "battleaff")) return afflictionBattleaffLine(args, mod), NULL;
         if (spellWordIs(line, len, "icon")) return afflictionIconLine(args, mod), NULL;
-        if (spellWordIs(line, len, "end")) return finishAfflictionBlock(), NULL;
+        if (spellWordIs(line, len, "clearaffliction")) return afflictionClearLine(args, mod), NULL;
+        if (afflictionOutcomeLine(line, len, args, afflictionBlock.kind, mod)) return NULL;
+        if (isEndLine(line, len)) return finishAfflictionBlock(), NULL;
         finishAfflictionBlock();
     }
     if (spellWordIs(line, len, "icon") && afflictionIconNeverMods()) {
@@ -290,6 +353,7 @@ static const char *afflictionWordLineHook(const char *line, size_t len, int mod,
         return NULL;
     }
     if (namedAfflictionWord(line, len, "affres")) return affresNamedLine(args, mod), NULL;
+    if (spellWordIs(line, len, "dmg")) return afflictionDmgLine(line, args, *args == '"', mod);
     int item = G32(RVA_MONSTER_CURRENT) < 0 && G32(RVA_ITEM_CURRENT) >= 0;
     if (namedAfflictionWord(line, len, "afftarg")) return ritualAfflictionLine("afftarg", args, 0, mod);
     if (namedAfflictionWord(line, len, "cureoneaff")) {
@@ -298,6 +362,7 @@ static const char *afflictionWordLineHook(const char *line, size_t len, int mod,
         return NULL;
     }
     if (namedAfflictionWord(line, len, "makeaff")) {
+        if (item && G32(RVA_ITEM_CURRENT) < tableRecords(TABLE_ITEM)) return afflictionItemLine(args, mod), NULL;
         refuseC5mLine("makeaff", spellModName(mod), "not_in_event", "line=%d text=%.60s", G32(RVA_MOD_LINE), args);
         return NULL;
     }
@@ -308,12 +373,11 @@ static int declinedAfflictionLine(const char *line, size_t len, int mod, int lev
     static int inBlock, blockMod = -1, blockLevel = -1;
     if (mod != blockMod || level != blockLevel) inBlock = 0;
     blockMod = mod, blockLevel = level;
-    if (spellWordIs(line, len, "newaffliction")) return inBlock = 1;
-    if (inBlock && spellWordIs(line, len, "end")) return inBlock = 0, 1;
-    if (inBlock && (spellWordIs(line, len, "descr") || spellWordIs(line, len, "battleaff") || spellWordIs(line, len, "icon"))) return 1;
+    if (isAfflictionOpener(line, len)) return inBlock = 1;
+    if (inBlock && isAfflictionBlockWord(line, len)) return 1;
     inBlock = 0;
     return namedAfflictionWord(line, len, "affres") || namedAfflictionWord(line, len, "afftarg") || namedAfflictionWord(line, len, "cureoneaff") ||
-           namedAfflictionWord(line, len, "makeaff");
+           namedAfflictionWord(line, len, "makeaff") || namedAfflictionWord(line, len, "dmg");
 }
 
 static int isNamedAfflictionEventLine(const char *line) {
@@ -326,10 +390,12 @@ static void afflictionWordsBeforePass(int level) {
     if (level != 2) return;
     for (int k = 0; k < customAfflictionCount; k++) customAfflictions[k].declared = 0;
     affresRuleCount = afflictionRitualLineCount = 0;
+    afflictionOutcomesBeforePass();
     finishAfflictionBlock();
 }
 
 static void copyAffresRules(int item, int source, int target) {
+    if (item) copyItemAfflictions(source, target);
     for (int i = 0; i < affresRuleCount; i++)
         if (affresRules[i].item == item && affresRules[i].record == target) affresRules[i--] = affresRules[--affresRuleCount];
     int count = affresRuleCount;
@@ -341,7 +407,21 @@ static void copyAffresRules(int item, int source, int target) {
         }
 }
 
+static int copyAfflictionRitualLines(int source, int target) {
+    for (int i = 0; i < afflictionRitualLineCount; i++)
+        if (afflictionRitualLines[i].ritual == target) afflictionRitualLines[i--] = afflictionRitualLines[--afflictionRitualLineCount];
+    int count = afflictionRitualLineCount;
+    for (int i = 0; i < count; i++) {
+        if (afflictionRitualLines[i].ritual != source) continue;
+        if (!growList((void **)&afflictionRitualLines, &afflictionRitualLineCapacity, afflictionRitualLineCount + 1, sizeof afflictionRitualLines[0])) return 0;
+        afflictionRitualLines[afflictionRitualLineCount] = afflictionRitualLines[i];
+        afflictionRitualLines[afflictionRitualLineCount++].ritual = target;
+    }
+    return 1;
+}
+
 static void clearAffresRules(int item, int record) {
+    if (item) clearItemAfflictions(record);
     for (int i = 0; i < affresRuleCount; i++)
         if (affresRules[i].item == item && affresRules[i].record == record) affresRules[i--] = affresRules[--affresRuleCount];
 }
@@ -371,7 +451,7 @@ static int pickAfflictedUnitAt(int player, int x, int y, int k) {
 static int afflictionEventSquare(int word, int square, int player, int k) {
     if (word == 0 || word == 1) {
         int unit = eventTargetUnit(square);
-        if (unit >= 0 && afflictionUnitInUse(unit) && ensureAfflictionStore()) word ? cureCustomAffliction(unit, k) : giveCustomAffliction(unit, k);
+        if (unit >= 0 && afflictionUnitInUse(unit) && ensureAfflictionStore()) word ? cureCustomAffliction(unit, k) : giveCustomAfflictionFrom(unit, k, afflictionEventPlayer(-2));
         return 1;
     }
     if (!G16(RVA_SQUARE_ARMY + (size_t)square * 2)) return 0;
@@ -422,14 +502,14 @@ static int afflictionEventLine(const char *line, int level, const char *mod) {
 
 // ---- Rituals: the stand-in afftarg at its cast --------------------------------------------------------------
 #define AFFLICTION_CASTS_MAX 8
-static int afflictionCastRituals[AFFLICTION_CASTS_MAX], afflictionCastDepth, afftargUnit = -1;
+static int afflictionCastRituals[AFFLICTION_CASTS_MAX], afflictionCastUnits[AFFLICTION_CASTS_MAX], afflictionCastDepth, afftargUnit = -1;
 typedef struct { int unit; unsigned long long bits; } AfftargStandIn;
 static AfftargStandIn afftargStandIns[RITUAL_FX_MAX * AFFLICTION_CASTS_MAX];
 static int afftargStandInCount;
 
 static long long (*nextAfflictionExecute)(int, int, int, int, int, int);
 static long long afflictionExecuteRitual(int unit, int ritual, int x, int y, int percent, int pay) {
-    if (afflictionCastDepth < AFFLICTION_CASTS_MAX) afflictionCastRituals[afflictionCastDepth] = ritual;
+    if (afflictionCastDepth < AFFLICTION_CASTS_MAX) afflictionCastRituals[afflictionCastDepth] = ritual, afflictionCastUnits[afflictionCastDepth] = unit;
     afflictionCastDepth++;
     long long result = nextAfflictionExecute(unit, ritual, x, y, percent, pay);
     afflictionCastDepth--;
@@ -456,6 +536,8 @@ static const char *afftargTraceNameHook(int unit) {
     return afflictionTraceName(unit);
 }
 
+static void teachRitualTarget(int unit, int key, int level, int ritual);
+
 static void runAfftargStandIn(unsigned long long value) {
     int unit = afftargUnit, ritual = afflictionCastDepth > 0 && afflictionCastDepth <= AFFLICTION_CASTS_MAX ? afflictionCastRituals[afflictionCastDepth - 1] : -1;
     afftargUnit = -1;
@@ -466,8 +548,13 @@ static void runAfftargStandIn(unsigned long long value) {
     int number = (int)(value >> 47 & 0xff);
     for (int i = 0; i < afflictionRitualLineCount; i++) {
         const AfflictionRitualLine *r = &afflictionRitualLines[i];
+        if (r->ritual == ritual && r->number == number && r->cure == RITUAL_LINE_TEACH) {
+            teachRitualTarget(unit, r->kind, r->chance, ritual);
+            return;
+        }
         if (r->ritual != ritual || r->number != number || !customAfflictionDeclared(r->kind) || !afflictionUnitInUse(unit) || !ensureAfflictionStore()) continue;
-        if (!r->cure) giveCustomAffliction(unit, r->kind);
+        int caster = afflictionCastUnits[afflictionCastDepth - 1];
+        if (!r->cure) giveCustomAfflictionFrom(unit, r->kind, caster >= 0 && caster < UNIT_TABLE_MAX ? (short)G16(RVA_UNIT_PLAYER + (size_t)caster * UNIT_SIZE) : -1);
         else if (afflictionRandom(100) < r->chance) cureCustomAffliction(unit, r->kind);
         return;
     }
@@ -495,7 +582,7 @@ static u64 unitCureAfflictionHook(u64 unit) {
 
 static int (*gameAiItemUseRatingFn)(int, int);
 static int aiItemUseRatingHook(int unit, int item) {
-    int rating = gameAiItemUseRatingFn(unit, item);
+    int rating = rateItemPathUse(unit, item, gameAiItemUseRatingFn(unit, item));
     if (rating != 1 || !anyCustomAfflictions() || item < 0 || item >= tableRecords(TABLE_ITEM)) return rating;
     return itemFirstAbility(item, ITEM_ABILITY_CURE_AFFLICTION) > 0 && firstBattleAffliction(unit) >= 0 ? 2 : rating;
 }
@@ -511,15 +598,12 @@ static u64 afflictionRemoveUnitHook(u64 unit) {
     return nextAfflictionRemoveUnit(unit);
 }
 
-#define LEGION_OF_GODS_NAME "Legion of Gods"
 static u64 (*nextAfflictionDamageUnit)(u64, u64);
 static u64 afflictionDamageUnitHook(u64 unit, u64 damage) {
     int u = (int)unit, before = unitAfflictionCount(u) ? unitMonsterNumber(u) : -1;
     u64 result = nextAfflictionDamageUnit(unit, damage);
     if (before < 0 || !unitAfflictionCount(u)) return result;
-    int after = unitMonsterNumber(u);
-    const unsigned char *m = after != before ? monsterRecord(after) : NULL;
-    if (m && !AFFLICTION_WORD(u) && !strcmp((const char *)m, LEGION_OF_GODS_NAME)) {
+    if (unitBecameLegionOfGods(u, before)) {
         writeLog("custom_afflictions_cleared", "unit=%d reason=legion_of_gods afflictions=%d", u, unitAfflictionCount(u));
         clearUnitAfflictions(u);
         noteAfflictionUnit(u);
@@ -537,23 +621,50 @@ static int pushAfflictionCardCall(lua_State *L, void *arg) {
     return 2;
 }
 
+typedef struct { int kind, lua, order; } AfflictionCardFunction;
+static AfflictionCardFunction *afflictionCardFunctions;
+static int afflictionCardFunctionCount, afflictionCardFunctionCapacity, afflictionCardFunctionOrder;
+
+static int afflictionCardCallback(int k) {
+    int lua = -1, rank = 0, order = 0;
+    for (int i = 0; i < afflictionCardFunctionCount; i++) {
+        const AfflictionCardFunction *f = &afflictionCardFunctions[i];
+        const LuaScript *s = f->kind == k ? luaCallbackScript(f->lua) : NULL;
+        if (!s || s->dead || s->retired) continue;
+        int r = scatterModRank(s->mod);
+        if (lua < 0 || r > rank || (r == rank && f->order > order)) lua = f->lua, rank = r, order = f->order;
+    }
+    return lua;
+}
+
+static int afflictionCardFunctionPlace(int k, const LuaScript *s) {
+    for (int i = 0; i < afflictionCardFunctionCount; i++)
+        if (afflictionCardFunctions[i].kind == k && luaCallbackScript(afflictionCardFunctions[i].lua) == s) return i;
+    int at = 0;
+    while (at < afflictionCardFunctionCount && !luaCallbackRetired(afflictionCardFunctions[at].lua)) at++;
+    return at;
+}
+
 static int afflictionCardWords(int k, int unit, int value) {
     CustomAffliction *a = &customAfflictions[k];
     a->cardLabel[0] = a->cardText[0] = '\0';
     if (traitDescriptions) traitDescriptions[TRAIT_DESCRIPTION_SLOTS + k] = a->descr;
-    int lua = a->cardLua;
-    if (lua < 0 || lua >= luaCallbackCount) return 0;
+    int lua = afflictionCardCallback(k);
+    if (lua < 0) return 0;
     LuaCallback c = luaCallbacks[lua];
-    if (!c.s || c.s->dead || c.s->retired || !luaCallbackOpenNow(c.s)) return 0;
+    if (!luaCallbackOpenNow(c.s)) return 0;
     AfflictionCardCall call = {c.ref, unit, value};
-    if (!callLuaProtected(c.s, pushAfflictionCardCall, &call, 2)) return 0;
+    LuaSiteBefore before = enterLuaSite(SITE_COUNT);
+    int ok = callLuaProtected(c.s, pushAfflictionCardCall, &call, 2);
+    leaveLuaSite(before);
+    if (!ok) return 0;
     lua_State *L = c.s->L;
     if (lua_type(L, -2) == LUA_TSTRING) {
-        const char *label = lua_tostring(L, -2);
+        const char *label = textToDraw(lua_tostring(L, -2));
         size_t n = textCutLength(label, sizeof a->cardLabel - 1);
         memcpy(a->cardLabel, label, n), a->cardLabel[n] = '\0';
         if (lua_type(L, -1) == LUA_TSTRING) {
-            const char *text = lua_tostring(L, -1);
+            const char *text = textToDraw(lua_tostring(L, -1));
             n = textCutLength(text, sizeof a->cardText - 1);
             memcpy(a->cardText, text, n), a->cardText[n] = '\0';
             if (traitDescriptions) traitDescriptions[TRAIT_DESCRIPTION_SLOTS + k] = a->cardText;
@@ -615,8 +726,9 @@ static int installCustomAfflictions(void) {
 }
 
 static void customAfflictionsInit(void) {
-    int words = apiAddModCommand("newaffliction", newafflictionLine) + apiAddModCommand("battleaff", battleaffLine);
-    writeResultLog(words == 2, "custom_afflictions_ready", "words=%d of 2", words);
+    int words = apiAddModCommand("newaffliction", newafflictionLine) + apiAddModCommand("battleaff", battleaffLine) +
+                apiAddModCommand("selectaffliction", selectafflictionLine) + apiAddModCommand("clearaffliction", clearafflictionLine);
+    writeResultLog(words == 4, "custom_afflictions_ready", "words=%d of 4", words);
 }
 
 // ---- Lua: coe5.giveAffliction and the rest ---------------------------------------------------------------
@@ -638,22 +750,28 @@ static int luaAfflictionArgs(lua_State *L, const char *call, int reads, int *uni
 static int lAfflictionCardLine(lua_State *L) {
     const char *name = luaL_checkstring(L, 1);
     luaL_checktype(L, 2, LUA_TFUNCTION);
-    if (refuseFromDeadLuaScript(L, "coe5.afflictionCardLine")) return lua_pushnil(L), 1;
+    if (refuseFromDeadLuaScript(L, "coe5.modAfflictionCardLine")) return lua_pushnil(L), 1;
     const char *mod = runningLuaMod();
     const char *reason = !name[0] || strlen(name) >= CUSTOM_AFFLICTION_NAME_SIZE ? "bad_value" : !ensureAfflictionStore() ? "out_of_memory" : NULL;
     int k = reason ? -1 : findCustomAffliction(name);
     if (!reason && k < 0 && (k = addCustomAffliction(name)) < 0) reason = "too_many_afflictions";
-    int old = k >= 0 ? customAfflictions[k].cardLua : -1;
-    if (!reason && old >= 0 && old < luaCallbackCount && !luaCallbackRetired(old) && luaCallbacks[old].s && !luaCallbacks[old].s->dead)
-        reason = "card_line_taken";
+    const LuaScript *stood = reason ? NULL : luaCallbackScript(afflictionCardCallback(k));
+    int at = reason ? 0 : afflictionCardFunctionPlace(k, luaScriptOf(L));
+    if (!reason && !growList((void **)&afflictionCardFunctions, &afflictionCardFunctionCapacity, at + 1, sizeof *afflictionCardFunctions))
+        reason = "out_of_memory";
     int lua = reason ? -1 : newLuaCallback(L, 2, 0);
     if (!reason && lua < 0) reason = "out_of_memory";
     if (reason) {
-        refuseLuaCall(mod, "coe5.afflictionCardLine", reason, "name=%.63s", name);
+        refuseLuaCall(mod, "coe5.modAfflictionCardLine", reason, "name=%.63s", name);
         return lua_pushnil(L), 1;
     }
-    customAfflictions[k].cardLua = lua;
+    afflictionCardFunctions[at] = (AfflictionCardFunction){k, lua, ++afflictionCardFunctionOrder};
+    if (at == afflictionCardFunctionCount) afflictionCardFunctionCount++;
     writeLog("affliction_card_line_added", "mod=%s name=%.63s declared=%d", mod, customAfflictions[k].name, customAfflictionDeclared(k));
+    if (stood && stood != luaScriptOf(L)) {
+        int stands = luaCallbackScript(afflictionCardCallback(k)) == stood;
+        writeLog("affliction_card_line_replaced", "name=%.63s mod=%s by=%s", customAfflictions[k].name, stands ? mod : stood->mod, stands ? stood->mod : mod);
+    }
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -729,7 +847,7 @@ static int lCureAffliction(lua_State *L) {
 
 static int lHasAffliction(lua_State *L) {
     int unit, k;
-    if (!luaAfflictionArgs(L, "coe5.hasAffliction", 1, &unit, &k)) return lua_pushnil(L), 1;
+    if (!luaAfflictionArgs(L, "coe5.hasModAffliction", 1, &unit, &k)) return lua_pushnil(L), 1;
     lua_pushboolean(L, unitAfflictionEntry(unit, k) != NULL);
     return 1;
 }
@@ -742,8 +860,8 @@ static int luaAfflictionField(lua_State *L, const char *call, int value) {
     else lua_pushnil(L);
     return 1;
 }
-static int lAfflictionTurn(lua_State *L) { return luaAfflictionField(L, "coe5.afflictionTurn", 0); }
-static int lAfflictionValue(lua_State *L) { return luaAfflictionField(L, "coe5.afflictionValue", 1); }
+static int lAfflictionTurn(lua_State *L) { return luaAfflictionField(L, "coe5.modAfflictionGivenTurn", 0); }
+static int lAfflictionValue(lua_State *L) { return luaAfflictionField(L, "coe5.modAfflictionValue", 1); }
 
 static int luaSetAfflictionField(lua_State *L, const char *call, int value) {
     int unit, k;
@@ -762,14 +880,14 @@ static int luaSetAfflictionField(lua_State *L, const char *call, int value) {
     lua_pushboolean(L, e != NULL);
     return 1;
 }
-static int lSetAfflictionTurn(lua_State *L) { return luaSetAfflictionField(L, "coe5.setAfflictionTurn", 0); }
-static int lSetAfflictionValue(lua_State *L) { return luaSetAfflictionField(L, "coe5.setAfflictionValue", 1); }
+static int lSetAfflictionTurn(lua_State *L) { return luaSetAfflictionField(L, "coe5.setModAfflictionGivenTurn", 0); }
+static int lSetAfflictionValue(lua_State *L) { return luaSetAfflictionField(L, "coe5.setModAfflictionValue", 1); }
 
 static int lUnitAfflictions(lua_State *L) {
     lua_Integer u = luaL_checkinteger(L, 1);
-    if (refuseFromDeadLuaScript(L, "coe5.unitAfflictions")) return lua_pushnil(L), 1;
+    if (refuseFromDeadLuaScript(L, "coe5.unitModAfflictions")) return lua_pushnil(L), 1;
     if (!afflictionUnitInUse((int)u)) {
-        refuseLuaCall(runningLuaMod(), "coe5.unitAfflictions", "no_unit", "unit=%lld", (long long)u);
+        refuseLuaCall(runningLuaMod(), "coe5.unitModAfflictions", "no_unit", "unit=%lld", (long long)u);
         return lua_pushnil(L), 1;
     }
     lua_newtable(L);
@@ -787,14 +905,14 @@ static int compareUnitIndexes(const void *a, const void *b) { return *(const int
 static int lAfflictedUnits(lua_State *L) {
     const char *name = luaL_checkstring(L, 1);
     int k = findCustomAffliction(name);
-    if (refuseFromDeadLuaScript(L, "coe5.afflictedUnits")) return lua_pushnil(L), 1;
+    if (refuseFromDeadLuaScript(L, "coe5.unitsWithModAffliction")) return lua_pushnil(L), 1;
     if (!customAfflictionDeclared(k)) {
-        refuseLuaCall(runningLuaMod(), "coe5.afflictedUnits", "unknown_affliction", "name=%.63s", name);
+        refuseLuaCall(runningLuaMod(), "coe5.unitsWithModAffliction", "unknown_affliction", "name=%.63s", name);
         return lua_pushnil(L), 1;
     }
     int holders = customAfflictions[k].holders, *units = holders ? malloc((size_t)holders * sizeof *units) : NULL, n = 0;
     if (holders && !units) {
-        refuseLuaCall(runningLuaMod(), "coe5.afflictedUnits", "out_of_memory", "holders=%d", holders);
+        refuseLuaCall(runningLuaMod(), "coe5.unitsWithModAffliction", "out_of_memory", "holders=%d", holders);
         return lua_pushnil(L), 1;
     }
     for (int i = 0; i < holders; i++) {

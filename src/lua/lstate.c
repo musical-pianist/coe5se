@@ -316,6 +316,10 @@ TStatus luaE_resetthread (lua_State *L, TStatus status) {
   resetCI(L);
   if (status == LUA_YIELD)
     status = LUA_OK;
+  /* CoE5SE: no hook runs in a thread closed to its base. An error raised
+  ** by the step hook left 'allowhook' at 0 (upstream keeps it), so a
+  ** '__close' method would run with no step budget. */
+  L->allowhook = 1;
   status = luaD_closeprotected(L, 1, status);
   if (status != LUA_OK)  /* errors? */
     luaD_seterrorobj(L, status, L->stack.p + 1);

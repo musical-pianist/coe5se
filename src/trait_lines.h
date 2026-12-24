@@ -2,7 +2,7 @@
 
 #define TRAIT_LINE_LABEL_MAX   63
 #define TRAIT_LINE_TEXT_MAX    511
-#define TRAIT_LINE_PICTURES    64
+#define TRAIT_LINE_PICTURES    (SPRITES_PER_KIND - RES_TRS_SPRITES)
 #define TRAIT_LINE_DEFAULT_ICON 211
 
 typedef struct {
@@ -25,13 +25,15 @@ typedef struct {
     char path[MAX_PATH];
     int registered;
 } TraitPicture;
-static TraitPicture traitPictures[TRAIT_LINE_PICTURES];
-static int traitPictureCount;
+static TraitPicture *traitPictures;
+static int traitPictureCount, traitPictureCapacity;
 
 static int addTraitPicture(const char *path) {
     for (int i = 0; i < traitPictureCount; i++)
         if (!strcmp(traitPictures[i].path, path)) return i;
-    if (traitPictureCount >= TRAIT_LINE_PICTURES) return -1;
+    if (traitPictureCount >= TRAIT_LINE_PICTURES ||
+        !growList((void **)&traitPictures, &traitPictureCapacity, traitPictureCount + 1, sizeof *traitPictures))
+        return -1;
     snprintf(traitPictures[traitPictureCount].path, sizeof traitPictures[0].path, "%s", path);
     traitPictures[traitPictureCount].registered = 0;
     return traitPictureCount++;
@@ -44,6 +46,11 @@ static int traitPictureSprite(int pic) {
     int *const *replaced = (int *const *)GAME_PTR(RVA_SPRITE_REPLACED);
     const int *list = replaced[SPRITE_KIND_RES];
     if (t->registered > 0 && list && list[sprite] >= 0) return sprite;
+    if (!isWholePictureFile(t->path)) {
+        t->registered = -1;
+        writeLogWarning("trait_icon_refused", "reason=bad_picture sprite=%d path=%s", sprite, t->path);
+        return -1;
+    }
 #ifndef __APPLE__
     int image = GAME_FN(int (*)(int, int, int, const char *), RVA_REPLACE_SPRITE)(SPRITE_KIND_RES, sprite, 0, t->path);
 #else
@@ -89,8 +96,14 @@ static int traitLineDescriptionId(int i) {
 }
 
 typedef int (*AbilityLookupFn)(const char *text);
+#define BLESS_CARD_DESCRIPTION (-2)
+static void startBlessCard(void);
+static unsigned blessPoolCardLines(int monster, int unit);
+static unsigned blessPoolItemCardLines(int item);
 
+static int blessCardLookup;
 static int traitLookupHook(const char *text) {
+    if (blessCardLookup) return BLESS_CARD_DESCRIPTION;
     for (int i = 0; text && i < traitLineCount; i++)
         if (!strcmp(text, traitLines[i].label)) {
             int id = traitLineDescriptionId(i);
@@ -114,7 +127,7 @@ static int addTraitLine(const char *label, const char *text, int icon, int pictu
     if (at == traitLineCount && !growList((void **)&traitLines, &traitLineCapacity, traitLineCount + 1, sizeof traitLines[0])) return -1;
     TraitLine *line = &traitLines[at];
     snprintf(line->label, sizeof line->label, "%s", label);
-    snprintf(line->text, sizeof line->text, "%s", text ? text : "");
+    snprintf(line->text, sizeof line->text, "%s", text ? textToDraw(text) : "");
     line->icon = icon;
     line->picture = picture;
     line->resBit = resBit;
@@ -142,7 +155,10 @@ static int traitLineVisible(int lua, int unit, int monster) {
     LuaCallback c = luaCallbacks[lua];
     if (!c.s || c.s->dead || !luaCallbackOpenNow(c.s)) return 0;
     TraitVisibleCall call = {c.ref, unit, monster};
-    if (!callLuaProtected(c.s, pushTraitVisible, &call, 1)) return 0;
+    LuaSiteBefore before = enterLuaSite(SITE_COUNT);
+    int ok = callLuaProtected(c.s, pushTraitVisible, &call, 1);
+    leaveLuaSite(before);
+    if (!ok) return 0;
     int r = lua_toboolean(c.s->L, -1);
     lua_pop(c.s->L, 1);
     closeDeadLuaScript(c.s);
@@ -155,6 +171,7 @@ static int traitLineShown(const TraitLine *line, int unit, int monster) {
 }
 
 static void findOwnTraitPictures(void);
+static unsigned itemPathCardLines(int item);
 typedef unsigned (*TraitListFn)(int unit, int monster, unsigned long long flags, unsigned long long more);
 typedef int (*AbilityLineFn)(int icon, const char *fmt, ...);
 
@@ -197,9 +214,11 @@ static unsigned healArmyCardLines(int unit, int item) {
 }
 
 static unsigned traitListHook(int unit, int monster, unsigned long long flags, unsigned long long more) {
+    startBlessCard();
     unsigned count = GAME_FN(TraitListFn, RVA_UNIT_TRAIT_LIST)(unit, monster, flags, more);
     int m = unitMonsterNumber(unit);
     if (m < 0) return count;
+    count += blessPoolCardLines(m, unit);
     findOwnTraitPictures();
     for (int i = 0; i < traitLineCount; i++)
         if (traitLineShown(&traitLines[i], unit, m) &&
@@ -217,7 +236,8 @@ static unsigned itemTraitListHook(int unit, int item, unsigned long long flags, 
             if ((traitLines[i].resBit & bits) && GAME_FN(AbilityLineFn, RVA_ABILITY_LIST)(traitLineIcon(&traitLines[i]), "%s", traitLines[i].label))
                 count++;
     }
-    return item >= 0 ? count + healArmyCardLines(-1, item) + moveWordCardLines(-1, item) : count;
+    if (item >= 0) count += blessPoolItemCardLines(item);
+    return item >= 0 ? count + itemPathCardLines(item) + healArmyCardLines(-1, item) + moveWordCardLines(-1, item) : count;
 }
 
 static void findOwnTraitPictures(void) {
@@ -284,7 +304,7 @@ static int lAddTraitLine(lua_State *L) {
         lua_pushboolean(L, 0);
         return 1;
     }
-    const char *reason = !label || !label[0] ? "no_label" : strlen(label) > TRAIT_LINE_LABEL_MAX ? "label_too_long"
+    const char *reason = !label || !textDraws(label, strlen(label)) ? "no_label" : strlen(label) > TRAIT_LINE_LABEL_MAX ? "label_too_long"
                        : !lua_isfunction(L, 5) ? "no_visible" : NULL;
     int icon = TRAIT_LINE_DEFAULT_ICON, picture = -1;
     const char *iconProblem = NULL;

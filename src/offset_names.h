@@ -1,6 +1,5 @@
 #pragma once
 
-#define MONSTER_ABILITY_GROWHP     1
 #define MONSTER_ABILITY_LOOKSLIKE  0x1e
 #define FIND_MONSTER_MATCHES_MAX   100
 #define OFFSET_NAME_TEXT_MAX       0x80

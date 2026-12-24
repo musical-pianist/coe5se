@@ -44,7 +44,7 @@ static void readIniText(IniParse *r, const char *text) {
 
 // ---- The mod's sidecar, <ModName>.c5se ------------------------------------------------------------
 static const char *const SETTING_BLOCK_WORDS[] = {"onoff", "choice", "key", "default", "label", "option", "optiontip", "tip",
-                                                  "restart", "group", "fixed", SETTING_PARENT_WORD};
+                                                  "restart", "group", "fixed", SETTING_PARENT_WORD, MATCH_MOD_WORD};
 
 static int isSettingLine(const char *line);
 static void eventFindersLineBegin(void);
@@ -64,8 +64,10 @@ static struct {
     int count, capacity;
 } sidecarBlock;
 
+static int isSettingSelectWord(const char *word) { return !strcmp(word, SELECT_SETTING_WORD) || !strcmp(word, SELECT_SETTING_PAGE_WORD); }
+
 static int isSettingBlockStart(const char *word) {
-    return !strcmp(word, SETTING_WORD) || !strcmp(word, SETTING_PAGE_WORD) || !strcmp(word, SETTING_HEADER_WORD);
+    return isSettingSelectWord(word) || !strcmp(word, SETTING_WORD) || !strcmp(word, SETTING_PAGE_WORD) || !strcmp(word, SETTING_HEADER_WORD);
 }
 
 static int isSettingBlockWord(const char *word) {
@@ -113,13 +115,21 @@ static void startSidecarBlock(IniParse *r, const char *word, const char *args, i
         s->type = SECTION_HEADER;
         snprintf(s->word, sizeof s->word, "header");
         bad = readSidecarText(&at, "header", s->name, sizeof s->name, &p);
+    } else if (isSettingSelectWord(word)) {
+        s->type = !strcmp(word, SELECT_SETTING_WORD) ? SECTION_SELECT : SECTION_SELECT_PAGE;
+        snprintf(s->word, sizeof s->word, "%s", s->type == SECTION_SELECT ? "select" : "selectpage");
+        bad = readSidecarName(&at, s->name, &p) || checkSettingName("name", s->name, &p);
+        skipSpaces(&at);
+        if (!bad && *at == '"') bad = settingProblem(&p, "use_matchmod", "write on the next line: " MATCH_MOD_WORD " %.60s", at);
     } else {
         s->type = !strcmp(word, SETTING_PAGE_WORD) ? SECTION_PAGE : SECTION_SETTING;
         snprintf(s->word, sizeof s->word, "%s", s->type == SECTION_PAGE ? "page" : "setting");
         bad = readSidecarName(&at, s->name, &p);
     }
     if (!bad && hashInText) bad = settingProblem(&p, "hash_in_text", "text can't hold #: the game reads it as a comment");
-    if (!bad && !isLineEnd(at)) bad = settingProblem(&p, "trailing_text", "text after the %s", s->type == SECTION_HEADER ? "title" : "name");
+    skipSpaces(&at);
+    int second = isSettingSelectWord(word) && *at == '"';
+    if (!bad && !isLineEnd(at)) bad = settingProblem(&p, second ? "use_" MATCH_MOD_WORD : "trailing_text", "text after the %s", s->type == SECTION_HEADER ? "title" : "name");
     if (bad) iniSectionProblem(r, s, &p);
 }
 
@@ -170,10 +180,16 @@ static int readSidecarBlockLine(IniSection *s, const BlockLine *b, SettingProble
     return storeIniKey(s, b->word, k, option, value, p);
 }
 
+static void keepSettingSelect(IniParse *r, const IniSection *s);
+
 static void finishSidecarBlock(IniParse *r) {
     if (!sidecarBlock.open) return;
     sidecarBlock.open = 0;
     IniSection *s = &sidecarBlock.s;
+    if (s->type == SECTION_SELECT || s->type == SECTION_SELECT_PAGE) {
+        keepSettingSelect(r, s);
+        return;
+    }
     SettingProblem p;
     int isSetting = s->type == SECTION_SETTING;
     if (isSetting) {
@@ -238,6 +254,7 @@ static char *readSettingsFileText(const char *mod, const char *path, int in);
 static void noteSettingsInclude(const char *mod, const char *path);
 static int settingsIncludeRead(const char *mod, const char *path);
 static void readSidecarSettingsText(IniParse *r, const char *text, int in);
+static int settingsFileInBlock;
 
 static void readIncludedSettings(IniParse *r, const char *file, int in) {
     char path[MAX_PATH], *text;
@@ -288,17 +305,23 @@ static void readSidecarSettingsText(IniParse *r, const char *text, int in) {
         if (!*at) continue;
         const char *first = at;
         readWord(&first, word, sizeof word);
+        char file[INCLUDE_FILE_MAX + 2];
         if (!strcmp(word, LANGUAGE_WORD) || inLanguage) {
             finishSidecarBlock(r);
-            inLanguage = 1;
+            if (inLanguage && in < SETTINGS_IN_INCLUDED && readIncludeLine(at, file, sizeof file) > 0) {
+                settingsFileInBlock = 1;
+                readIncludedSettings(r, file, in);
+                settingsFileInBlock = 0;
+                continue;
+            }
+            inLanguage = strcmp(word, END_WORD) != 0;
             continue;
         }
-        char file[INCLUDE_FILE_MAX + 2];
         if (in < SETTINGS_IN_INCLUDED && readIncludeLine(at, file, sizeof file) > 0) {
             readIncludedSettings(r, file, in);
             continue;
         }
-        if (isSettingLine(at)) noteSidecarSettingRef(r, at, line);
+        if (isSettingLine(at) && !settingsFileInBlock) noteSidecarSettingRef(r, at, line);
         const char *args = at;
         readWord(&args, word, sizeof word);
         skipSpaces(&args);
@@ -313,13 +336,14 @@ static void readSidecarSettingsText(IniParse *r, const char *text, int in) {
             settingProblem(&p, "line_too_long", "line over %d characters", INI_LINE_MAX);
             if (starts) finishSidecarBlock(r);
             rejectSidecarLine(r->sidecar, r->mod, word, line, &p, source);
-            if (inBlock) sidecarBlock.s.problems++;
+            int inSelect = sidecarBlock.s.type == SECTION_SELECT || sidecarBlock.s.type == SECTION_SELECT_PAGE;
+            if (inBlock && (!inSelect || !strcmp(word, MATCH_MOD_WORD))) sidecarBlock.s.problems++;
             continue;
         }
         if (starts) {
             finishSidecarBlock(r);
             startSidecarBlock(r, word, args, line, at, hashInText);
-            r->sidecarBlocks++;
+            r->sidecarBlocks += !isSettingSelectWord(word);
             continue;
         }
         if (!growList((void **)&sidecarBlock.lines, &sidecarBlock.capacity, sidecarBlock.count + 1, sizeof sidecarBlock.lines[0])) {

@@ -158,14 +158,13 @@ int fanpatchNetworkGame(void) { return isNetworkGame(); }
 
 int fanpatchSpellAboveLevel(int unit) {
     if (unit < 0 || unit >= UNIT_TABLE_MAX) return 0;
-    typedef int (*UnitPathLevelFn)(int unit, int path);
     const short *memorized = (const short *)GAME_PTR(RVA_UNIT_MEMORIZED_SPELLS + (size_t)unit * UNIT_SIZE);
     const unsigned char *table = spellTableAddress();
     for (int i = 0; i < UNIT_MEMORIZED_SPELLS_MAX && memorized[i] >= 0; i++) {
         if (memorized[i] >= spellTableRecords()) continue;
         const unsigned char *spell = table + (size_t)memorized[i] * SPELL_SIZE;
         int path = *(const int *)(spell + SPELL_PATH);
-        if (path >= 0 && *(const int *)(spell + SPELL_LEVEL) > GAME_FN(UnitPathLevelFn, RVA_UNIT_PATH_LEVEL)(unit, path)) return 1;
+        if (path >= 0 && *(const int *)(spell + SPELL_LEVEL) > unitPathLevelThroughSite(unit, path)) return 1;
     }
     return 0;
 }

@@ -92,7 +92,8 @@ static int putItemSpellPathHooks(void) {
                                                            RVA_ITEM_USE_SPELL_PATH_CALL_3};
     int ok = 0;
     for (int i = 0; i < ITEM_SPELL_LEVELS; i++) {
-        if ((void *)blTarget(gameBase + CALLS[i]) != (void *)GAME_PTR(RVA_UNIT_FIRST_SPELL_PATH)) {
+        unsigned char *calls = blTarget(gameBase + CALLS[i]);
+        if (calls != GAME_PTR(RVA_UNIT_FIRST_SPELL_PATH) && calls != macWholeHookTrampoline(RVA_UNIT_FIRST_SPELL_PATH)) {
             writeLog("site_skipped", "site=item_spell_path reason=not_the_expected_code address=%p", (void *)(gameBase + CALLS[i]));
             continue;
         }
@@ -130,13 +131,13 @@ static int itemSpellPathLine(const char *line, size_t len, int mod, int level) {
     int quoted = *p == '"', nameLen = quoted ? readSpellQuoted(&p, name, sizeof name) : 0;
     if (!quoted || (nameLen >= 0 && (skipSpaces(&p), !isLineEnd(p)))) {
         refuseC5mLine(wordName, spellModName(mod), "bad_value", "line=%d item=%d text=%.40s", G32(RVA_MOD_LINE), item, line + len);
-        noteSpellProblem(mod, G32(RVA_MOD_LINE), "%s needs a number of spells, then a path's name", wordName);
+        noteSpellProblem(mod, G32(RVA_MOD_LINE), "%s needs a number of spells, then a magic path's name", wordName);
         return 1;
     }
-    int path = nameLen > 0 && nameLen <= SPELL_PATH_NAME_MAX ? spellPathByName(name) : -1;
+    int path = nameLen > 0 && nameLen <= SPELL_PATH_NAME_MAX ? spellPathMadeAs(name, 1) : -1;
     if (path < 0) {
         refuseC5mLine(wordName, spellModName(mod), "unknown_path", "line=%d item=%d text=%.60s", G32(RVA_MOD_LINE), item, line + len);
-        noteSpellProblem(mod, G32(RVA_MOD_LINE), "%s: no magic path named '%.40s'", wordName, name);
+        noteSpellProblem(mod, G32(RVA_MOD_LINE), "No magic path called '%.40s'", name);
         return 1;
     }
     if (count && !installItemSpellPathHooks()) {

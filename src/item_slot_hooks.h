@@ -64,6 +64,14 @@ static int unitLifeless(int unit) {
     return (flags >> MONSTER_FLAG_INANIMATE & 1) && itemSlotAbilityTotal(unit, ITEM_ABILITY_FALSELIFE, 1) <= 0;
 }
 
+static void learnWornItem(int unit, int item);
+static void noticeWaitingWornPaths(int unit, int item, int position);
+static void noteWornStartItems(int unit);
+static void teachUsedItem(int unit, int item);
+static void learnItemTurnedInto(int unit, int item, int position);
+static void learnPathsItemGone(int unit, int item);
+static int returnPathSpells(int unit);
+
 static void equipItemAt(int unit, int position, int item) {
     setUnitItemAt(unit, position, item);
     itemEquipEffects(unit, item);
@@ -94,12 +102,16 @@ static const char *writeUnitItem(int unit, int position, int item) {
     if (unit < 0 || unit >= UNIT_TABLE_MAX || position < 0 || position >= ITEM_POSITION_MAX) return "no_place";
     if ((short)G16(RVA_UNIT_MONSTER + (size_t)unit * UNIT_SIZE) < 0) return "no_unit";
     if (item < 0) {
-        if (unitItemAt(unit, position) >= 0 && setUnitItemAt(unit, position, -1)) flushUnitItemCaches(unit);
+        int gone = unitItemAt(unit, position);
+        if (gone >= 0 && setUnitItemAt(unit, position, -1)) flushUnitItemCaches(unit), learnPathsItemGone(unit, gone);
         return NULL;
     }
     if (item > G32(RVA_ITEM_COUNT)) return "no_item";
     if (itemSlotKind(unit, position) != itemTypeOf(item)) return "wrong_kind";
+    int gone = unitItemAt(unit, position);
     equipItemAt(unit, position, item);
+    learnWornItem(unit, item);
+    if (gone >= 0) learnPathsItemGone(unit, gone);
     return NULL;
 }
 
@@ -110,17 +122,20 @@ static void watchNewUnitGive(int unit) {
     lendUnitSlot(unit);
 }
 
+static int finishItemGive(int unit, int item, int position) {
+    if (position >= 0 && !newUnitWatch) learnWornItem(unit, item), noticeWaitingWornPaths(unit, item, position);
+    return position;
+}
+
 #ifndef __APPLE__
 static int giveItemHook(int unit, int item, int unused, int *spilled) {
     watchNewUnitGive(unit);
-    if (!unitNeedsItemSlots(unit)) return gameGiveItem(unit, item, unused, spilled);
-    return giveItemToPositions(unit, item, spilled);
+    return finishItemGive(unit, item, unitNeedsItemSlots(unit) ? giveItemToPositions(unit, item, spilled) : gameGiveItem(unit, item, unused, spilled));
 }
 #else
 static int giveItemHook(int unit, int item, int *spilled) {
     watchNewUnitGive(unit);
-    if (!unitNeedsItemSlots(unit)) return gameGiveItem(unit, item, spilled);
-    return giveItemToPositions(unit, item, spilled);
+    return finishItemGive(unit, item, unitNeedsItemSlots(unit) ? giveItemToPositions(unit, item, spilled) : gameGiveItem(unit, item, spilled));
 }
 #endif
 
@@ -154,10 +169,14 @@ static int enforceItemsPositions(int unit) {
 }
 
 static int enforceItemsHook(int unit) {
-    short kept[ITEM_POSITION_MAX];
+    short kept[ITEM_POSITION_MAX], held[ITEM_POSITION_MAX];
+    returnPathSpells(unit);
+    for (int p = 0; p < ITEM_POSITION_MAX; p++) held[p] = (short)unitItemAt(unit, p);
     keptItemsBefore(unit, kept);
     int removed = enforceItemsPositions(unit);
-    if (removed > 0) keptItemsAfter(unit, kept);
+    keptItemsAfter(unit, kept);
+    for (int p = 0; p < ITEM_POSITION_MAX; p++)
+        if (held[p] >= 0 && unitItemAt(unit, p) != held[p]) learnPathsItemGone(unit, held[p]);
     return removed;
 }
 
@@ -169,7 +188,7 @@ static int installEnforceItemsHook(void) {
     return enforceHookState > 0;
 }
 
-static int unitRemoveItemHook(int unit, int item) {
+static int removeItemFromPositions(int unit, int item) {
     if (!unitNeedsItemSlots(unit)) return gameUnitRemoveItem(unit, item);
     if (unit < 0 || item < 0) return -1;
     for (int p = 0; p < ITEM_POSITION_MAX; p++)
@@ -181,8 +200,21 @@ static int unitRemoveItemHook(int unit, int item) {
     return -1;
 }
 
-static int takeItemByNameHook(int unit, const char *name) {
-    if (!unitNeedsItemSlots(unit)) return gameTakeItemByName(unit, name);
+static int unitRemoveItemHook(int unit, int item) {
+    int position = removeItemFromPositions(unit, item);
+    if (position >= 0) learnPathsItemGone(unit, item);
+    return position;
+}
+
+static int takeItemFromPositionsByName(int unit, const char *name) {
+    if (!unitNeedsItemSlots(unit)) {
+        int held[UNIT_ITEM_SLOTS];
+        for (int p = 0; p < UNIT_ITEM_SLOTS; p++) held[p] = unitItemAt(unit, p);
+        gameTakeItemByName(unit, name);
+        for (int p = 0; p < UNIT_ITEM_SLOTS; p++)
+            if (held[p] >= 0 && unitItemAt(unit, p) != held[p]) return held[p];
+        return -1;
+    }
     for (int p = 0; p < ITEM_POSITION_MAX; p++) {
         int item = unitItemAt(unit, p);
         if (item <= 0) continue;
@@ -191,6 +223,12 @@ static int takeItemByNameHook(int unit, const char *name) {
         return item;
     }
     return -1;
+}
+
+static int takeItemByNameHook(int unit, const char *name) {
+    int item = takeItemFromPositionsByName(unit, name);
+    if (item >= 0) learnPathsItemGone(unit, item);
+    return item;
 }
 
 static int unitNthItemOfKindHook(int unit, int kind, int n) {
@@ -233,16 +271,28 @@ static void endReplayAfflictions(void);
 static void endAfflictionRound(void);
 static void clearAllCustomAfflictions(void);
 
+static void lendTaughtPathSlot(int unit);
+static void giveSimulacrumTaughtPaths(int unit);
+static void clearFreedTaughtPathSlots(int monster);
+static void parkUnitTaughtPaths(int unit);
+static void returnTaughtPathSlot(int unit);
+static void giveReplayUnitTaughtPaths(int unit);
+static void endReplayTaughtPaths(void);
+static void endTaughtPathRound(void);
+static void clearAllTaughtPaths(void);
+
 static int allocUnitHook(int player) {
     int unit = gameAllocUnit(player);
     lendUnitSlot(unit);
     lendAfflictionSlot(unit);
+    lendTaughtPathSlot(unit);
     return unit;
 }
 
 static void saveUnitHook(int unit, void *file) {
     parkUnitItems(unit);
     parkUnitAfflictions(unit);
+    parkUnitTaughtPaths(unit);
     gameSaveUnit(unit, file);
 }
 
@@ -252,30 +302,33 @@ static void endReplayItems(void);
 
 static void loadUnitHook(int unit, void *file) {
     int replay = !reloadingParkedUnits && replayLoadingUnits();
-    if (!reloadingParkedUnits) lendUnitSlot(unit), lendAfflictionSlot(unit);
+    if (!reloadingParkedUnits) lendUnitSlot(unit), lendAfflictionSlot(unit), lendTaughtPathSlot(unit);
     gameLoadUnit(unit, file);
-    if (reloadingParkedUnits) returnUnitSlot(unit), returnAfflictionSlot(unit);
-    else if (replay) giveReplayUnitItems(unit), giveReplayUnitAfflictions(unit);
+    if (reloadingParkedUnits) returnUnitSlot(unit), returnAfflictionSlot(unit), returnTaughtPathSlot(unit);
+    else if (replay) giveReplayUnitItems(unit), giveReplayUnitAfflictions(unit), giveReplayUnitTaughtPaths(unit);
 }
 
 static void battleLoadOthersHook(void) {
     endReplayItems();
     endReplayAfflictions();
+    endReplayTaughtPaths();
     reloadingParkedUnits = 1;
     gameBattleLoadOthers();
     reloadingParkedUnits = 0;
     endLentRound();
     endAfflictionRound();
+    endTaughtPathRound();
 }
 
 static void itemSlotsNewUnitBefore(const CallInfo *call) {
-    (void)call;
+    clearFreedTaughtPathSlots((int)call->args[4]);
     newUnitWatch = 1, newUnitLent = -1;
 }
 static void itemSlotsNewUnitAfter(const CallInfo *call) {
     int unit = (int)call->result;
     if (unit >= 0 && newUnitLent != unit) lendUnitSlot(unit);
     if (unit >= 0) lendAfflictionSlot(unit);
+    if (unit >= 0) lendTaughtPathSlot(unit), giveSimulacrumTaughtPaths(unit), noteWornStartItems(unit);
     newUnitWatch = 0, newUnitLent = -1;
 }
 
@@ -284,6 +337,7 @@ static void clearItemSlotsForNewWorld(void) {
     clearAllExtraItems();
     endLentRound();
     clearAllCustomAfflictions();
+    clearAllTaughtPaths();
 }
 static u64 itemSlotsNewWorld(u64 mode) {
     clearItemSlotsForNewWorld();
@@ -379,7 +433,13 @@ static void deadUnitsPassHook(void) {
 typedef void (*ItemUseFn)(int unit, int item);
 static ItemUseFn gameItemUse;
 
-static void itemUseHook(int unit, int item) {
+static int unitItemPosition(int unit, int item) {
+    for (int p = 0; item >= 0 && p < ITEM_POSITION_MAX; p++)
+        if (unitItemAt(unit, p) == item) return p;
+    return -1;
+}
+
+static void useHeldItem(int unit, int item) {
     if (!unitExtraItemCount(unit)) {
         gameItemUse(unit, item);
         return;
@@ -398,6 +458,13 @@ static void itemUseHook(int unit, int item) {
     int left = unitItemAt(unit, 0);
     setUnitItemAt(unit, 0, front);
     setUnitItemAt(unit, held, left);
+}
+
+static void itemUseHook(int unit, int item) {
+    int position = unitItemPosition(unit, item);
+    if (position >= 0) teachUsedItem(unit, item);
+    useHeldItem(unit, item);
+    if (position >= 0) learnItemTurnedInto(unit, item, position);
 }
 
 // ---- +hasitem and +hasitemhere: RVA_FIND_ITEM_HOLDER_AT ---------------------------------------------------

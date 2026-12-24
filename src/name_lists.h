@@ -1,7 +1,9 @@
 #pragma once
 
 #define NEWNAMETYPE_WORD   "newnametype"
+#define SELECTNAMETYPE_WORD "selectnametype"
 #define ADDNAME_WORD       "addname"
+#define CLEARNAMETYPE_WORD "clearnametype"
 #define FIXEDNAME_WORD     "fixedname"
 #define NAMETYPE_WORD      "nametype"
 #define NAME_LIST_NAME_MAX 64
@@ -11,31 +13,40 @@ typedef struct {
     char list[NAME_LIST_NAME_MAX];
     char **names;
     int count, capacity;
+    char mod[MOD_NAME_MAX];
 } NameList;
 
 static struct {
     NameList *lists;
     int count, capacity;
     int open;
+    int refusedOpen;
     int lastLevel, lastMod;
     int passes;
-} nameLists = {NULL, 0, 0, -1, -1, -1, 0};
+} nameLists = {NULL, 0, 0, -1, 0, -1, -1, 0};
 
 static char nameListLine[OFFSET_NAME_LINE_MAX];
 
+static void emptyNameList(NameList *l) {
+    for (int n = 0; n < l->count; n++) free(l->names[n]);
+    l->count = 0;
+}
+
 static void clearNameLists(void) {
     for (int i = 0; i < nameLists.count; i++) {
-        for (int n = 0; n < nameLists.lists[i].count; n++) free(nameLists.lists[i].names[n]);
+        emptyNameList(&nameLists.lists[i]);
         free(nameLists.lists[i].names);
     }
     nameLists.count = 0;
     nameLists.open = -1;
+    nameLists.refusedOpen = 0;
 }
 
 static void closeNameList(void) {
     if (nameLists.open >= 0 && !nameLists.lists[nameLists.open].count)
         writeLog("name_list_empty", "list=%s line=%d", nameLists.lists[nameLists.open].list, G32(RVA_MOD_LINE));
     nameLists.open = -1;
+    nameLists.refusedOpen = 0;
 }
 
 static int nameListByName(const char *list) {
@@ -81,15 +92,36 @@ static int readNameText(const char *word, const char *args, char *out, size_t si
     return len;
 }
 
-static void newnametypeLine(const char *args, int mod, int level) {
-    if (level != 2) return;
+static void openNameList(const char *word, const char *args, int mod, int make) {
     closeNameList();
     char list[NAME_LIST_NAME_MAX];
-    if (readNameText(NEWNAMETYPE_WORD, args, list, sizeof list, sizeof list - 1, mod) < 0) return;
+    if (readNameText(word, args, list, sizeof list, sizeof list - 1, mod) < 0) {
+        nameLists.refusedOpen = 1;
+        return;
+    }
     int index = nameListByName(list);
-    if (index < 0) index = addNameList(list);
-    else writeLog("name_list_reopened", "list=%s mod=%s line=%d", list, spellModName(mod), G32(RVA_MOD_LINE));
+    if (index >= 0 && make) {
+        NameList *l = &nameLists.lists[index];
+        if (strcmp(l->mod, spellModName(mod))) writeLog("name_list_replaced", "list=%s mod=%s by=%s line=%d", l->list, l->mod, spellModName(mod), G32(RVA_MOD_LINE));
+        emptyNameList(l);
+    } else if (index >= 0) writeLog("name_list_reopened", "list=%s mod=%s line=%d", list, spellModName(mod), G32(RVA_MOD_LINE));
+    else if (make) index = addNameList(list);
+    else {
+        refuseC5mLine(word, spellModName(mod), "unknown_name_list", "line=%d list=%s", G32(RVA_MOD_LINE), list);
+        nameLists.refusedOpen = 1;
+    }
+    if (make && index >= 0) snprintf(nameLists.lists[index].mod, sizeof nameLists.lists[index].mod, "%s", spellModName(mod));
     nameLists.open = index;
+}
+
+static void newnametypeLine(const char *args, int mod, int level) {
+    if (level != 2) return;
+    openNameList(NEWNAMETYPE_WORD, args, mod, 1);
+}
+
+static void selectnametypeLine(const char *args, int mod, int level) {
+    if (level != 2) return;
+    openNameList(SELECTNAMETYPE_WORD, args, mod, 0);
 }
 
 static void addnameLine(const char *args, int mod, int level) {
@@ -101,6 +133,15 @@ static void addnameLine(const char *args, int mod, int level) {
     }
     if (readNameText(ADDNAME_WORD, args, name, sizeof name, NAME_TEXT_MAX, mod) < 0) return;
     addNameToList(nameLists.open, name);
+}
+
+static void clearnametypeLine(const char *args, int mod, int level) {
+    if (level != 2) return;
+    if (nameLists.open < 0 || !isLineEnd(args)) {
+        refuseC5mLine(CLEARNAMETYPE_WORD, spellModName(mod), nameLists.open < 0 ? "no_name_list" : "bad_value", "line=%d text=%.80s", G32(RVA_MOD_LINE), args);
+        return;
+    }
+    emptyNameList(&nameLists.lists[nameLists.open]);
 }
 
 static int nameListType(int index) { return AUTO_NAME_TYPES + index; }
@@ -123,9 +164,9 @@ static const char *nameListLineHook(const char *line, size_t len, int mod, int l
     nameLists.lastLevel = level;
     nameLists.lastMod = mod;
     if (level != 2) return line;
-    if (nameLists.open >= 0 && !spellWordIs(line, len, ADDNAME_WORD)) {
+    if ((nameLists.open >= 0 || nameLists.refusedOpen) && !spellWordIs(line, len, ADDNAME_WORD) && !spellWordIs(line, len, CLEARNAMETYPE_WORD)) {
         closeNameList();
-        if (spellWordIs(line, len, "end")) return NULL;
+        if (isEndLine(line, len)) return NULL;
     }
     int fixed = spellWordIs(line, len, FIXEDNAME_WORD);
     if (!fixed && !spellWordIs(line, len, NAMETYPE_WORD)) return line;
@@ -168,8 +209,12 @@ static int (*nameListRandom)(int n);
 static AutoNameFn gameAutoName;
 static void autoNameHook(int type, char *out) {
     int index = type - AUTO_NAME_TYPES;
-    if (index >= 0 && index < nameLists.count && nameLists.lists[index].count > 0) {
+    if (index >= 0 && index < nameLists.count) {
         const NameList *l = &nameLists.lists[index];
+        if (l->count <= 0) {
+            snprintf(out, COMMANDER_NAME_SIZE, "???");
+            return;
+        }
         int pick = nameListRandom(l->count);
         if (pick < 0 || pick >= l->count) pick = 0;
         snprintf(out, COMMANDER_NAME_SIZE, "%s", l->names[pick]);
@@ -256,7 +301,8 @@ static void fixednameLine(const char *args, int mod, int level) {
 
 static int nameListWordsInit(void) {
     return apiAddModCommand("newnametype", newnametypeLine) + apiAddModCommand("addname", addnameLine) +
-           apiAddModCommand("fixedname", fixednameLine);
+           apiAddModCommand("fixedname", fixednameLine) + apiAddModCommand("selectnametype", selectnametypeLine) +
+           apiAddModCommand("clearnametype", clearnametypeLine);
 }
 
 static void nameListsInit(void) {
@@ -264,5 +310,5 @@ static void nameListsInit(void) {
     gameAutoName = GAME_FN(AutoNameFn, RVA_AUTO_NAME);
     int words = nameListWordsInit();
     int hooks = installNameListHooks();
-    writeResultLog(words == 3 && hooks == NAME_LIST_HOOKS, "name_list_words_installed", "words=%d of 3 hooks=%d of %d", words, hooks, NAME_LIST_HOOKS);
+    writeResultLog(words == 5 && hooks == NAME_LIST_HOOKS, "name_list_words_installed", "words=%d of 5 hooks=%d of %d", words, hooks, NAME_LIST_HOOKS);
 }

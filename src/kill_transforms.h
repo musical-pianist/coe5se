@@ -3,8 +3,8 @@
 enum { KILL_REANIMATE, KILL_MUTATE };
 
 typedef struct {
-    int weapon, word, mask, custom, monster, line;
-    char mod[64], name[MONSTER_NAME_SIZE];
+    int weapon, word, mask, custom, monster, line, into;
+    char mod[MOD_NAME_MAX], name[MONSTER_NAME_SIZE], file[PARTLY_READ_FILE_MAX], text[64];
 } KillRule;
 
 static KillRule *killRules;
@@ -14,13 +14,18 @@ static int (*soullessFormGame)(int unit);
 static void (*nextKillTransform)(int unit, int monster, int attacker);
 
 static const char *const KILL_WORDS[] = {"reanimate", "mutate"};
+#define REANIMATE_CORPSE_WORD "reanimatecorpse"
+#define REANIMATE_INTO_WORD   "reanimateinto"
+static struct {
+    int weapon, mask, custom;
+} reanimateCorpse;
 
 static int killRuleTakesCorpse(const KillRule *r, int left) {
     if (!r->mask && r->custom < 0) return 1;
     if (left < 0 || left == CORPSE_KIND_LEAVES_NONE) return 0;
     if (left > CORPSE_KIND_LEAVES_NONE) {
         int c = left - (CORPSE_STORED_CUSTOM - 1);
-        if (r->custom >= 0) return r->custom == c;
+        if (r->custom >= 0) return corpseCustomHolds(r->custom, c);
         int base = c < customCorpseKindCount ? customCorpseKinds[c].base : CORPSE_BASE_BYPASS;
         return base >= 0 && (r->mask & 1 << base);
     }
@@ -62,11 +67,16 @@ static void killTransform(int unit, int monster, int attacker) {
 }
 
 // ---- The words -------------------------------------------------------------------------------------
-static void clearKillRules(int weapon) {
+static void clearKillRules(int weapon, int word) {
     int kept = 0;
     for (int i = 0; i < killRuleCount; i++)
-        if (killRules[i].weapon != weapon) killRules[kept++] = killRules[i];
+        if (killRules[i].weapon != weapon || (word >= 0 && killRules[i].word != word)) killRules[kept++] = killRules[i];
     killRuleCount = kept;
+}
+
+static void clearKillWordRules(int weapon, const char *line, size_t len) {
+    for (int word = KILL_REANIMATE; word <= KILL_MUTATE; word++)
+        if (strlen(KILL_WORDS[word]) == len && !strncmp(line, KILL_WORDS[word], len)) clearKillRules(weapon, word);
 }
 
 static int readKillQuoted(const char **p, char *out, size_t size) {
@@ -78,61 +88,102 @@ static int readKillQuoted(const char **p, char *out, size_t size) {
     return 1;
 }
 
+static int keepKillRule(int word, const char *shown, int mask, int custom, const char *name, const char *text, int mod) {
+    int into = !strcmp(shown, REANIMATE_INTO_WORD), weapon = G32(RVA_WEAPON_CURRENT), at = -1;
+    for (int i = 0; i < killRuleCount && at < 0; i++)
+        if (killRules[i].weapon == weapon && killRules[i].word == word && !killRules[i].mask && killRules[i].custom < 0 && !mask && custom < 0) at = i;
+    if (at < 0 && !growList((void **)&killRules, &killRuleCapacity, killRuleCount + 1, sizeof *killRules)) {
+        refuseC5mLine(shown, spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
+        return -1;
+    }
+    if (at < 0) at = killRuleCount++;
+    KillRule *r = &killRules[at];
+    *r = (KillRule){.weapon = weapon, .word = word, .mask = mask, .custom = custom, .monster = -1, .line = G32(RVA_MOD_LINE), .into = into};
+    snprintf(r->mod, sizeof r->mod, "%s", spellModName(mod));
+    partlyReadFileNow(r->mod, r->file, sizeof r->file);
+    snprintf(r->text, sizeof r->text, "%.63s", text);
+    snprintf(r->name, sizeof r->name, "%s", name);
+    return at;
+}
+
+static void reanimateCorpseLine(const char *args, int mod) {
+    const char *p = args;
+    int weapon = G32(RVA_WEAPON_CURRENT), mask = 0, custom = -1, read = 0;
+    const char *reason = weapon < 0 || weapon >= tableRecords(TABLE_WEAPON) ? "no_weapon" : NULL;
+    if (!reason && (read = readCorpseKind(&p, &mask, &custom)) <= 0) reason = read < 0 ? "unknown_corpse_kind" : "bad_kind";
+    if (!reason && !isLineEnd(p)) reason = "bad_value";
+    if (reason) {
+        refuseC5mLine(REANIMATE_CORPSE_WORD, spellModName(mod), reason, "line=%d text=%.60s", G32(RVA_MOD_LINE), args);
+        return;
+    }
+    reanimateCorpse.weapon = weapon, reanimateCorpse.mask = mask, reanimateCorpse.custom = custom;
+    openFirstLine(SECOND_REANIMATE, -1, REANIMATE_CORPSE_WORD, args, mod);
+}
+
+static const char *reanimateIntoLine(const char *args, int mod) {
+    const char *p = args;
+    char name[MONSTER_NAME_SIZE] = "";
+    const char *reason = !isUnderFirstLine(SECOND_REANIMATE, mod) || reanimateCorpse.weapon != G32(RVA_WEAPON_CURRENT) ? "no_reanimatecorpse"
+                       : !readKillQuoted(&p, name, sizeof name) ? "no_monster_name"
+                       : !isLineEnd(p) ? "text_after_name"
+                       : NULL;
+    if (reason) {
+        refuseC5mLine(REANIMATE_INTO_WORD, spellModName(mod), reason, "line=%d text=%.60s", G32(RVA_MOD_LINE), args);
+        return NULL;
+    }
+    if (firstLine.index >= 0) {
+        KillRule *r = &killRules[firstLine.index];
+        r->line = G32(RVA_MOD_LINE);
+        snprintf(r->text, sizeof r->text, "%.63s", args);
+        snprintf(r->name, sizeof r->name, "%s", name);
+    } else firstLine.index = keepKillRule(KILL_REANIMATE, REANIMATE_INTO_WORD, reanimateCorpse.mask, reanimateCorpse.custom, name, args, mod);
+    return firstLine.index < 0 ? NULL : KILL_WORDS[KILL_REANIMATE];
+}
+
+static void reanimateWordLine(const char *args, int mod, int level) { (void)args, (void)mod, (void)level; }
+
 static const char *killWordLineHook(const char *line, size_t len, int mod, int level) {
     if (level != 2) return line;
     if (len == sizeof "clearwspec" - 1 && !strncmp(line, "clearwspec", len)) {
-        clearKillRules(G32(RVA_WEAPON_CURRENT));
+        clearKillRules(G32(RVA_WEAPON_CURRENT), -1);
         return line;
     }
+    const char *after = line + len;
+    skipSpaces(&after);
+    if (spellWordIs(line, len, REANIMATE_CORPSE_WORD)) return reanimateCorpseLine(after, mod), NULL;
+    if (spellWordIs(line, len, REANIMATE_INTO_WORD)) return reanimateIntoLine(after, mod);
     int word = len == 9 && !strncmp(line, "reanimate", len) ? KILL_REANIMATE : len == 6 && !strncmp(line, "mutate", len) ? KILL_MUTATE : -1;
     if (word < 0) return line;
     const char *p = line + len, *text = p;
     skipSpaces(&p);
-    const char *kind = p;
-    int mask = 0, custom = -1, read = 1;
-    if (*p != '"' && !readCorpseKinds(&kind, &mask)) return line;
+    int weapon = G32(RVA_WEAPON_CURRENT), hasWeapon = weapon >= 0 && weapon < tableRecords(TABLE_WEAPON);
+    if (!holdsWords(p)) return line;
+    const char *kind = p, *reason = NULL;
+    int mask = 0, custom = -1, read = 1, named = 1;
     char name[MONSTER_NAME_SIZE] = "", first[CUSTOM_CORPSE_NAME_SIZE] = "";
     const char *start = p;
-    if (*p != '"' || (readKillQuoted(&p, first, sizeof first) && (skipSpaces(&p), *p == '"'))) {
+    if (*p != '"' && !readCorpseKinds(&kind, &mask)) reason = "bad_kind", named = 0;
+    else if (*p != '"' || (readKillQuoted(&p, first, sizeof first) && (skipSpaces(&p), *p == '"'))) {
         p = start;
         read = readCorpseKind(&p, &mask, &custom);
-        if (read < 0) {
-            refuseC5mLine(KILL_WORDS[word], spellModName(mod), "unknown_corpse_kind", "line=%d name=%.63s", G32(RVA_MOD_LINE), unknownCorpseKindName);
-            return NULL;
-        }
         skipSpaces(&p);
-        if (!read || word == KILL_MUTATE) {
-            refuseC5mLine(KILL_WORDS[word], spellModName(mod), "bad_kind", "line=%d text=%.60s", G32(RVA_MOD_LINE), text);
-            return NULL;
-        }
-        read = readKillQuoted(&p, name, sizeof name);
+        if (read < 0) reason = "unknown_corpse_kind";
+        else if (!read) reason = "bad_kind";
+        else if (word == KILL_MUTATE) reason = "no_corpse_type_here";
+        else if (!readKillQuoted(&p, name, sizeof name)) reason = "no_monster_name";
     } else {
         size_t n = strlen(first);
-        read = n && n < sizeof name;
-        if (read) memcpy(name, first, n + 1);
+        if (!n || n >= sizeof name) reason = "no_monster_name";
+        else memcpy(name, first, n + 1);
     }
-    skipSpaces(&p);
-    if (!read || !isLineEnd(p)) {
-        refuseC5mLine(KILL_WORDS[word], spellModName(mod), "bad_value", "line=%d text=%.60s", G32(RVA_MOD_LINE), text);
+    if (!reason && (skipSpaces(&p), !isLineEnd(p))) reason = "text_after_name";
+    int as = hasWeapon || word == KILL_MUTATE ? READ_AS_WEAPON_FLAG : READ_AS_NUMBER;
+    if (!hasWeapon && named && (!holdsGameNumber(text) || !gameHasRecordFor(as))) {
+        refuseC5mLine(KILL_WORDS[word], spellModName(mod), "no_weapon", "line=%d text=%.60s", G32(RVA_MOD_LINE), text);
         return NULL;
     }
-    int weapon = G32(RVA_WEAPON_CURRENT);
-    if (weapon < 0 || weapon >= tableRecords(TABLE_WEAPON)) {
-        refuseC5mLine(KILL_WORDS[word], spellModName(mod), "no_weapon", "line=%d", G32(RVA_MOD_LINE));
-        return NULL;
-    }
-    KillRule *r = NULL;
-    for (int i = 0; i < killRuleCount && !r; i++)
-        if (killRules[i].weapon == weapon && killRules[i].word == word && !killRules[i].mask && killRules[i].custom < 0 && !mask && custom < 0) r = &killRules[i];
-    if (!r && !growList((void **)&killRules, &killRuleCapacity, killRuleCount + 1, sizeof *killRules)) {
-        refuseC5mLine(KILL_WORDS[word], spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
-        return NULL;
-    }
-    if (!r) r = &killRules[killRuleCount++];
-    *r = (KillRule){.weapon = weapon, .word = word, .mask = mask, .custom = custom, .monster = -1, .line = G32(RVA_MOD_LINE)};
-    snprintf(r->mod, sizeof r->mod, "%s", spellModName(mod));
-    snprintf(r->name, sizeof r->name, "%s", name);
-    return KILL_WORDS[word];
+    if (!hasWeapon || reason) return gameReadsLine(line, len, spellModName(mod), named ? COE5SE_FORM : GAMES_OWN_LINE, as, reason ? reason : "text_after_name");
+    return keepKillRule(word, KILL_WORDS[word], mask, custom, name, text, mod) < 0 ? NULL : KILL_WORDS[word];
 }
 
 static void killWordsBeforePass(int level) {
@@ -146,8 +197,7 @@ static void killWordsAfterPass(int level) {
     for (int i = 0; i < killRuleCount; i++) {
         KillRule *r = &killRules[i];
         r->monster = monsterByName(r->name);
-        if (r->monster < 0)
-            refuseC5mLine(KILL_WORDS[r->word], r->mod, "unknown_monster", "line=%d monster=%.48s", r->line, r->name);
+        if (r->monster < 0) notePartlyReadLine(r->mod, r->file, r->line, r->into ? REANIMATE_INTO_WORD : KILL_WORDS[r->word], r->text, r->into ? READ_AS_REANIMATE : READ_AS_WEAPON_FLAG, "unknown_monster");
     }
 }
 
@@ -240,5 +290,6 @@ static void killTransformsInit(void) {
         calls = installKillCalls();
         transform = wrapSite(SITE_BATTLE_TRANSFORM, (void *)killTransform, (void **)&nextKillTransform);
     }
-    writeResultLog(calls == 3 && transform, "kill_transforms_installed", "calls=%d of 3 transform=%d", calls, transform);
+    int words = apiAddModCommand("reanimatecorpse", reanimateWordLine) + apiAddModCommand("reanimateinto", reanimateWordLine);
+    writeResultLog(words == 2 && calls == 3 && transform, "kill_transforms_installed", "words=%d of 2 calls=%d of 3 transform=%d", words, calls, transform);
 }

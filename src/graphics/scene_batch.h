@@ -70,10 +70,10 @@ static void mod_install_scene_waits(const PluginApi *api) {
     do {if(api->wrap(site,(void *)mod_wait_##name,(void **)&mod_next_##name))installed++;}while(0)
     SCENE_WRAP(SITE_BATTLE_WAIT,battle);
     SCENE_WRAP(SITE_BATTLE_EDITOR_WAIT,battle_editor);
-    SCENE_WRAP(SITE_ARMY_WAIT,army);
+    SCENE_WRAP(SITE_TRANSFER_TROOPS_WAIT,army);
     SCENE_WRAP(SITE_VIEW_ARMY_WAIT,view_army);
     SCENE_WRAP(SITE_SQUARE_INFO_WAIT,square_info);
-    SCENE_WRAP(SITE_UNIT_LIST_WAIT,unit_list);
+    SCENE_WRAP(SITE_BATTLE_UNIT_LIST_WAIT,unit_list);
     SCENE_WRAP(SITE_RECRUIT_WAIT,recruit);
 #undef SCENE_WRAP
     mod_scenes_enabled=installed!=0;

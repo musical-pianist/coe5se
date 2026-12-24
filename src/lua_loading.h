@@ -27,8 +27,8 @@ static const luaL_Reg LUA_COE5[] = {
     {"testFieldFootprint", lTestFieldFootprint}, {"testFieldPlacementPreflight", lTestFieldPlacementPreflight},
     {"inspectTestFieldUnit", lInspectTestFieldUnit}, {"inspectTestFieldItem", lInspectTestFieldItem}, {"testFieldFinalState", lTestFieldFinalState},
     {"inspectTestFieldFinalUnit", lInspectTestFieldFinalUnit}, {"setTestFieldTextFocus", lSetTestFieldTextFocus},
-    {"takeTestFieldTextEvents", lTakeTestFieldTextEvents}, {"battleView", lBattleView}, {"battleScreenToCell", lBattleScreenToCell},
-    {"battleCellToScreen", lBattleCellToScreen}, {"testFieldLoadout", lTestFieldLoadoutState},
+    {"takeTestFieldTextEvents", lTakeTestFieldTextEvents}, {"testFieldView", lBattleView}, {"testFieldScreenToCell", lBattleScreenToCell},
+    {"testFieldCellToScreen", lBattleCellToScreen}, {"testFieldLoadout", lTestFieldLoadoutState},
     {"setTestFieldLoadout", lSetTestFieldConfiguration}, {"loadedContentOrigin", lLoadedContentOrigin},
 #ifndef __APPLE__
     {"showTestFieldReport", lShowTestFieldReport},
@@ -63,24 +63,26 @@ static const luaL_Reg LUA_COE5[] = {
     {"setting", lSetting}, {"translate", lTranslate}, {"restartGame", lRestartGame}, {"loadGame", lLoadGame}, {"restartPhase", lRestartPhase},
     {"hideMainMenuButton", lHideMainMenuButton}, {"addScreen", lAddScreen}, {"rebindKey", lRebindKey},
     {"addActionKey", lAddActionKey}, {"actionKey", lActionKey}, {"findMonster", lFindMonster},
-    {"dataFolder", lDataFolder}, {"readIni", lReadIni}, {"writeIni", lWriteIni}, {"listIni", lListIni},
-    {"deleteIni", lDeleteIni}, {"copyText", lCopyText}, {"drawTestField", lDrawTestField}, {"fireTestField", lFireTestField}, {"fightTestField", lFightTestField}, {"closeTestField", lCloseTestField}, {"addTestFieldUnits", lAddTestFieldUnits}, {"moveTestFieldUnit", lMoveTestFieldUnit}, {"stopTestFight", lStopTestFight}, {"spellInfo", lSpellInfo}, {"lookName", lLookName}, {"saveNewMod", lSaveNewMod}, {"spawnUnit", lSpawnUnit}, {"spawnCommander", lSpawnCommander}, {"promoteUnit", lPromoteUnit}, {"renameCommander", lRenameCommander}, {"newUnits", lNewUnits},
-    {"monsterVariant", lMonsterVariant}, {"portalExits", lPortalExits}, {"onPortalCrossing", lOnPortalCrossing}, {"squareUnits", lSquareUnits}, {"revealMap", lRevealMap}, {"modEvents", lModEvents}, {"runModEvent", lRunModEvent}, {"centerMap", lCenterMap}, {"viewArmy", lViewArmy}, {"armies", lArmies}, {"route", lRoute},
-    {"scrapRitualPlan", lScrapRitualPlan}, {"planRitual", lPlanRitual}, {"aiRitualBad", lAiRitualBad}, {"aiRitualShouldWait", lAiRitualBadTime}, {"aiItemValue", lAiItemValue}, {"aiItemUseRating", lAiItemUseRating}, {"aiRandomEnemy", lAiRandomEnemy}, {"terrainMatch", lTerrainMatch},
-    {"releaseFollower", lReleaseFollower}, {"transferFollower", lTransferFollower},
+    {"setDataFolder", lDataFolder}, {"readIni", lReadIni}, {"writeIni", lWriteIni}, {"listIni", lListIni},
+    {"deleteIni", lDeleteIni}, {"copyText", lCopyText}, {"drawTestField", lDrawTestField}, {"fireTestField", lFireTestField}, {"fightTestField", lFightTestField}, {"closeTestField", lCloseTestField}, {"addTestFieldUnits", lAddTestFieldUnits}, {"moveTestFieldUnit", lMoveTestFieldUnit}, {"stopTestFieldFight", lStopTestFight}, {"spellInfo", lSpellInfo}, {"vfxName", lVfxName}, {"saveNewMod", lSaveNewMod}, {"spawnUnit", lSpawnUnit}, {"spawnCommander", lSpawnCommander}, {"promoteUnit", lPromoteUnit}, {"renameCommander", lRenameCommander}, {"newUnits", lNewUnits},
+    {"monsterVariant", lMonsterVariant}, {"portalExits", lPortalExits}, {"onPortalCrossing", lOnPortalCrossing}, {"squareUnits", lSquareUnits}, {"revealMap", lRevealMap}, {"modEvents", lModEvents}, {"runModEvent", lRunModEvent}, {"centerMap", lCenterMap}, {"viewArmy", lViewArmy}, {"armies", lArmies}, {"routeCost", lRoute},
+    {"aiScrapRitualPlan", lScrapRitualPlan}, {"aiPlanRitual", lPlanRitual}, {"aiRitualBad", lAiRitualBad}, {"aiRitualShouldWait", lAiRitualBadTime}, {"aiItemValue", lAiItemValue}, {"aiItemUseRating", lAiItemUseRating}, {"aiRandomEnemy", lAiRandomEnemy}, {"terrainMatch", lTerrainMatch},
+    {"aiReleaseFollower", lReleaseFollower}, {"aiTransferFollower", lTransferFollower},
     {"shopOffers", lShopOffers}, {"classRecruits", lClassRecruits}, {"recruitSquares", lRecruitSquares},
     {"builtinOffers", lBuiltinOffers}, {"builtinOfferChance", lBuiltinOfferChance}, {"replaceBuiltinOffer", lReplaceBuiltinOffer},
     {"addShopOffer", lAddShopOffer}, {"guildCount", lGuildCount},
-    {"aiBuyOffer", lAiBuyOffer}, {"aiActions", lAiActions}, {"runAiTurn", lRunAiTurn}, {"recruitScreen", lRecruitScreen}, {"showSight", lShowSight}, {"restoreSight", lRestoreSight}, {"reportBattlesTo", lReportBattlesTo}, {"changedBy", lChangedBy}, {"addMapEditorLine", lAddMapEditorLine}, {"mapView", lMapView},
+    {"buyShopOffer", lAiBuyOffer}, {"aiScriptActions", lAiActions}, {"runAiTurn", lRunAiTurn}, {"recruitScreen", lRecruitScreen}, {"showSight", lShowSight}, {"restoreSight", lRestoreSight}, {"reportBattlesTo", lReportBattlesTo}, {"changedBy", lChangedBy}, {"addMapEditorLine", lAddMapEditorLine}, {"mapView", lMapView},
     {"addCommanderLine", lAddCommanderLine}, {"addTraitLine", lAddTraitLine}, {"teleportCommander", lTeleportCommander}, {"mayEnterSquare", lMayEnterSquare},
     {"keepTraceLines", lKeepTraceLines}, {"addPlane", lAddPlane}, {"setPlaneShape", lSetPlaneShape}, {"planeIndex", lPlaneIndex}, {"factionPlayer", lFactionSlot}, {"addFaction", lAddFaction},
-    {"setPlaneTint", lSetPlaneTint}, {"clearPlaneTint", lClearPlaneTint}, {"setTerrainLooks", lSetTerrainLooks}, {"setSpritePack", lSetSpritePack}, {"setTerrainScatter", lSetTerrainScatter}, {"setTerrainForest", lSetTerrainForest},
+    {"setPlaneTint", lSetPlaneTint}, {"clearPlaneTint", lClearPlaneTint}, {"setTerrainArt", lSetTerrainLooks}, {"setSpritePack", lSetSpritePack}, {"setTerrainScatter", lSetTerrainScatter}, {"setTerrainForest", lSetTerrainForest},
     {"setRandomEventsOff", lSetRandomEventsOff}, {"randomEventsOff", lRandomEventsOff}, {"gameEvents", lGameEvents}, {"queueGameEvent", lQueueGameEvent},
     {"addBattleMap", lAddBattleMap}, {"setBattleScatter", lSetBattleScatter}, {"addTransport", lAddTransport},
-    {"giveRandomBlessing", lBolsterBlessing}, {"giveAffliction", lGiveAffliction}, {"cureAffliction", lCureAffliction}, {"hasAffliction", lHasAffliction},
-    {"unitAfflictions", lUnitAfflictions}, {"afflictedUnits", lAfflictedUnits}, {"afflictionTurn", lAfflictionTurn},
-    {"afflictionValue", lAfflictionValue}, {"setAfflictionTurn", lSetAfflictionTurn}, {"setAfflictionValue", lSetAfflictionValue},
-    {"afflictionEffect", lAfflictionEffect}, {"afflictionCardLine", lAfflictionCardLine},
+    {"setBlessPoolDisplay", lSetBlessPool}, {"setClassBlessedDisplay", lSetClassBlessed}, {"setMonsterBlessPool", lSetMonsterBlessPool}, {"blessPool", lBlessPool},
+    {"blessPoolAmount", lBlessPoolAmount}, {"monsterBlessPools", lMonsterBlessPools}, {"classBlessedDisplay", lClassBlessed},
+    {"giveRandomBlessing", lBolsterBlessing}, {"giveAffliction", lGiveAffliction}, {"cureAffliction", lCureAffliction}, {"hasModAffliction", lHasAffliction},
+    {"unitModAfflictions", lUnitAfflictions}, {"unitsWithModAffliction", lAfflictedUnits}, {"modAfflictionGivenTurn", lAfflictionTurn},
+    {"modAfflictionValue", lAfflictionValue}, {"setModAfflictionGivenTurn", lSetAfflictionTurn}, {"setModAfflictionValue", lSetAfflictionValue},
+    {"modAfflictionEffect", lAfflictionEffect}, {"modAfflictionCardLine", lAfflictionCardLine},
     {"addModCommand", lAddModCommand}, {"alterCommand", lAlterCommand}, {"alterEventTrigger", lAlterEventTrigger}, {"alterEventAction", lAlterEventAction}, {"alterCommandAfter", lAlterCommandAfter}, {"chooseLocation", lChooseLocation}, {"battleBanishUnit", lBattleBanishUnit}, {"battleSummon", lBattleSummon}, {"netRole", lNetRole}, {"localPlayer", lLocalPlayer}, LUA_GAME_CALLS(GAME_CALL_REG) COE5SE_EXTRA_LUA_FUNCTIONS {NULL, NULL},
 };
 
@@ -92,7 +94,7 @@ static const struct { const char *name, *now; } LUA_CALL_FIRST_NAMES[] = {
     {"aiUpdateStrengthMemory", "aiUpdateBattleStrengthMemory"},
     {"damageUnitPlain", "subtractUnitHp"},
     {"commanderTheName", "commanderFullName"},
-    {"unitRemoveItem", "takeItemNumber"},
+    {"unitRemoveItem", "takeItemById"},
     {"slotBlessingOf", "playerBlessingValue"},
     {"squareEffectiveTemp", "squareEffectiveTemperature"},
     {"loneHumanNow", "soleHumanPlayer"},
@@ -106,7 +108,7 @@ static const struct { const char *name, *now; } LUA_CALL_FIRST_NAMES[] = {
     {"priestFreespawn", "voiceOfElFreeUnits"},
     {"unitAddXp", "addUnitXp"},
     {"unitRemoveTempAbility", "removeUnitTempAbility"},
-    {"armyBurnValue", "armyBurnForest"},
+    {"armyBurnValue", "armyMaxBurnForest"},
     {"memorizedSlot", "findMemorizedSpell"},
     {"bolsterBlessing", "giveRandomBlessing"},
     {"unitMagicResistance", "unitMr"},
@@ -122,10 +124,68 @@ static const struct { const char *name, *now; } LUA_CALL_FIRST_NAMES[] = {
     {"gen.findSpotByNeighbours", "gen.findSpotByNeighbors"},
     {"ui.screenWidth", "ui.setScreenWidth"},
     {"ui.setupScreenWidth", "ui.mapSettingsScreenWidth"},
+    {"unitInContact", "battleEnemyAdjacent"},
+    {"squareDefaultGround", "battleDefaultGround"},
+    {"battleWinner", "battleRemainingSide"},
+    {"battleSquareAbility", "battleCellAbilitySum"},
+    {"battleView", "testFieldView"},
+    {"battleScreenToCell", "testFieldScreenToCell"},
+    {"battleCellToScreen", "testFieldCellToScreen"},
+    {"stopTestFight", "stopTestFieldFight"},
+    {"hasAffliction", "hasModAffliction"},
+    {"unitAfflictions", "unitModAfflictions"},
+    {"afflictedUnits", "unitsWithModAffliction"},
+    {"afflictionTurn", "modAfflictionGivenTurn"},
+    {"afflictionValue", "modAfflictionValue"},
+    {"setAfflictionTurn", "setModAfflictionGivenTurn"},
+    {"setAfflictionValue", "setModAfflictionValue"},
+    {"afflictionEffect", "modAfflictionEffect"},
+    {"afflictionCardLine", "modAfflictionCardLine"},
+    {"unitAfflictionCount", "unitBattleAfflictionCount"},
+    {"selectedCommanderDone", "markSelectedCommanderDone"},
+    {"getStartRituals", "learnStartRituals"},
+    {"checkFollowerLinks", "releaseInvalidFollowers"},
+    {"squareHold", "setUnitsToHold"},
+    {"dataFolder", "setDataFolder"},
+    {"ui.screenMusic", "ui.startScreenMusic"},
+    {"giveItem", "giveItemByName"},
+    {"takeItem", "takeItemByName"},
+    {"takeItemNumber", "takeItemById"},
+    {"swapLocations", "swapSquareUnits"},
+    {"teleportSquare", "teleportSquareUnits"},
+    {"releaseFollower", "aiReleaseFollower"},
+    {"transferFollower", "aiTransferFollower"},
+    {"planRitual", "aiPlanRitual"},
+    {"scrapRitualPlan", "aiScrapRitualPlan"},
+    {"aiBuyOffer", "buyShopOffer"},
+    {"aiShipTakeBoat", "aiTakeShip"},
+    {"aiCommanderBoatPlaces", "aiCommanderShipCapacityLeft"},
+    {"aiGroupBoatTotal", "aiArmyShipCapacity"},
+    {"aiPortsBoatTotals", "aiPortShipTotals"},
+    {"groveReversion", "runSquareSpawnsAndGroveReversion"},
+    {"squareSideWater", "squareBordersWater"},
+    {"unitSpeedClass", "unitApPerTurn"},
+    {"terrainBurnableAt", "squareCanBurn"},
+    {"weaponRangeFor", "unitWeaponRange"},
+    {"squareUnitsAbility", "squarePlayerMaxAbility"},
+    {"armyAtForPlayer", "squareHasTeamArmy"},
+    {"ritualCastableAnywhere", "ritualHasValidSeenLocation"},
+    {"route", "routeCost"},
+    {"aiActions", "aiScriptActions"},
+    {"battleUnitDistance", "battleUnitDistanceSquared"},
+    {"playerIncomeByType", "playerIncomeBeforeAiBonus"},
+    {"aiRitualMaster", "bestCommanderForAbility"},
+    {"countMemorizedOfType", "countMemorizedSpellsByDmgType"},
+    {"armyBurnForest", "armyMaxBurnForest"},
+    {"countFreeCommanders", "countCommanders"},
+    {"startPlacementScore", "startPositionsScore"},
+    {"monsterPicker", "battleStructurePicker"},
+    {"lookName", "vfxName"},
+    {"setTerrainLooks", "setTerrainArt"},
 };
 
 static const struct { const char *name, *now; } LUA_VALUE_FIRST_NAMES[] = {
-    {"slotController", "playerController"}, {"slotClass", "playerClass"}, {"slotAi", "playerAi"}, {"slotTeam", "playerTeam"},
+    {"slotController", "playerController"}, {"slotClass", "playerClass"}, {"slotAi", "playerAiLevel"}, {"slotTeam", "playerTeam"},
     {"slotName", "playerName"}, {"slotColorRed", "playerColorRed"}, {"slotColorGreen", "playerColorGreen"},
     {"slotColorBlue", "playerColorBlue"}, {"slotResource", "playerResource"}, {"slotAiIncome", "playerAiIncome"},
     {"slotAiTrade", "playerAiTrade"}, {"slotIncome", "playerIncome"}, {"slotTradeType", "playerTradeType"},
@@ -133,7 +193,7 @@ static const struct { const char *name, *now; } LUA_VALUE_FIRST_NAMES[] = {
     {"slotHomeX", "playerHomeX"}, {"slotHomeY", "playerHomeY"}, {"slotBolsterDevotions", "playerBlessingRolls"},
     {"slotDivineFavor", "playerDivineFavor"}, {"slotCitadels", "playerCitadels"}, {"slotAbility", "playerAbility"},
     {"slotAbilitySum", "playerAbilitySum"}, {"slotLockClass", "playerFixedClass"},
-    {"slotLockController", "playerFixedController"}, {"slotLockAi", "playerFixedAi"}, {"slotLockTeam", "playerFixedTeam"},
+    {"slotLockController", "playerFixedController"}, {"slotLockAi", "playerFixedAiLevel"}, {"slotLockTeam", "playerFixedTeam"},
     {"slotMostCitadels", "playerAiMostCitadels"}, {"slotBlessingId", "playerBlessingListId"},
     {"slotBlessingValue", "playerBlessingListValue"}, {"commanderCostAvailable", "commanderCostOnHand"},
     {"unitFlags", "unitTraitFlags"}, {"monsterFlags", "monsterTraitFlags"}, {"mapDepth", "mainMapWidth"}, {"worldW", "elysiumWidth"},
@@ -144,6 +204,23 @@ static const struct { const char *name, *now; } LUA_VALUE_FIRST_NAMES[] = {
     {"loneHuman", "startingSoleHumanPlayer"}, {"infernoCentreX", "infernoCenterX"}, {"infernoCentreY", "infernoCenterY"}, {"autoNameLast", "autoNameLastIndex"},
     {"recruitLocationLast", "recruitLocationLastIndex"}, {"pathLength", "routeLength"}, {"pathX", "routeX"}, {"pathY", "routeY"},
     {"pathNoSea", "routeNoSea"}, {"pathNoSky", "routeNoSky"},
+    {"playerAi", "playerAiLevel"},
+    {"playerFixedAi", "playerFixedAiLevel"},
+    {"freeTroopsCount", "aiFreeTroopsCount"},
+    {"ritualRitpow", "ritualSchool"},
+    {"commanderRitpow", "commanderRitualSchool"},
+    {"worldNorthPart", "genNorthPercent"},
+    {"worldSouthPart", "genSouthPercent"},
+    {"genFordChance", "genFordPercent"},
+    {"genBattlefieldShare", "genOldBattlefieldShare"},
+    {"startDefault", "startPositionsDefault"},
+    {"startFlags", "startPositionsFlags"},
+    {"squareArmy", "squareArmySize"},
+    {"battleOver", "battleStopRequested"},
+    {"aiGathersFungus", "aiFungusWeight"},
+    {"monsterAttackWeapon", "monsterAttackWeaponOrPath"},
+    {"classRecruitCount", "classRecruitUnitCount"},
+    {"classLeader", "classLeaderMonsterName"},
 };
 
 static void useValueNameNow(lua_State *L) {
@@ -163,7 +240,7 @@ static const luaL_Reg LUA_UI[] = {
     {"listBegin", lListBegin}, {"listRow", lListRow}, {"listEnd", lListEnd}, {"bindEscape", lBindEscape},
     {"bindKey", lBindKey}, {"wait", lWait}, {"sectionHeader", lSectionHeader}, {"setScreenWidth", lScreenWidth},
     {"setTextFocus", lSetUiTextFocus}, {"takeTextEvents", lTakeUiTextEvents},
-    {"mapSettingsScreenWidth", lSetupScreenWidth}, {"screenMusic", lScreenMusic}, {"columnX", lColumnX},
+    {"mapSettingsScreenWidth", lSetupScreenWidth}, {"startScreenMusic", lScreenMusic}, {"columnX", lColumnX},
 #ifndef __APPLE__
     {"textWidth", lTextWidth},
 #endif
@@ -254,8 +331,10 @@ static void addGameNumbers(lua_State *L) {
     }
 }
 
+static int consoleShowsPrints(const LuaScript *s);
 static int lPrint(lua_State *L) {
-    if (!luaScriptLogOn()) return 0;
+    LuaScript *s = luaScriptOf(L);
+    if (!luaScriptLogOn() && !consoleShowsPrints(s)) return 0;
     int n = lua_gettop(L);
     luaL_Buffer b;
     luaL_buffinit(L, &b);
@@ -265,14 +344,16 @@ static int lPrint(lua_State *L) {
         luaL_addvalue(&b);
     }
     luaL_pushresult(&b);
-    LuaScript *s = luaScriptOf(L);
-    writeLog("lua_print", "mod=%s text=%s", s ? s->mod : "?", lua_tostring(L, -1));
+    size_t length;
+    const char *text = lua_tolstring(L, -1, &length);
+    consoleCaptureText(s, text, length);
+    if (luaScriptLogOn()) writeLog("lua_print", "mod=%s text=%s", s ? s->mod : "?", text);
     return 0;
 }
 
 static int luaXpcallHandler(lua_State *L) {
     LuaScript *s = luaScriptOf(L);
-    if (s && s->stopping) return 1;
+    if (s && (s->stopping || s->callEnds || consoleLineSpent(s))) return 1;
     lua_pushvalue(L, lua_upvalueindex(1));
     lua_insert(L, 1);
     lua_call(L, lua_gettop(L) - 1, 1);
@@ -306,10 +387,10 @@ static int luaCommandsFileCall(const luaL_Reg *fn) {
 }
 
 static const char *const PREVIEW_WORLD_CALLS[] = {
-    "spawnUnit", "spawnCommander", "newUnits", "teleportUnit", "teleportCommander", "killUnit", "killSquare", "subtractUnitHp", "giveItem", "takeItem", "giveRandomItem", "takeItemNumber",
-    "addUnitXp", "unitRandomAffliction", "planeShiftUnit", "randomTeleport", "popHorrors", "releaseFollower", "transferFollower", "removeBadFollowers", "heroArrival",
+    "spawnUnit", "spawnCommander", "newUnits", "teleportUnit", "teleportCommander", "killUnit", "killSquare", "subtractUnitHp", "giveItemByName", "takeItemByName", "giveRandomItem", "takeItemById",
+    "addUnitXp", "unitRandomAffliction", "planeShiftUnit", "randomTeleport", "popHorrors", "aiReleaseFollower", "aiTransferFollower", "removeBadFollowers", "heroArrival",
     "aiMakeGuardsAt", "aiMakeDefenders", "conscription", "voiceOfElFreeUnits", "inquisitionSpawn", "trollForestSpawn", "stormSpawn", "wildSpawn", "revelsSpawn", "forestShepherdSpawn",
-    "alterTerrain", "ruinSquare", "digTunnelSquare", "illusionTerrain", "destroyGateway", "putRareSquare", "groveReversion", "swapSquares", "teleportSquare", "swapLocations", "moveEnchants",
+    "alterTerrain", "ruinSquare", "digTunnelSquare", "illusionTerrain", "destroyGateway", "putRareSquare", "runSquareSpawnsAndGroveReversion", "swapSquares", "teleportSquareUnits", "swapSquareUnits", "moveEnchants",
     "moveGems", "removeEnchant", "destroyEnchantsAt", "setSquareOwner", "cleanSquare", "initSquareGems", "initSquareCorpses", "runHatreds", "sandstormCloudUpdate", "useSpecialLocation",
     "orderBurnForest", "orderChopForest", "orderSlaveHunt", "orderEatVillage", "newPortalPair", "fixPortals", "planeRiseToElysium", "runModEvent", "queueGameEvent",
     "gen.setTerrain", "gen.setGround", "gen.marksToTerrain", "gen.marksToTerrainChance", "gen.spreadTerrain", "gen.specBlob", "gen.terrainBlob", "gen.drawRiver", "gen.decorateSquare",
@@ -317,7 +398,7 @@ static const char *const PREVIEW_WORLD_CALLS[] = {
 };
 static const char *const PREVIEW_WORLD_VALUES[] = {
     "squareTerrain", "squarePortal", "squareGround", "squareTemperature", "squareName", "squareCorpses", "playerResource", "playerClass", "playerController", "playerTeam", "eventVar", "unitApUsed",
-    "society", "wilder", "mapWidth", "mapHeight", "startFlags", "northPart", "southPart",
+    "society", "wilder", "mapWidth", "mapHeight", "startPositionsFlags", "northPart", "southPart",
 };
 
 static void previewGateCallLabel(lua_State *L, const luaL_Reg *fn, const char *name, char label[64]) {
@@ -392,6 +473,31 @@ static const char *replayWriteRefusalNow(lua_State *L, const char *name) {
     return "replay";
 }
 
+enum { TERRAIN_CRYSTAL_GLOBE = 95, TERRAIN_HALF_BURIED_SINNERS = 270, TERRAIN_OVEN_OF_SINS = 336, TERRAIN_MIRROR_POOL = 344 };
+#define OVEN_OF_SINS_SINNERS 5
+#define TERRAIN_FLAG_USEABLE (1ull << 21)
+static int specialLocationShowsBox(int x, int y, int commander) {
+    int terrain = garrisonSquareTerrain(x, y);
+    if (terrain < 0 || terrain > G32(RVA_LAST_TERRAIN) || !GAME_FN(int (*)(int), RVA_COMMANDER_MAY_ACT)(commander)) return 1;
+    switch (terrain) {
+    case TERRAIN_CRYSTAL_GLOBE: case TERRAIN_MIRROR_POOL: case TERRAIN_HALF_BURIED_SINNERS: return 0;
+    case TERRAIN_OVEN_OF_SINS: return GAME_FN(int (*)(int, int, const char *), RVA_COUNT_MONSTERS_AT)(x, y, "Sinner") < OVEN_OF_SINS_SINNERS;
+    case 90: case 91: case 93: case 94: case 223: case 225: case 227: case 271: case 272: return 1;
+    default: return (sightTerrainFlags(terrain) & TERRAIN_FLAG_USEABLE) != 0;
+    }
+}
+
+static const char *hostBoxRefusalNow(lua_State *L, const char *name) {
+    if (isTextOnly()) return NULL;
+    if (!strcmp(name, "coe5.orderEatVillage")) return G32(RVA_TEST_GAME_FLAG) ? "lan_host" : NULL;
+    if (strcmp(name, "coe5.useSpecialLocation")) return NULL;
+    lua_Integer x = lua_tointeger(L, 1), y = lua_tointeger(L, 2), commander = lua_tointeger(L, 3);
+    if (!lua_isnumber(L, 1) || !lua_isnumber(L, 2) || !lua_isnumber(L, 3) || commander < 0 || commander > INT_MAX || commanderOwnerOf((int)commander) < 0) return NULL;
+    if (!unitOwnerIsHuman(G32(RVA_COMMANDERS + (size_t)commander * COMMANDER_SIZE))) return NULL;
+    if (x < 0 || y < 0 || x >= MAP_COLUMNS_MAX || y >= MAP_COLUMN_SQUARES) return NULL;
+    return specialLocationShowsBox((int)x, (int)y, (int)commander) ? "lan_host" : NULL;
+}
+
 static int lanRehearsalInTurn;
 
 static const char *luaCallNetRefusal(lua_State *L, const LuaScript *s, const luaL_Reg *fn, const char *name) {
@@ -405,12 +511,15 @@ static const char *luaCallNetRefusal(lua_State *L, const LuaScript *s, const lua
     if (!reason && cls == LUA_CLASS_PERSONAL && fn->func == lSet && !(lua_type(L, 1) == LUA_TSTRING && isPersonalSetValue(lua_tostring(L, 1))))
         reason = "personal_mod";
     if (!reason && cls == LUA_CLASS_CONTENT && role == NET_ROLE_CLIENT) reason = clientWriteRefusalNow(L, name, netClientInTurn);
+    if (!reason && cls == LUA_CLASS_CONTENT && role == NET_ROLE_HOST) reason = hostBoxRefusalNow(L, name);
     return reason;
 }
 
+static void countConsoleLineCall(lua_State *L, LuaScript *s);
 static int luaGate(lua_State *L) {
     const luaL_Reg *fn = lua_touserdata(L, lua_upvalueindex(1));
     LuaScript *s = luaScriptOf(L);
+    if (consoleLine.script && s) countConsoleLineCall(L, s);
     if (fn->func == lGet || fn->func == lSet) useValueNameNow(L);
     const char *reason = s && s->stopping ? "script_stopped"
                        : !s || s != luaRunning ? "not_running"
@@ -424,6 +533,7 @@ static int luaGate(lua_State *L) {
         return fn->func(L);
     }
     refuseLuaCall(s ? s->mod : "?", lua_tostring(L, lua_upvalueindex(2)), reason, "running=%s", luaRunning ? luaRunning->mod : "none");
+    if (s && s == luaRunning && !s->stopping) endWaitScreenWrap(L, s, lua_tostring(L, lua_upvalueindex(2)));
     if (luaBlockingCallOf(lua_tostring(L, lua_upvalueindex(2))) == LUA_BLOCKING_FALSE) {
         lua_pushboolean(L, 0);
         return 1;
@@ -463,6 +573,7 @@ static void addCallFirstNames(lua_State *L) {
     }
 }
 
+static void consoleCaptureWarning(const LuaScript *s, const char *text);
 static void luaWarn(void *ud, const char *message, int tocont) {
     LuaScript *s = luaScriptOf(ud);
     if (!s) return;
@@ -479,7 +590,10 @@ static void luaWarn(void *ud, const char *message, int tocont) {
     }
     s->warnContinued = tocont;
     if (tocont) return;
-    if (!s->warnOff && s->warning) writeLogWarning("lua_warning", "mod=%s text=%s", s->mod, s->warning);
+    if (!s->warnOff && s->warning) {
+        writeLogWarning("lua_warning", "mod=%s text=%s", s->mod, s->warning);
+        consoleCaptureWarning(s, s->warning);
+    }
     s->warningLength = 0;
     if (s->warning) s->warning[0] = '\0';
 }
@@ -670,6 +784,10 @@ static int lRequire(lua_State *L) {
     size_t length;
     const char *name = luaL_checklstring(L, 1, &length);
     LuaScript *s = luaScriptOf(L);
+    if (!s->folder[0]) {
+        refuseLuaCall(s->mod, "require", "no_folder", "name=%.64s", name);
+        return luaL_error(L, "require: %s has no mod folder", s->mod);
+    }
     const char *problem = strcmp(name, s->commandsName) ? luaRequireNameProblem(name, length) : NULL;
     if (problem) {
         refuseLuaCall(s->mod, "require", problem, "name=%.64s", name);
@@ -836,10 +954,10 @@ static int luaCommandsStartAtStartup(int mod) {
     return luaStartsFor(role, cls);
 }
 
+static int luaCommandsFilesLoaded;
 static void loadLuaCommandsFiles(void) {
-    static int loaded;
-    if (loaded) return;
-    loaded = 1;
+    if (luaCommandsFilesLoaded) return;
+    luaCommandsFilesLoaded = 1;
     readLoadOrder(0);
     int count = 0, failed = 0;
     for (int k = 0; k < orderedModCount; k++) {
@@ -911,6 +1029,7 @@ static void markScriptLooksRestarting(const char *mod);
 static void markScriptBattleMapsRestarting(const char *mod);
 static void markScriptTransportsRestarting(const char *mod);
 static void dropScriptPlanes(const char *mod);
+static void dropScriptBlessLines(const char *mod);
 static void dropScriptFactions(const char *mod);
 
 static void dropScriptMenuRows(const LuaScript *s) {
@@ -926,17 +1045,22 @@ static void dropScriptMenuRows(const LuaScript *s) {
     entryCount = kept;
 }
 
+static void markScriptStateRestarting(const char *mod) {
+    markScriptPlanesRestarting(mod);
+    markScriptFactionsRestarting(mod);
+    markScriptLooksRestarting(mod);
+    markScriptBattleMapsRestarting(mod);
+    markScriptTransportsRestarting(mod);
+    dropScriptBlessLines(mod);
+}
+
 static void forgetHeldGameData(void);
 static void retireContentScripts(const char *reason) {
     forgetHeldGameData();
     for (int i = 0; i < luaScriptCount; i++) {
         LuaScript *s = luaScripts[i];
         if (s->retired || modClassNow(s->mod) != LUA_CLASS_CONTENT) continue;
-        markScriptPlanesRestarting(s->mod);
-        markScriptFactionsRestarting(s->mod);
-        markScriptLooksRestarting(s->mod);
-        markScriptBattleMapsRestarting(s->mod);
-        markScriptTransportsRestarting(s->mod);
+        markScriptStateRestarting(s->mod);
         dropScriptMenuRows(s);
         retireLuaScript(s, reason);
     }
@@ -945,6 +1069,7 @@ static void retireContentScripts(const char *reason) {
 static void retireNoMultiplayerScript(LuaScript *s) {
     dropScriptPlanes(s->mod);
     dropScriptFactions(s->mod);
+    dropScriptBlessLines(s->mod);
     markScriptLooksRestarting(s->mod);
     markScriptBattleMapsRestarting(s->mod);
     markScriptTransportsRestarting(s->mod);
@@ -957,6 +1082,7 @@ static void syncLuaScriptsBeforePass(int level) {
     if (!startupFinished || level != 2) return;
     int stopped = 0, started = 0;
     NetRole role = netRoleNow();
+    if (role != NET_ROLE_SINGLE) dropEarlierGameStateForNetwork(role);
     for (int i = 0; i < luaScriptCount; i++) {
         LuaScript *s = luaScripts[i];
         if (s->retired || luaModEnabledNow(s->mod, s->folder)) continue;
@@ -1017,6 +1143,24 @@ static void finishStartupWithoutMenu(int level) {
     finishStartup();
 }
 
+static const char *commandLineGame(void) {
+    if (commandLineSwitchOn(RVA_SKIP_SETUP_B) || commandLineSwitchOn(RVA_CLI_BENCHMARK)) return NULL;
+    if (commandLineSwitchOn(RVA_AUTORUN)) return "autorun";
+    if (isTextOnly()) return NULL;
+    if (commandLineSwitchOn(RVA_CLI_BATTLE_EDITOR)) return "battle_editor";
+    if (commandLineSwitchOn(RVA_CLI_MAP_EDITOR)) return NULL;
+    if (commandLineSwitchOn(RVA_CLI_NEW_GAME)) return "new_game";
+    return G8(RVA_CLI_SAVED_GAME) ? "saved_game" : NULL;
+}
+
+static void finishStartupBeforeCommandLineGame(int level) {
+    if (startupFinished || level != 2 || netRoleNow() != NET_ROLE_SINGLE) return;
+    const char *game = commandLineGame();
+    if (!game) return;
+    writeLog("startup_without_menu", "role=%d game=%s", NET_ROLE_SINGLE, game);
+    finishStartup();
+}
+
 static void rereadEnabledModsAsGame(void) {
     GAME_FN(void (*)(void), RVA_RESET_MODS)();
     ((void (*)(int))siteEntry(SITE_MODS_RUN, GAME_PTR(RVA_RUN_ENABLED_MODS)))(2);
@@ -1031,7 +1175,7 @@ static int scriptStopRecordCount;
 static void luaNoticeName(const char *in, char *out, size_t size);
 
 static void addScriptStopMessageToGame(const char *title, const char *text) {
-    int index = (int)((AddMessageFn)(gameBase + RVA_ADD_MESSAGE))(-1, MESSAGE_EVERY_HUMAN, -1, -1, 0, 0, title, "%s", text);
+    int index = (int)((AddMessageFn)(gameBase + RVA_ADD_MESSAGE))(-1, MESSAGE_EVERY_HUMAN, -1, -1, 0, 0, textToDraw(title), "%s", textToDraw(text));
     writeLog("script_stop_message_added", "index=%d", index);
 }
 static void (*addScriptStopMessage)(const char *title, const char *text) = addScriptStopMessageToGame;
@@ -1113,11 +1257,7 @@ static void restartLuaScript(LuaScript *s, const char *reason) {
     char mod[MOD_NAME_MAX], folder[MAX_PATH];
     snprintf(mod, sizeof mod, "%s", s->mod);
     snprintf(folder, sizeof folder, "%s", s->folder);
-    markScriptPlanesRestarting(mod);
-    markScriptFactionsRestarting(mod);
-    markScriptLooksRestarting(mod);
-    markScriptBattleMapsRestarting(mod);
-    markScriptTransportsRestarting(mod);
+    markScriptStateRestarting(mod);
     dropScriptMenuRows(s);
     retireLuaScript(s, reason);
     if (!luaModEnabledNow(mod, folder)) return;
@@ -1179,11 +1319,12 @@ static void installMonthStartHook(void) {
 }
 
 static u64 (*nextSetupServer)(void);
+static int consoleLinesStand(void);
 static u64 setupServerHook(void) {
     installMonthStartHook();
     scriptStopRecordCount = 0;
     int off = netRoleNow() == NET_ROLE_HOST ? turnOffNoMultiplayerMods() : 0;
-    if (off) {
+    if (off || consoleLinesStand()) {
         lanStartedFor = NET_ROLE_SINGLE;
         rereadEnabledMods();
     } else {

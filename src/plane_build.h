@@ -3,6 +3,7 @@
 #define PLANE_RECIPES_FILE   PLANE_FILES_DIR PATH_SEP "plane_recipes.lua"
 #define MARK_LAYER_SQUARES   (MAP_COLUMNS_MAX * MAP_COLUMN_SQUARES)
 #define TERRAIN_GATEWAY      204
+#define TERRAIN_ROCK_GROUND  0x2f
 #define PORTAL_NUMBER_FIRST  1000
 #define PORTAL_NUMBER_SPAN   10000
 #define PORTAL_NUMBER_TRIES  1000
@@ -161,7 +162,7 @@ static int genPlaneSquares(void) { return planeBuild.area.w * planeBuild.area.h;
 
 static int lGenRandom(lua_State *L) {
     int n;
-    if (!genInt(L, "coe5.gen.random", 1, "n", 0, INT_MAX, &n) || !genBuilding(L, "coe5.gen.random")) return 0;
+    if (!genInt(L, "coe5.gen.random", 1, "limit", 0, INT_MAX, &n) || !genBuilding(L, "coe5.gen.random")) return 0;
     lua_pushinteger(L, GAME_FN(int (*)(int), RVA_RANDOM)(n));
     return 1;
 }
@@ -179,9 +180,12 @@ static int lGenSetMark(lua_State *L) {
     return 0;
 }
 
+static void noteGroundUnderBuilt(void) { noteGroundUnder(planeBuild.area.x, planeBuild.area.y, planeBuild.area.w, planeBuild.area.h); }
+
 static int lGenSetTerrain(lua_State *L) {
     int x, y, terrain;
     if (!genSquare(L, "coe5.gen.setTerrain", 1, &x, &y) || !genTerrain(L, "coe5.gen.setTerrain", 3, &terrain)) return 0;
+    noteGroundUnder(x, y, 1, 1);
     *(short *)(squareRecordAt(x, y) + SQUARE_TERRAIN_TYPE) = (short)terrain;
     return 0;
 }
@@ -232,12 +236,37 @@ static int lGenMarkBlob(lua_State *L) {
     return 0;
 }
 
+#ifdef __APPLE__
+static int countBuiltTerrain(int terrain, int edge) {
+    SquareRect a = planeBuild.area;
+    int n = 0;
+    for (int x = a.x - edge < 0 ? 0 : a.x - edge; x < a.x + a.w + edge && x < G32(RVA_MAP_W); x++)
+        for (int y = a.y - edge < 0 ? 0 : a.y - edge; y < a.y + a.h + edge && y < G32(RVA_MAP_H); y++)
+            n += *(const short *)(squareRecordAt(x, y) + SQUARE_TERRAIN_TYPE) == terrain;
+    return n;
+}
+static int countMarkedTerrain(int mark, int from) {
+    const short *marks = markLayer();
+    int n = 0;
+    for (int x = 0; x < G32(RVA_MAP_W); x++)
+        for (int y = 0; y < G32(RVA_MAP_H); y++)
+            n += marks[(size_t)x * MAP_COLUMN_SQUARES + (size_t)y] == mark &&
+                 (from == -1 || *(const short *)(squareRecordAt(x, y) + SQUARE_TERRAIN_TYPE) == from);
+    return n;
+}
+#endif
+
 static int lGenMarkRiver(lua_State *L) {
     int x1, y1, x2, y2, mark, mode;
     if (!genSquare(L, "coe5.gen.markRiver", 1, &x1, &y1) || !genSquare(L, "coe5.gen.markRiver", 3, &x2, &y2) ||
         !genMark(L, "coe5.gen.markRiver", 5, &mark) || !genInt(L, "coe5.gen.markRiver", 6, "mode", 0, 2, &mode))
         return 0;
+#ifdef __APPLE__
+    GAME_FN(void (*)(int, int, int, int, int, int), RVA_MARK_RIVER)(x1, y1, x2, y2, mark, mode);
+    int result = 1;
+#else
     int result = GAME_FN(int (*)(int, int, int, int, int, int), RVA_MARK_RIVER)(x1, y1, x2, y2, mark, mode);
+#endif
     clearMarksOutsidePlane();
     lua_pushinteger(L, result);
     return 1;
@@ -248,7 +277,14 @@ static int lGenMarksToTerrain(lua_State *L) {
     if (!genMark(L, "coe5.gen.marksToTerrain", 1, &mark) || !genCode(L, "coe5.gen.marksToTerrain", 2, &from) ||
         !genTerrain(L, "coe5.gen.marksToTerrain", 3, &to) || !genBuilding(L, "coe5.gen.marksToTerrain"))
         return 0;
-    lua_pushinteger(L, GAME_FN(int (*)(int, int, int), RVA_GEN_MARKS_TO_TERRAIN)(mark, from, to));
+    noteGroundUnderBuilt();
+#ifdef __APPLE__
+    int changed = countMarkedTerrain(mark, from);
+    GAME_FN(void (*)(int, int, int), RVA_GEN_MARKS_TO_TERRAIN)(mark, from, to);
+#else
+    int changed = GAME_FN(int (*)(int, int, int), RVA_GEN_MARKS_TO_TERRAIN)(mark, from, to);
+#endif
+    lua_pushinteger(L, changed);
     return 1;
 }
 
@@ -260,6 +296,7 @@ static int lGenMarksToTerrainChance(lua_State *L) {
     SquareRect a = planeBuild.area;
     const short *marks = markLayer();
     int changed = 0;
+    noteGroundUnderBuilt();
     for (int x = a.x; x < a.x + a.w; x++)
         for (int y = a.y; y < a.y + a.h; y++)
             if (marks[(size_t)x * MAP_COLUMN_SQUARES + (size_t)y] == mark && GAME_FN(int (*)(int), RVA_RANDOM)(100) < percent) {
@@ -309,11 +346,11 @@ static int lGenFindCaveSpot(lua_State *L) {
     int need, x = -1, y = -1;
     if (!genInt(L, "coe5.gen.findCaveSpot", 1, "need", 0, 25, &need) || !genBuilding(L, "coe5.gen.findCaveSpot")) return 0;
 #ifdef __APPLE__
-    int found = GAME_FN(int (*)(int, int, int *, int *), RVA_GEN_FIND_CAVE_SPOT)(planeBuild.index, need, &x, &y);
+    GAME_FN(void (*)(int, int, int *, int *), RVA_GEN_FIND_CAVE_SPOT)(planeBuild.index, need, &x, &y);
 #else
-    int found = GAME_FN(int (*)(int, int, int, int *, int *), RVA_GEN_FIND_CAVE_SPOT)(planeBuild.index, 0, need, &x, &y);
+    GAME_FN(int (*)(int, int, int, int *, int *), RVA_GEN_FIND_CAVE_SPOT)(planeBuild.index, 0, need, &x, &y);
 #endif
-    if (!found || !insidePlaneBuilt(x, y)) return 0;
+    if (x < 0 || y < 0 || !insidePlaneBuilt(x, y)) return 0;
     lua_pushinteger(L, x);
     lua_pushinteger(L, y);
     return 2;
@@ -347,12 +384,14 @@ static int lGenSetGround(lua_State *L) {
 
 static int lGenFloodPlane(lua_State *L) {
     if (!genBuilding(L, "coe5.gen.floodPlane")) return 0;
+    noteGroundUnderBuilt();
     lua_pushinteger(L, GAME_FN(int (*)(int), RVA_GEN_FLOOD_PLANE)(planeBuild.index));
     return 1;
 }
 
 static int lGenUpdateMoistWalls(lua_State *L) {
     if (!genBuilding(L, "coe5.gen.updateMoistWalls")) return 0;
+    noteGroundUnderBuilt();
     GAME_FN(void (*)(int), RVA_GEN_UPDATE_MOIST_WALLS)(planeBuild.index);
     return 0;
 }
@@ -360,11 +399,14 @@ static int lGenUpdateMoistWalls(lua_State *L) {
 // @platform-split plane_diagonal_fix: Windows passes the plane; Mac's copy reads Agartha's record (plane 3), which holds the plane's rectangle for the call
 static int lGenFixDiagonals(lua_State *L) {
     if (!genBuilding(L, "coe5.gen.fixDiagonals")) return 0;
+    noteGroundUnderBuilt();
 #ifdef __APPLE__
     int saved[4] = {planeField(3, PLANE_X), planeField(3, PLANE_Y), planeField(3, PLANE_W), planeField(3, PLANE_H)};
     setPlaneField(3, PLANE_X, planeBuild.area.x), setPlaneField(3, PLANE_Y, planeBuild.area.y);
     setPlaneField(3, PLANE_W, planeBuild.area.w), setPlaneField(3, PLANE_H, planeBuild.area.h);
-    int result = GAME_FN(int (*)(void), RVA_GEN_DIAGONAL_FIX)();
+    int before = countBuiltTerrain(TERRAIN_ROCK_GROUND, 0);
+    GAME_FN(void (*)(void), RVA_GEN_DIAGONAL_FIX)();
+    int result = before - countBuiltTerrain(TERRAIN_ROCK_GROUND, 0);
     setPlaneField(3, PLANE_X, saved[0]), setPlaneField(3, PLANE_Y, saved[1]);
     setPlaneField(3, PLANE_W, saved[2]), setPlaneField(3, PLANE_H, saved[3]);
 #else
@@ -374,31 +416,61 @@ static int lGenFixDiagonals(lua_State *L) {
     return 1;
 }
 
+// @platform-split plane_spread_terrain: Windows calls the game's; Mac's takes only the square, always 3 tries onto cavern Rock Ground with no result, so Mac runs this copy
+static int spreadTerrainAround(int x, int y, int tries, int onto) {
+#ifdef __APPLE__
+    int (*roll)(int) = GAME_FN(int (*)(int), RVA_RANDOM);
+    int terrain = *(const short *)(squareRecordAt(x, y) + SQUARE_TERRAIN_TYPE), changed = 0;
+    for (int i = 0; i < tries; i++) {
+        int tx = x + roll(3) - 1;
+        int ty = y + roll(3) - 1;
+        if (tx < 0 || ty < 0 || tx >= G32(RVA_MAP_W) || ty >= G32(RVA_MAP_H)) continue;
+        short *there = (short *)(squareRecordAt(tx, ty) + SQUARE_TERRAIN_TYPE);
+        if (*there != onto) continue;
+        if (terrain >= 0 && terrain <= G32(RVA_LAST_TERRAIN)) *there = (short)terrain;
+        changed++;
+    }
+    return changed;
+#else
+    return GAME_FN(int (*)(int, int, int, int), RVA_GEN_SPREAD_TERRAIN)(x, y, tries, onto);
+#endif
+}
+
 static int lGenSpreadTerrain(lua_State *L) {
     int x, y, tries, onto;
     if (!genSquare(L, "coe5.gen.spreadTerrain", 1, &x, &y) || !genInt(L, "coe5.gen.spreadTerrain", 3, "tries", 0, 1000, &tries) ||
-        !genCode(L, "coe5.gen.spreadTerrain", 4, &onto))
+        !genInt(L, "coe5.gen.spreadTerrain", 4, "onto", 0, G32(RVA_LAST_TERRAIN), &onto))
         return 0;
     SquareGuard g;
+    noteGroundUnderBuilt();
     guardSquares(&g, x - 1, y - 1, x + 2, y + 2);
-    int changed = GAME_FN(int (*)(int, int, int, int), RVA_GEN_SPREAD_TERRAIN)(x, y, tries, onto);
+    int changed = spreadTerrainAround(x, y, tries, onto);
     unguardSquares(&g);
     lua_pushinteger(L, changed);
     return 1;
 }
 
+// @platform-split spec_blob: the Mac function has no unused argument, so hotOnly is its ninth.
 static int lGenSpecBlob(lua_State *L) {
-    int x, y, wx, wy, n, t1, t2, a = 0, b = 0, c = 0;
+    int x, y, eastWestChance, northSouthChance, squares, terrain1, terrain2, squareFlags = 0, unused = 0, hotOnly = 0;
     const char *call = "coe5.gen.specBlob";
-    if (!genSquare(L, call, 1, &x, &y) || !genInt(L, call, 3, "wx", 0, 100000, &wx) || !genInt(L, call, 4, "wy", 0, 100000, &wy) ||
-        !genInt(L, call, 5, "n", 1, genPlaneSquares(), &n) || !genTerrain(L, call, 6, &t1) || !genTerrain(L, call, 7, &t2) ||
-        (!lua_isnoneornil(L, 8) && !genInt(L, call, 8, "a", INT_MIN, INT_MAX, &a)) ||
-        (!lua_isnoneornil(L, 9) && !genInt(L, call, 9, "b", INT_MIN, INT_MAX, &b)) ||
-        (!lua_isnoneornil(L, 10) && !genInt(L, call, 10, "c", INT_MIN, INT_MAX, &c)))
+    if (!genSquare(L, call, 1, &x, &y) || !genInt(L, call, 3, "eastWestChance", 0, 100000, &eastWestChance) ||
+        !genInt(L, call, 4, "northSouthChance", 0, 100000, &northSouthChance) || !genInt(L, call, 5, "squares", 1, genPlaneSquares(), &squares) ||
+        !genTerrain(L, call, 6, &terrain1) || !genTerrain(L, call, 7, &terrain2) ||
+        (!lua_isnoneornil(L, 8) && !genInt(L, call, 8, "squareFlags", INT_MIN, INT_MAX, &squareFlags)) ||
+        (!lua_isnoneornil(L, 9) && !genInt(L, call, 9, "unused", INT_MIN, INT_MAX, &unused)) ||
+        (!lua_isnoneornil(L, 10) && !genInt(L, call, 10, "hotOnly", INT_MIN, INT_MAX, &hotOnly)))
         return 0;
     SquareGuard g;
-    guardSquares(&g, x - n, y - n, x + n + 1, y + n + 1);
-    GAME_FN(void (*)(int, int, int, int, int, int, int, int, int, int), RVA_MAPGEN_SPEC_BLOB)(x, y, wx, wy, n, t1, t2, a, b, c);
+    noteGroundUnderBuilt();
+    guardSquares(&g, x - squares, y - squares, x + squares + 1, y + squares + 1);
+#ifdef __APPLE__
+    GAME_FN(void (*)(int, int, int, int, int, int, int, int, int), RVA_MAPGEN_SPEC_BLOB)
+    (x, y, eastWestChance, northSouthChance, squares, terrain1, terrain2, squareFlags, hotOnly);
+#else
+    GAME_FN(void (*)(int, int, int, int, int, int, int, int, int, int), RVA_MAPGEN_SPEC_BLOB)
+    (x, y, eastWestChance, northSouthChance, squares, terrain1, terrain2, squareFlags, unused, hotOnly);
+#endif
     unguardSquares(&g);
     return 0;
 }
@@ -409,6 +481,7 @@ static int lGenDrawRiver(lua_State *L) {
     if (!genSquare(L, "coe5.gen.drawRiver", 1, &x, &y) || !genSquare(L, "coe5.gen.drawRiver", 3, &tx, &ty)) return 0;
     SquareRect a = planeBuild.area;
     SquareGuard g;
+    noteGroundUnderBuilt();
     guardSquares(&g, a.x - RIVER_REACH, a.y - RIVER_REACH, a.x + a.w + RIVER_REACH, a.y + a.h + RIVER_REACH);
     GAME_FN(void (*)(int, int, int, int), RVA_MAPGEN_DRAW_RIVER)(x, y, tx, ty);
     unguardSquares(&g);
@@ -420,6 +493,7 @@ static int lGenDecorateSquare(lua_State *L) {
     int x, y;
     if (!genSquare(L, "coe5.gen.decorateSquare", 1, &x, &y)) return 0;
     SquareGuard g;
+    noteGroundUnderBuilt();
     guardSquares(&g, x - DECORATE_REACH, y - DECORATE_REACH, x + DECORATE_REACH + 1, y + DECORATE_REACH + 1);
     GAME_FN(void (*)(int, int), RVA_DECORATE_SQUARE)(x, y);
     unguardSquares(&g);
@@ -459,15 +533,22 @@ static int lGenRandomMarkedSquare(lua_State *L) {
 
 #define TERRAIN_BLOB_STEPS 25
 static int lGenTerrainBlob(lua_State *L) {
-    int terrain, x, y, n, onto, maxDist;
+    int terrain, x, y, walks, onto, maxDist;
     const char *call = "coe5.gen.terrainBlob";
-    if (!genTerrain(L, call, 1, &terrain) || !genSquare(L, call, 2, &x, &y) || !genInt(L, call, 4, "n", 1, genPlaneSquares(), &n) ||
-        !genInt(L, call, 5, "onto", -1, G32(RVA_LAST_TERRAIN), &onto) || !genInt(L, call, 6, "max_dist", 0, MAP_COLUMNS_MAX, &maxDist))
+    if (!genTerrain(L, call, 1, &terrain) || !genSquare(L, call, 2, &x, &y) || !genInt(L, call, 4, "walks", 1, genPlaneSquares(), &walks) ||
+        !genInt(L, call, 5, "onto", -1, G32(RVA_LAST_TERRAIN), &onto) || !genInt(L, call, 6, "maxDistance", 0, MAP_COLUMNS_MAX, &maxDist))
         return 0;
     int reach = (maxDist < TERRAIN_BLOB_STEPS ? maxDist : TERRAIN_BLOB_STEPS) + 1;
     SquareGuard g;
+    noteGroundUnderBuilt();
     guardSquares(&g, x - reach, y - reach, x + reach + 1, y + reach + 1);
-    int laid = GAME_FN(int (*)(int, int, int, int, int, int), RVA_GEN_TERRAIN_BLOB)(terrain, x, y, n, onto, maxDist);
+#ifdef __APPLE__
+    int before = countBuiltTerrain(terrain, TERRAIN_BLOB_STEPS + 1);
+    GAME_FN(void (*)(int, int, int, int, int, int), RVA_GEN_TERRAIN_BLOB)(terrain, x, y, walks, onto, maxDist);
+    int laid = countBuiltTerrain(terrain, TERRAIN_BLOB_STEPS + 1) - before;
+#else
+    int laid = GAME_FN(int (*)(int, int, int, int, int, int), RVA_GEN_TERRAIN_BLOB)(terrain, x, y, walks, onto, maxDist);
+#endif
     unguardSquares(&g);
     lua_pushinteger(L, laid);
     return 1;
@@ -562,7 +643,7 @@ static int genPortal(lua_State *L, const char *call, int pick) {
         refuseLuaCall(genMod(L), call, "no_plane", "x=%lld y=%lld", (long long)x2, (long long)y2);
         return 0;
     }
-    if (!pick && !genInt(L, call, 6, "n", 1, SHRT_MAX, &n)) return 0;
+    if (!pick && !genInt(L, call, 6, "portal", 1, SHRT_MAX, &n)) return 0;
     if (pick) n = newPortalNumber();
     setPortalPair(x1, y1, (int)x2, (int)y2, twoway, n);
     lua_pushinteger(L, n);
@@ -1262,7 +1343,7 @@ static void celestialRiderSquare(const PopulateTools *t, int *rx, int *ry) {
             if (x >= planeField(k, PLANE_X) && x < planeField(k, PLANE_X) + planeField(k, PLANE_W) && y >= planeField(k, PLANE_Y) &&
                 y < planeField(k, PLANE_Y) + planeField(k, PLANE_H))
                 first = k;
-        if (first == 1 && terrain == 0x149) {
+        if (first == 1 && terrain == 0x149 && tries < 100000) {
             *rx = x, *ry = y;
             return;
         }

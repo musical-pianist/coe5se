@@ -1,7 +1,6 @@
 #pragma once
 
 // ---- Units: coe5.spawnUnit, coe5.spawnCommander, coe5.monsterVariant ----------------------------
-#define SPAWN_SIGHT_RADIUS 3
 
 static int isUsedMonster(lua_Integer monster) {
     return monster >= 0 && monster <= G32(RVA_MONSTER_COUNT) && monsterRecord((int)monster) && monsterRecord((int)monster)[0];
@@ -142,7 +141,9 @@ static int lRenameCommander(lua_State *L) {
     char buffer[COMMANDER_NAME_SIZE];
     memcpy(buffer, name, sizeof buffer);
     buffer[sizeof buffer - 1] = 0;
+    int before = markScriptScreen("coe5.renameCommander");
     int ok = GAME_FN(int (*)(const char *, char *, int, int), RVA_TEXT_ENTRY_BOX)(RENAME_COMMANDER_TITLE, buffer, COMMANDER_NAME_SIZE, 1);
+    gameDrawingFight = before;
     if (ok <= 0) {
         writeLog("lua_commander_rename_cancelled", "mod=%s commander=%lld", runningLuaMod(), (long long)commander);
         lua_pushnil(L);

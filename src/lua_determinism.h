@@ -8,10 +8,13 @@ static void startLuaBattle(int seed, int x, int y) {
     luaBattleSerial++;
     if (!luaBattleSerial) luaBattleSerial = 1;
     luaBattleSeed = seed, luaBattleX = x, luaBattleY = y;
+    luaDrawingFrom = 0;
+    gameDrawingFight = 0;
 }
 
 static int luaBattleCodeNow(void) {
-    return luaBattleSerial && *(const unsigned char *)GAME_PTR(RVA_IN_BATTLE) && luaRunningSite != SITE_COUNT && !isPersonalSite(luaRunningSite);
+    return luaBattleSerial && *(const unsigned char *)GAME_PTR(RVA_IN_BATTLE) && luaRunningSite != SITE_COUNT && !isPersonalSite(luaRunningSite) &&
+           !luaDrawingNow() && !gameDrawingFight;
 }
 
 // ---- Loading in a LAN game ----------------------------------------------------------------------

@@ -201,6 +201,7 @@ static int readWrapLine(const char *text, int textLength, int at, int keepLeadin
 }
 
 static int measureWrapPrefix(char *line, int bytes, WrapMeasure measure, void *context) {
+    if (!textDraws(line, (size_t)bytes)) return 0;
     char kept = line[bytes];
     line[bytes] = '\0';
     int width = measure(context, line);
@@ -269,6 +270,7 @@ static int wrapTextLines(const char *text, float width, WrapMeasure measure, voi
             endsText = atPoint && ended == WRAP_ENDS_TEXT && total == 1;
         }
         char *out = lines + (size_t)count * (size_t)lineSize;
+        if (!textDraws(line, (size_t)lineBytes)) lineBytes = 0;
         memcpy(out, line, (size_t)lineBytes);
         out[lineBytes] = '\0';
         widths[count++] = (float)lineWidth;

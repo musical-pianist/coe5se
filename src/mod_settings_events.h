@@ -12,16 +12,24 @@ static int settingValueNow(const ModSetting *s) {
     if (s->under && settingValueNow(s->under) == 0) return 0;
     NetRole role = netRoleNow();
     if (role == NET_ROLE_SINGLE || role == NET_ROLE_HOST) return s->value;
-    if (role == NET_ROLE_OFFICIAL) return s->defaultValue;
+    if (role == NET_ROLE_OFFICIAL) return settingDeclaredDefault(s);
     if (!strcmp(s->mod, COE5SE_MOD) || modClassNow(s->mod) == LUA_CLASS_PERSONAL) return s->value;
     return hostSettingValueOf(s);
 }
 
 static void noteModEventLine(const char *line, int level, const char *mod, const char *file);
+static void noteEventVariableLine(const char *line, int level, const char *modFile);
 static const char *alterEventCommandLine(const char *line, int level, const char *mod, char **altered);
 static void runAlteredEventLine(const char *line, int level, const char *mod);
+static int consoleEventLineRefused(const char *line);
+static void consoleEventLineAfter(void);
+static int consoleEventStopped(void);
+static void runEventLineParts(const char *line, int level);
 static void readEventLine(const char *line, int level, const char *mod, const char *file, const char *base);
+static void eventStringsBeforeLine(const char *line, int level);
+static int eventStringsLine(const char *line, int level, const char *mod, const char *file, const char *base);
 static void eventLineHook(const char *line, int level) {
+    eventStringsBeforeLine(line, level);
     const char *file = (const char *)(gameBase + RVA_EVENT_FILE), *slash = strrchr(file, '/'), *back = strrchr(file, '\\');
     if (back > slash) slash = back;
     const char *base = slash ? slash + 1 : file;
@@ -32,9 +40,12 @@ static void eventLineHook(const char *line, int level) {
     else if (len > side && !_stricmp(base + len - side, SIDECAR_SUFFIX)) snprintf(mod, sizeof mod, "%.*s", (int)(len - side), base);
     noteModLine(mod, level);
     noteModEventLine(line, level, mod, file);
+    noteEventVariableLine(line, level, mod);
     char *altered = NULL;
     line = alterEventCommandLine(line, level, mod, &altered);
-    if (line) readEventLine(line, level, mod, file, base);
+    ReadLine outer = beginReadLine(line ? line : "", mod, level);
+    if (line && !eventStringsLine(line, level, mod, file, base)) readEventLine(line, level, mod, file, base);
+    endReadLine(outer);
     free(altered);
 }
 
@@ -46,15 +57,20 @@ static void readEventLine(const char *line, int level, const char *mod, const ch
     if (!line) return;
     if (eventLogicLine(line, level)) return;
     if (featureOn(FEATURE_CUSTOM_AFFLICTIONS) && afflictionEventLine(line, level, mod[0] ? mod : "-")) return;
-    if (corpseEventLine(line, level)) return;
+    if (featureOn(FEATURE_TAUGHT_PATHS) && taughtPathEventLine(line, level, mod[0] ? mod : "-")) return;
+    if (corpseEventLine(line, level, mod)) return;
+    if (portalEventLine(line, level, mod)) return;
+    if (consoleEventLineRefused(line)) return;
     previewRestartDiceEvent(line, level);
     if (!isSettingLine(line)) {
         previewEventLineBefore(level);
         int stateBefore = G32(RVA_EVENT_STATE);
+        checkEventOptionsLine(line, level, mod);
         eventFindersLineBegin();
         runAlteredEventLine(line, level, mod);
         eventFindersLineEnd();
         if (level == 3) previewNoteEventLine(mod, base, line, stateBefore);
+        consoleEventLineAfter();
         eventLogicAfterLine(line, level);
         return;
     }
@@ -95,15 +111,6 @@ static void readEventLine(const char *line, int level, const char *mod, const ch
     int value = settingValueNow(s);
     int holds = hasIndex ? value == wanted : value != 0;
     if (holds != (sign > 0)) G32(RVA_EVENT_STATE) = -1;
-}
-
-static void declinedEventLineHook(const char *line, int level) {
-    if (isSettingLine(line)) refuseC5mLine(line[0] == '+' ? "+setting" : "-setting", "-", "plugins_declined", "text=%.60s", line);
-    else if (isEventLogicWord(line)) refuseC5mLine("or", "-", "plugins_declined", "text=%.60s", line);
-    else if (declinedPlaneEventLine(line)) refuseC5mLine("plane", "-", "plugins_declined", "text=%.60s", line);
-    else if (declinedFactionNameLine(line, strcspn(line, " \t"))) refuseC5mLine("faction", "-", "plugins_declined", "text=%.60s", line);
-    else if (isNamedAfflictionEventLine(line)) refuseC5mLine("makeaff", "-", "plugins_declined", "text=%.60s", line);
-    else nextEventLine(line, level);
 }
 
 static void modSettingsInit(void) {

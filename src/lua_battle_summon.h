@@ -89,7 +89,7 @@ static void battleSummonFightEnd(const CallInfo *call) {
 static void installBattleSummon(void) {
     if (battleSummonState) return;
     int fights = apiObserve(SITE_DO_ALL_FIGHTS, battleSummonFightsBegin, battleSummonFightsEnd);
-    int fight = apiObserve(SITE_FIGHT_THE_FIGHT, battleSummonFightBegin, battleSummonFightEnd);
+    int fight = apiObserve(SITE_BATTLE_RESOLVE, battleSummonFightBegin, battleSummonFightEnd);
     battleSummonState = fights && fight ? 1 : -1;
     writeInstallLogFields("battle_summon_installed", fights + fight, 2, "fights=%d fight=%d", fights, fight);
 }

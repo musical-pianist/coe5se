@@ -502,7 +502,7 @@ static int installPreviewWorldHooks(void) {
     moduleFileName((void *)previewNewWorld, owner, sizeof owner);
     const WrapPlace outermost = {.priority = WRAP_PRIORITY_DEFAULT, .layer = WRAP_LAYER_OUTERMOST};
     int ok = insertWrap(SITE_PLAY_GAME_NEW_WORLD, (void *)previewNewWorld, (void **)&nextPreviewNewWorld, outermost, owner, NULL);
-    ok &= insertWrap(SITE_NEW_WORLD_MAP_SCREEN, (void *)previewMapScreen, (void **)&nextPreviewMapScreen, outermost, owner, NULL);
+    ok &= insertWrap(SITE_MAP_SETTINGS_SCREEN, (void *)previewMapScreen, (void **)&nextPreviewMapScreen, outermost, owner, NULL);
     ok &= insertWrap(SITE_MAP_SETTINGS_WAIT, (void *)previewMapSettingsWait, (void **)&nextPreviewMapSettingsWait, outermost, owner, NULL);
     ok &= insertWrap(SITE_NEW_WORLD_CREATING_WORLD, (void *)previewCreatingWorld, (void **)&nextPreviewCreatingWorld, outermost, owner, NULL);
     ok &= insertWrap(SITE_MAP_SCREEN_WAIT, (void *)previewMapWait, (void **)&nextPreviewMapWait, outermost, owner, NULL);
@@ -513,7 +513,7 @@ static int installPreviewWorldHooks(void) {
     ok &= apiObserve(SITE_HUMAN_TURN, previewHumanTurn, NULL);
     ok &= apiObserve(SITE_NEW_UNIT, NULL, previewNoteNewUnit);
     ok &= apiObserve(SITE_AFTER_GAME_TURN, previewDiceMonth, previewFirstMonthDone);
-    ok &= apiObserve(SITE_CREATE_RANDOM_MAP, previewDiceBuildElysium, NULL);
+    ok &= apiObserve(SITE_GEN_RANDOM_MAP, previewDiceBuildElysium, NULL);
     ok &= apiObserve(SITE_CREATE_CELESTIAL_PLANE, previewDiceBuildCelestial, NULL);
     ok &= apiObserve(SITE_CREATE_SKY_PLANE, previewDiceBuildSky, NULL);
     ok &= apiObserve(SITE_CREATE_AGARTHA_PLANE, previewDiceBuildAgartha, NULL);

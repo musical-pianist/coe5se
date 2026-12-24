@@ -402,6 +402,17 @@ static void wildspawnLine(const char *args, int mod, int level) { readForestLine
 static void hotconvertLine(const char *args, int mod, int level) { readForestLine(FOREST_HOTCONVERT, args, mod, level); }
 static void fullforestLine(const char *args, int mod, int level) { readForestLine(FOREST_FULLFOREST, args, mod, level); }
 
+static void clearTerrainForestWords(int terrain) {
+    if (terrain < 0) return;
+    int kept = 0;
+    for (int i = 0; i < forestWordCount; i++)
+        if (forestWords[i].terrain != terrain || forestWords[i].from != FOREST_FROM_WORDS) forestWords[kept++] = forestWords[i];
+    if (kept == forestWordCount) return;
+    writeLog("forest_words_cleared", "terrain=%d words=%d", terrain, forestWordCount - kept);
+    forestWordCount = kept;
+    rebuildForestWords();
+}
+
 // ---- The passes ----------------------------------------------------------------------------------
 static void forestWordsBeforePass(int level) {
     if (level != 2) return;

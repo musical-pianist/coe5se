@@ -7,15 +7,8 @@ _Static_assert(sizeof COE5SE_VERSION >= 4, "a VERS payload is 16 bytes or more, 
 
 // ---- Writing ------------------------------------------------------------------------------------
 static u64 hashWholeFile(const char *path) {
-    static unsigned char bytes[MOD_SCRIPT_READ_SIZE];
-    FILE *f = fopen(path, "rb");
-    if (!f) return 0;
     u64 hash = CONTENT_HASH_START;
-    for (size_t got; (got = fread(bytes, 1, sizeof bytes, f)) > 0;)
-        for (size_t i = 0; i < got; i++) hash = (hash ^ bytes[i]) * CONTENT_HASH_PRIME;
-    int ok = !ferror(f);
-    fclose(f);
-    return ok ? hash : 0;
+    return hashFileBytes(path, &hash) ? hash : 0;
 }
 
 static u64 readOwnBinaryHash(void) {

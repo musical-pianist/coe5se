@@ -44,6 +44,10 @@ static int setMinRange(int weapon, int squares) {
     return 1;
 }
 
+static void clearMinRange(int weapon) {
+    if (weapon >= 0 && weapon < minRanges.size) minRanges.squares[weapon] = 0;
+}
+
 static void minrangeLine(const char *args, int mod, int level) {
     if (level != 2) return;
     const char *p = args;
@@ -95,6 +99,7 @@ static int minRangePick(int unit, int trgrank, int range, int aoe, unsigned long
     int outer = minRangeActive, minimum = unit >= 0 && unit == minRangeAim.unit ? minRangeOf(minRangeAim.weapon) : 0;
     minRangeActive = minimum > 1 ? minimum : 0;
     int target = minRangeGameRandomTarget(unit, trgrank, range, aoe, mode, flags);
+    targetSearchFound = target;
     if (minRangeActive)
         writeLog("min_range_pick", "unit=%d weapon=%d minimum=%d range=%d target=%d distance=%d", unit, minRangeAim.weapon, minimum, range,
                  target, target >= 0 ? minRangeGameDistance(unit, target, NULL) : -1);

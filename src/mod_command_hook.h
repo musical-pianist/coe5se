@@ -29,6 +29,22 @@ static int isGameWord(const char *word) {
     return 0;
 }
 
+// ---- end, a block's last line ---------------------------------------------------------------------
+#define END_WORD "end"
+
+static int isEndLine(const char *line, size_t len) { return len == sizeof END_WORD - 1 && !strncmp(line, END_WORD, len); }
+
+// ---- match, which record a select means -----------------------------------------------------------
+#define MATCH_MOD_WORD "matchmod"
+
+static const char *matchPlaceProblem(int lines, int matched) { return matched ? "second_match" : lines ? "match_not_first" : NULL; }
+
+static int finishSpellBlockAtEnd(int mod, int level);
+
+static void endLine(int mod, int level) {
+    if (finishSpellBlockAtEnd(mod, level)) return;
+}
+
 static void noteMonsterMade(int mod);
 static int modCommandMod = -1, modCommandLevel = -1;
 static void runModCommandLineBody(const char *line, int mod, int level) {
@@ -36,24 +52,37 @@ static void runModCommandLineBody(const char *line, int mod, int level) {
     modCommandLevel = level;
     if (mod >= 0 && mod <= G32(RVA_MOD_LAST_INDEX)) noteModLine(modName(mod), level);
     size_t len = strcspn(line, " \t");
+    secondLineHook(line, len, mod, level);
+    if (featureOn(FEATURE_START_VARIANTS)) variantunitLineHook(line, len, level);
     if (featureOn(FEATURE_RITUAL_EXPANSION) && refusedRitualLine(line, len, mod, level)) return;
     if (featureOn(FEATURE_TABLE_MOVES) && refusedTableLine(line, len, mod, level)) return;
+    if (featureOn(FEATURE_CORPSE_KINDS) && corpseBlockLineHook(line, len, mod, level)) return;
     if (featureOn(FEATURE_SPELL_WORDS) && spellLineHook(line, len, mod, level)) return;
     if (featureOn(FEATURE_MONSTER_FLAGS) && itemSpellPathLine(line, len, mod, level)) return;
+    if (featureOn(FEATURE_TAUGHT_PATHS) && taughtPathItemLine(line, len, mod, level)) return;
+    if (featureOn(FEATURE_TAUGHT_PATHS)) line = taughtPathRitualLine(line, len, mod, level);
+    if (!line) return;
+    len = strcspn(line, " \t");
     if (featureOn(FEATURE_SPELL_PATH_WORDS)) line = spellPathLineHook(line, len, mod, level);
     if (!line) return;
     line = offsetNameLineHook(line, len, mod, level);
     if (!line) return;
     if (featureOn(FEATURE_GROWTH)) line = growthLineHook(line, len, mod, level);
     if (!line) return;
+    if (featureOn(FEATURE_SPLIT_NAMES)) line = splitLineHook(line, len, mod, level);
+    if (!line) return;
     if (featureOn(FEATURE_NAME_LISTS)) line = nameListLineHook(line, len, mod, level);
+    if (!line) return;
+    if (featureOn(FEATURE_WEAPON_TRAITS)) line = customLookLineHook(line, len, mod, level);
     if (!line) return;
     line = classNameLineHook(line, len, mod, level);
     len = strcspn(line, " \t");
     if (featureOn(FEATURE_PLANE_WORDS)) line = planeWordLineHook(line, len, mod, level);
     if (!line) return;
     len = strcspn(line, " \t");
+    if (featureOn(FEATURE_PLANE_WORDS) && homePlaneNameLineHook(line, len, mod, level)) return;
     if (featureOn(FEATURE_FACTION_WORDS)) line = factionWordLineHook(line, len, mod, level);
+    if (!line) return;
     if (featureOn(FEATURE_FACTION_WORDS)) line = factionNameLineHook(line, len, mod, level);
     if (!line) return;
     len = strcspn(line, " \t");
@@ -61,16 +90,17 @@ static void runModCommandLineBody(const char *line, int mod, int level) {
     if (!line) return;
     if (featureOn(FEATURE_TERRAIN_LOOKS)) line = spritePackLineHook(line, len, mod, level);
     if (!line) return;
-    if (!line) return;
     if (featureOn(FEATURE_BATTLE_MAPS)) line = battleMapLineHook(line, len, mod, level);
     if (!line) return;
     if (featureOn(FEATURE_CORPSE_KINDS)) line = corpseWordLineHook(line, len, mod, level);
     if (!line) return;
     if (featureOn(FEATURE_CORPSE_KINDS)) line = killWordLineHook(line, len, mod, level);
     if (!line) return;
-    if (featureOn(FEATURE_CUSTOM_AFFLICTIONS)) line = afflictionWordLineHook(line, len, mod, level);
-    if (!line) return;
+    len = strcspn(line, " \t");
     if (featureOn(FEATURE_BLESS_POOLS)) line = blessPoolLineHook(line, len, mod, level);
+    if (!line) return;
+    if (featureOn(FEATURE_ENCHANT_WORDS) && enchantNameLineHook(line, strcspn(line, " \t"), mod, level)) return;
+    if (featureOn(FEATURE_CUSTOM_AFFLICTIONS)) line = afflictionWordLineHook(line, len, mod, level);
     if (!line) return;
     len = strcspn(line, " \t");
     if (featureOn(FEATURE_MOD_SETTINGS) && settingLineHook(line, len, mod, level)) return;
@@ -82,10 +112,18 @@ static void runModCommandLineBody(const char *line, int mod, int level) {
     if (featureOn(FEATURE_BATTLE_TOKENS)) battleTokenLineHook(line, len, level);
     if (featureOn(FEATURE_NO_EXPLODE)) noExplodeLineHook(line, len, mod, level);
     clearspecLineHook(line, level);
+    clearritspecLineHook(line, level);
     if (terrainRecruitLineHook(line, len, mod, level)) return;
     if (recFlagLineHook(line, len, mod, level)) return;
+    if (terrainRecLineHook(line, len, mod, level)) return;
+    if (mixedRecruitLineHook(line, len, mod, level)) return;
     recBonusLineHook(line, len, mod, level);
     if (featureOn(FEATURE_AI_CLASS)) aiClassLineHook(line, len, mod, level);
+    if (featureOn(FEATURE_START_VARIANTS)) classVariantsLineHook(line, len, level);
+    if (isEndLine(line, len)) {
+        endLine(mod, level);
+        return;
+    }
     for (int i = 0; i < modCommandCount; i++) {
         if (strlen(modCommands[i].name) != len || strncmp(modCommands[i].name, line, len)) continue;
         const char *args = line + len;
@@ -110,8 +148,11 @@ static void runModCommandLineBody(const char *line, int mod, int level) {
             return;
         }
     }
+    if (featureOn(FEATURE_MOD_PICTURES)) line = modPictureLineHook(line, len, mod, level);
+    if (!line) return;
     int copySource = copystatsCarrySource(line, level);
     int copyItemSource = copystatsItemCarrySource(line, level), copyRitualSource = copyritualCarrySource(line, level);
+    if (featureOn(FEATURE_MONSTER_STEPS)) monsterStepLine(line, len, mod, level);
     nextModCommand(line, mod, level);
     if (copySource >= 0) carryCopiedMonsterWords(copySource, mod);
     if (copyItemSource >= 0) carryCopiedItemWords(copyItemSource, mod);
@@ -121,7 +162,9 @@ static void runModCommandLineBody(const char *line, int mod, int level) {
 
 static const char *alterContentCommandLine(const char *line, int mod, int level, char **altered);
 static void alterCommandAfterLine(const char *line, int mod, int level);
+static void noteRitualVariableLine(const char *line, int mod, int level);
 static void runModCommandLine(const char *line, int mod, int level) {
+    noteRitualVariableLine(line, mod, level);
     char *altered = NULL;
     line = alterContentCommandLine(line, mod, level, &altered);
     if (line) {
@@ -134,29 +177,25 @@ static void runModCommandLine(const char *line, int mod, int level) {
 }
 
 // @platform-split preview_world: Windows only for now; on Mac coe5.setPreviewLineEdits doesn't exist, so nothing is ever armed
-static void modCommandHook(const char *line, int mod, int level) {
-    if (!previewEditsArmed(level)) {
-        runModCommandLine(line, mod, level);
-        return;
-    }
+static void runModCommandLineEdited(const char *line, int mod, int level) {
     int off = 0, adds[PREVIEW_EDIT_ADDS_MAX], addCount = 0;
     const char *runs = previewEditAtPass(line, mod, &off, adds, &addCount);
     if (!off) runModCommandLine(runs, mod, level);
     for (int i = 0; i < addCount; i++) previewRunAddedLine(adds[i], mod, level);
 }
 
-static void declinedModCommandHook(const char *line, int mod, int level) {
-    char word[64];
-    size_t len = strcspn(line, " \t");
-    snprintf(word, sizeof word, "%.*s", (int)(len < sizeof word ? len : sizeof word - 1), line);
-    int pathName = declinedSpellPathLine(word, mod, level);
-    int blockLine = declinedSpellLine(word, mod, level) | declinedPlaneLine(line, len, mod, level) | declinedTerrainLooksLine(line, len, mod, level) |
-                    declinedBattleMapLine(line, len, mod, level) | declinedSpritePackLine(line, len, mod, level) | declinedAfflictionLine(line, len, mod, level);
-    if (word[0] && (!isGameWord(word) || pathName || blockLine || declinedOffsetNameLine(line, len, level) || declinedNameListLine(line, len, level) || declinedFlagOffLine(line) || declinedItemWordLine(line, len, mod, level) || declinedTerrainRecruitLine(line, len, mod, level) || declinedBlessPoolLine(line, len) || declinedFactionNameLine(line, len))) {
-        writeLog("mod_command_skipped", "word=%s mod=%d level=%d reason=plugins_declined", word, mod, level);
-        return;
-    }
-    nextModCommand(line, mod, level);
+typedef struct {
+    const char *text, *mod;
+    int level;
+} ReadLine;
+static ReadLine beginReadLine(const char *text, const char *mod, int level);
+static void endReadLine(ReadLine outer);
+
+static void modCommandHook(const char *line, int mod, int level) {
+    ReadLine outer = beginReadLine(line, mod >= 0 && mod <= G32(RVA_MOD_LAST_INDEX) ? modName(mod) : "", level);
+    if (previewEditsArmed(level)) runModCommandLineEdited(line, mod, level);
+    else runModCommandLine(line, mod, level);
+    endReadLine(outer);
 }
 
 static const char *modCommandNameProblem(const char *name) {
@@ -164,6 +203,7 @@ static const char *modCommandNameProblem(const char *name) {
     if (strlen(name) >= sizeof modCommands[0].name || strcspn(name, " \t") != strlen(name)) return "bad_name";
     for (int i = 0; i < modCommandCount; i++)
         if (!strcmp(modCommands[i].name, name)) return "duplicate";
+    if (!strcmp(name, END_WORD)) return "duplicate";
     if (isGameWord(name)) return "game_command";
     if (!nextModCommand) return "site_unavailable";
     return NULL;

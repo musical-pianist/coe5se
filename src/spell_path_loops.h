@@ -30,7 +30,6 @@ static struct {
     int (*unitAbilityTotal)(int unit, int ability, int add, char *out, int outFlag, int *outValue);
     int (*randomSpell)(int path, int level, int flags);
     int (*addKnownSpell)(int unit, int spell);
-    int (*memorizeSpell)(int unit, int spell);
     int (*unmemorizeSpell)(int unit, int spell);
     int (*findSpell)(const char *name);
     int (*random)(int n);
@@ -74,6 +73,10 @@ static struct {
     const char **pathNames;
     int pathCount;
 } pathGame;
+
+static int memorizeSpellThroughSite(int unit, int spell) {
+    return ((int (*)(int, int))siteEntry(SITE_MEMORIZE_SPELL, GAME_PTR(RVA_MEMORIZE_SPELL)))(unit, spell);
+}
 
 static short *unitKnownSpells(int unit) { return (short *)(void *)(pathGame.knownSpells + (size_t)unit * UNIT_SIZE); }
 static short *unitMemorizedSpells(int unit) { return (short *)(void *)(pathGame.memorizedSpells + (size_t)unit * UNIT_SIZE); }
@@ -124,8 +127,10 @@ static void learnStartSpellsPaths(int unit, int from, int to) {
 
 static void learnStartSpellsHook(int unit) {
     noteSpellPathsNetworkGame("learn_start_spells");
+    startSpellsRunning++;
     pathGame.learnStartSpells(unit);
     learnStartSpellsPaths(unit, IN_PLACE_PATH_COUNT, pathGame.pathCount);
+    startSpellsRunning--;
 }
 
 // ---- choose_memorized ----------------------------------------------------------------------------
@@ -134,7 +139,7 @@ static const char *const RAISE_SPELLS[] = {"Army of the Dead", "Dance Macabre", 
 static int memorizeKnownByName(int unit, int path, const char *name, int *count) {
     int spell = pathGame.findSpell(name);
     if (spell < 0 || knownSpellSlot(unit, spell) < 0) return 0;
-    pathGame.memorizeSpell(unit, spell);
+    memorizeSpellThroughSite(unit, spell);
     *count = countMemorizedOfPath(unit, path);
     return 1;
 }
@@ -178,7 +183,7 @@ static int chooseMemorizedPaths(int unit, int from, int to, int result) {
                     if (--pick >= 0) continue;
                     int level = spellField(spell, PATH_SPELL_LEVEL_AT);
                     if (level <= pathLevel && level >= lowest) {
-                        pathGame.memorizeSpell(unit, spell);
+                        memorizeSpellThroughSite(unit, spell);
                         count = countMemorizedOfPath(unit, path);
                         if (count > before) result = -1;
                     }
@@ -489,13 +494,16 @@ static int liveSpellRowBase(void) {
     return base;
 }
 
+static int libraryLevelThroughSite(int player, int x, int y) {
+    return ((int (*)(int, int, int))siteEntry(SITE_SQUARE_LIBRARY_LEVEL, GAME_PTR(RVA_LIBRARY_LEVEL)))(player, x, y);
+}
+
 static void setPathGameFunctions(const char **names) {
-    pathGame.unitPathLevel = GAME_FN(int (*)(int, int), RVA_UNIT_PATH_LEVEL);
+    pathGame.unitPathLevel = unitPathLevelThroughSite;
     pathGame.unitSpellWeaponLevel = GAME_FN(int (*)(int, int), RVA_UNIT_SPELL_WEAPON_LEVEL);
     pathGame.unitAbilityTotal = GAME_FN(int (*)(int, int, int, char *, int, int *), RVA_UNIT_ABILITY_TOTAL);
     pathGame.randomSpell = GAME_FN(int (*)(int, int, int), RVA_RANDOM_SPELL);
     pathGame.addKnownSpell = GAME_FN(int (*)(int, int), RVA_ADD_KNOWN_SPELL);
-    pathGame.memorizeSpell = GAME_FN(int (*)(int, int), RVA_MEMORIZE_SPELL);
     pathGame.unmemorizeSpell = GAME_FN(int (*)(int, int), RVA_UNMEMORIZE_SPELL);
     pathGame.findSpell = GAME_FN(int (*)(const char *), RVA_FIND_SPELL);
     pathGame.random = GAME_FN(int (*)(int), RVA_RANDOM);
@@ -507,7 +515,7 @@ static void setPathGameFunctions(const char **names) {
     pathGame.unitOwner = GAME_FN(int (*)(int), RVA_UNIT_OWNER);
     pathGame.unitX = GAME_FN(int (*)(int), RVA_GET_UNIT_X);
     pathGame.unitY = GAME_FN(int (*)(int), RVA_GET_UNIT_Y);
-    pathGame.libraryLevel = GAME_FN(int (*)(int, int, int), RVA_LIBRARY_LEVEL);
+    pathGame.libraryLevel = libraryLevelThroughSite;
     pathGame.textButton = GAME_FN(void (*)(int, const char *, ...), RVA_TEXT_BUTTON);
     pathGame.disabledButton = GAME_FN(void (*)(int, const char *, ...), RVA_DISABLED_BUTTON);
     pathGame.tooltip = GAME_FN(void (*)(const char *, ...), RVA_TOOLTIP);

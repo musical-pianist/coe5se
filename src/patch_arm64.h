@@ -3,11 +3,13 @@
 #include <mach-o/getsect.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
+#include <sys/mman.h>
 
 #define MAX_STUBS 512
 _Static_assert(SITE_COUNT <= MAX_STUBS, "more sites than Mac stubs: raise MAX_STUBS and the .rept count");
 
-typedef struct { void *head; uintptr_t sp; double d8, d9; } StubData;
+typedef struct { void *head; uintptr_t sp, returnTo; double d8, d9; } StubData;
+_Static_assert(sizeof(StubData) == 40, "the stubs below multiply by 40");
 __attribute__((used)) StubData coe5seStubData[SITE_COUNT];
 
 __asm__(
@@ -16,14 +18,14 @@ __asm__(
     ".rept 512\n"
     "  adrp x16, _coe5seStubData@PAGE\n"
     "  add x16, x16, _coe5seStubData@PAGEOFF\n"
-    "  add x16, x16, #((stubIndex * 32) & 0xfff)\n"
-    "  add x16, x16, #((stubIndex * 32) >> 12), lsl #12\n"
+    "  add x16, x16, #((stubIndex * 40) & 0xfff)\n"
+    "  add x16, x16, #((stubIndex * 40) >> 12), lsl #12\n"
     "  mov x17, sp\n"
-    "  str x17, [x16, #8]\n"
-    "  str d8, [x16, #16]\n"
-    "  str d9, [x16, #24]\n"
+    "  stp x17, x30, [x16, #8]\n"
+    "  stp d8, d9, [x16, #24]\n"
     "  ldr x16, [x16]\n"
     "  br x16\n"
+    "  nop\n"
     "  .set stubIndex, stubIndex + 1\n"
     ".endr\n");
 extern const unsigned char coe5seSiteStubs[];
@@ -43,14 +45,33 @@ static void **siteHead(CallSite site) { return &coe5seStubData[site].head; }
 
 #define MAC_PAGE_MASK 0x3fff
 
+static unsigned char *copyGameCodePages(mach_vm_address_t page, mach_vm_size_t length) {
+    unsigned char *copy = mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (copy == MAP_FAILED) return NULL;
+    memcpy(copy, (const void *)page, length);
+    return copy;
+}
+
+static int putGameCodePages(mach_vm_address_t page, unsigned char *copy, mach_vm_size_t length) {
+    mach_vm_address_t at = page;
+    vm_prot_t current, maximum;
+    int ok = !mprotect(copy, length, PROT_READ | PROT_EXEC) &&
+             !mach_vm_remap(mach_task_self(), &at, length, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(),
+                            (mach_vm_address_t)copy, FALSE, &current, &maximum, VM_INHERIT_COPY) &&
+             at == page;
+    munmap(copy, length);
+    if (!ok) return 0;
+    sys_icache_invalidate((void *)page, length);
+    return 1;
+}
+
 static int writeGameCodeRaw(void *address, const void *bytes, size_t size) {
     mach_vm_address_t page = (mach_vm_address_t)address & ~(mach_vm_address_t)MAC_PAGE_MASK;
     mach_vm_size_t length = ((mach_vm_address_t)address + size - page + MAC_PAGE_MASK) & ~(mach_vm_size_t)MAC_PAGE_MASK;
-    if (mach_vm_protect(mach_task_self(), page, length, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY)) return 0;
-    memcpy(address, bytes, size);
-    if (mach_vm_protect(mach_task_self(), page, length, FALSE, VM_PROT_READ | VM_PROT_EXECUTE)) return 0;
-    sys_icache_invalidate(address, size);
-    return 1;
+    unsigned char *copy = copyGameCodePages(page, length);
+    if (!copy) return 0;
+    memcpy(copy + ((mach_vm_address_t)address - page), bytes, size);
+    return putGameCodePages(page, copy, length);
 }
 static int writeStepPointWordsMac(unsigned char *address, const unsigned char *bytes, size_t size);
 static int writeGameCode(void *address, const void *bytes, size_t size) {
@@ -90,6 +111,8 @@ static uint32_t blTo(const unsigned char *at, const unsigned char *target) {
 static unsigned char *paddingNext, *paddingEnd;
 static unsigned char *helperNext, *helperEnd;
 static int helperChecked;
+#define OLD_RITUAL_ROOM_BYTES (16 * (MAC_PAGE_MASK + 1))
+static unsigned char *ritualRoomNext, *ritualRoomOpen, *ritualRoomEnd;
 
 static int lazyPointersBound(void *const *lazy, size_t count, const unsigned char *helper, size_t helperSize) {
     for (size_t i = 0; i < count; i++)
@@ -110,6 +133,23 @@ static void openStubHelperMac(void) {
     helperEnd = helper + helperSize;
 }
 
+static void openRitualRoomMac(unsigned char *end) {
+    ritualRoomEnd = end;
+    ritualRoomNext = ritualRoomOpen = end - OLD_RITUAL_ROOM_BYTES;
+}
+static int mapRitualRoomMac(const unsigned char *to) {
+    while (ritualRoomOpen < to) {
+        unsigned char *page = mmap(NULL, MAC_PAGE_MASK + 1, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (page == MAP_FAILED || !putGameCodePages((mach_vm_address_t)ritualRoomOpen, page, MAC_PAGE_MASK + 1)) {
+            writeLogError("ritual_room_closed", "reason=%s page=%p", page == MAP_FAILED ? "out_of_memory" : "code_unwritable", (void *)ritualRoomOpen);
+            ritualRoomNext = ritualRoomEnd = NULL;
+            return 0;
+        }
+        ritualRoomOpen += MAC_PAGE_MASK + 1;
+    }
+    return 1;
+}
+
 static unsigned char *takePadding(size_t size) {
     if (!paddingNext) {
         const struct mach_header_64 *mh = (const struct mach_header_64 *)gameBase;
@@ -128,9 +168,15 @@ static unsigned char *takePadding(size_t size) {
         return spot;
     }
     if (!helperChecked) openStubHelperMac();
-    if (!size || !helperNext || helperNext + size > helperEnd) return NULL;
-    unsigned char *spot = helperNext;
-    helperNext += size;
+    if (!size) return NULL;
+    if (helperNext && helperNext + size <= helperEnd) {
+        unsigned char *spot = helperNext;
+        helperNext += size;
+        return spot;
+    }
+    if (!ritualRoomNext || ritualRoomNext + size > ritualRoomEnd || !mapRitualRoomMac(ritualRoomNext + size)) return NULL;
+    unsigned char *spot = ritualRoomNext;
+    ritualRoomNext += size;
     return spot;
 }
 
@@ -142,6 +188,7 @@ static long helperLeft(void) {
     if (!helperChecked) openStubHelperMac();
     return helperNext ? (long)(helperEnd - helperNext) : -1;
 }
+static long ritualRoomLeft(void) { return ritualRoomNext ? (long)(ritualRoomEnd - ritualRoomNext) : -1; }
 
 static unsigned char *newTrampoline(void *target) {
     unsigned char *t = takePadding(16);
@@ -169,6 +216,7 @@ static void initParticipantsMac(int mode);
 static u64 splitStepGame(void);
 static int installSplitSiteMac(CallSite site);
 static int isSplitSite(CallSite site);
+static void planeShiftMonstersMac(int plane, int percent, int each, const char *name);
 static int weaponHitDamageAsGame(int attacker, int target, int weapon, int damage, int value, int dmgtype);
 static int targetCheckAsGame(int unit, int type, int weapon, int value, int target);
 static unsigned long long unitResistancesAsGame(int unit), unitFlagsAsGame(int unit);
@@ -184,7 +232,7 @@ static int attackInitAsGame(int unit, int slot, int weapon, int init);
 static int installAttackInitHooks(void);
 static int siteHasCopyHooksMac(CallSite site) {
     return site == SITE_AI_COUNT_CITADELS || site == SITE_SQUARE_OPEN_LAND || site == SITE_SQUARE_LIBRARY_LEVEL ||
-           site == SITE_UNIT_INCAPACITATED || site == SITE_UNIT_FIRE_RESISTANCE;
+           site == SITE_UNIT_INCAPACITATED || site == SITE_UNIT_FIRE_RESISTANCE || site == SITE_PLAYER_ABILITY;
 }
 static int openLandOf(int x, int y);
 static int libraryLevelOf(int owner, int x, int y);
@@ -193,6 +241,7 @@ static int unitIncapacitatedStateMac(int unit);
 static void *macWholeHookOf(unsigned int rva);
 static unsigned char *macWholeHookTrampoline(unsigned int rva);
 static void *siteGameFunction(CallSite site) {
+    if (site == SITE_PLANE_RISE_TO_ELYSIUM) return (void *)planeShiftMonstersMac;
     if (isSplitSite(site) && !SITES[site].rvas[0]) return (void *)splitStepGame;
     if (site == SITE_SQUARE_OPEN_LAND) return (void *)openLandOf;
     if (site == SITE_SQUARE_LIBRARY_LEVEL) return (void *)libraryLevelOf;
@@ -206,7 +255,7 @@ static void *siteGameFunction(CallSite site) {
     if (site == SITE_BANISH_DESTINATION) return (void *)banishDestinationAsGame;
     if (site == SITE_IMMORTAL_REFORM) return (void *)immortalReformAsGame;
     if (site == SITE_UNIT_HEAL_RATE) return (void *)unitHealRateAsGame;
-    if (site == SITE_ATTACK_INIT) return (void *)attackInitAsGame;
+    if (site == SITE_BATTLE_ATTACK_INITIATIVE) return (void *)attackInitAsGame;
     if (site == SITE_MODS_READ) return (void *)modsReadAsGame;
     if (site == SITE_RITUAL_CAN_CAST) return (void *)ritualCanCastAsGame;
     if (isInlinedButtonRowSite(site)) return (void *)buttonRowMac;
@@ -350,7 +399,7 @@ static int stepInstructionMovable(uint32_t insn) {
 }
 
 // ---- Step points: every game instruction step hooks hold, one per instruction ---------------------
-#define STEP_POINTS_MAX 1024
+#define STEP_POINTS_MAX STEP_HOOKS_MAX
 #define STEP_POINT_HOOKS_MAX 8
 enum { STEP_OWN, STEP_SITE, STEP_COPY, STEP_RESUME, STEP_REPLACE };
 typedef struct StepPoint {
@@ -769,7 +818,7 @@ static void initParticipantsMac(int mode) {
     PG16(RVA_SLOT_CLASS) = -1;
     for (int i = 1; i <= slots; i++) {
         PSLOT16(RVA_SLOT_CLASS, i, 2) = -1;
-        PSLOT16(RVA_SLOT_CONTROLLER, i, 2) = G16(RVA_INIT_PARTICIPANTS_CONTROLLERS + (size_t)(i - 1) * 2);
+        PSLOT16(RVA_SLOT_CONTROLLER, i, 2) = G16(RVA_INIT_PARTICIPANTS_CONTROLLERS + (size_t)((i - 1) % 8) * 2);
     }
     for (int i = 1; i <= slots; i++) {
         PSLOT16(RVA_SLOT_TEAM, i, PLAYER_BLOCK_SIZE) = -1;
@@ -785,7 +834,7 @@ static void initParticipantsMac(int mode) {
 __attribute__((used)) void coe5seParticipantsInit(uintptr_t worldSp, uint64_t d8, uint64_t d9);
 __attribute__((used)) void coe5seParticipantsInit(uintptr_t worldSp, uint64_t d8, uint64_t d9) {
     StubData *data = &coe5seStubData[SITE_NEW_WORLD_INIT_PARTICIPANTS];
-    data->sp = worldSp;
+    data->sp = worldSp, data->returnTo = 0;
     memcpy(&data->d8, &d8, 8);
     memcpy(&data->d9, &d9, 8);
     ((void (*)(int))data->head)(0);
@@ -907,11 +956,11 @@ static int installSite(CallSite site) {
         writeLog("site_skipped", "site=%s reason=upkeep_hooks_missing", info->name);
         return 0;
     }
-    if (site == SITE_ATTACK_INIT && !installAttackInitHooks()) return 0;
+    if (site == SITE_BATTLE_ATTACK_INITIATIVE && !installAttackInitHooks()) return 0;
     if (site == SITE_BATTLE_DRAW || site == SITE_WEAPON_HIT || site == SITE_BATTLE_TARGET_CHECK || site == SITE_SQUARE_PANEL_LINE_BREAK ||
         site == SITE_UNIT_TRAIT_FLAGS || site == SITE_UNIT_MOVE_FLAGS || site == SITE_UNIT_MAX_HP || site == SITE_MODS_READ ||
         site == SITE_RITUAL_CAN_CAST || site == SITE_UNIT_BANISHABLE || site == SITE_BANISH_DESTINATION || site == SITE_IMMORTAL_REFORM ||
-        site == SITE_UNIT_HEAL_RATE || site == SITE_ATTACK_INIT) {
+        site == SITE_UNIT_HEAL_RATE || site == SITE_BATTLE_ATTACK_INITIATIVE) {
         *siteHead(site) = siteGameFunction(site);
         siteInstalled[site] = 1;
         return 1;
@@ -1085,3 +1134,5 @@ static void *enteredGate(void) {
 }
 
 static uintptr_t siteCallerSp(CallSite site) { return coe5seStubData[site].sp; }
+
+static int siteCalledFrom(CallSite site, unsigned int callRva) { return coe5seStubData[site].returnTo == (uintptr_t)(gameBase + callRva + 4); }

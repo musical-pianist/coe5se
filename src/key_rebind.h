@@ -326,12 +326,22 @@ static void writeHeldKeys(void) {
 
 static unsigned long gameFrames;
 
+static int consoleBusyFrame;
+
+static int consoleTakesEvent(const void *raw);
+static void consoleEndOfEvents(void);
 static int pollEventHook(void *event) {
+    if (consoleBusyFrame == 1) {
+        consoleBusyFrame = 2;
+        return 0;
+    }
     int got;
-    do got = nextPollEvent(event); while (got && event && (testFieldTextTakesEvent(event) || previewFieldTakesEvent(event)));
+    do got = nextPollEvent(event);
+    while (got && event && (testFieldTextTakesEvent(event) || previewFieldTakesEvent(event) || consoleTakesEvent(event)));
     if (!got) {
         gameFrames++;
         writeHeldKeys();
+        consoleEndOfEvents();
         return 0;
     }
     if (!event) return got;
@@ -605,14 +615,14 @@ static void keyRebindInit(void) {
     for (int i = 0; i < 6; i++) modifierCodes[i] = keySymToCode(MODIFIER_SYMS[i]);
     unitListNeedsSheet = wrapSite(SITE_UNIT_LIST_SHEET, (void *)unitListSheetHook, (void **)&nextUnitListSheet);
     int waits = wrapInnermost(SITE_MAP_SCREEN_WAIT, (void *)keyWait_MAP, (void **)&nextKeyWait_MAP) +
-                wrapInnermost(SITE_ARMY_WAIT, (void *)keyWait_ARMY, (void **)&nextKeyWait_ARMY) +
+                wrapInnermost(SITE_TRANSFER_TROOPS_WAIT, (void *)keyWait_ARMY, (void **)&nextKeyWait_ARMY) +
                 wrapInnermost(SITE_BATTLE_WAIT, (void *)keyWait_BATTLE, (void **)&nextKeyWait_BATTLE) +
                 wrapInnermost(SITE_MAP_EDITOR_WAIT, (void *)keyWait_MAP_EDITOR, (void **)&nextKeyWait_MAP_EDITOR) +
                 wrapInnermost(SITE_BATTLE_EDITOR_WAIT, (void *)keyWait_BATTLE_EDITOR, (void **)&nextKeyWait_BATTLE_EDITOR) +
                 wrapInnermost(SITE_RECRUIT_WAIT, (void *)keyWait_RECRUIT, (void **)&nextKeyWait_RECRUIT) +
                 wrapInnermost(SITE_PARTICIPANTS_WAIT, (void *)keyWait_PARTICIPANTS, (void **)&nextKeyWait_PARTICIPANTS) +
                 wrapInnermost(SITE_VIEW_ARMY_WAIT, (void *)keyWait_VIEW_ARMY, (void **)&nextKeyWait_VIEW_ARMY) +
-                wrapInnermost(SITE_UNIT_LIST_WAIT, (void *)keyWait_UNIT_LIST, (void **)&nextKeyWait_UNIT_LIST) +
+                wrapInnermost(SITE_BATTLE_UNIT_LIST_WAIT, (void *)keyWait_UNIT_LIST, (void **)&nextKeyWait_UNIT_LIST) +
                 wrapInnermost(SITE_FILE_BROWSER_WAIT, (void *)keyWait_FILE_BROWSER, (void **)&nextKeyWait_FILE_BROWSER);
     int poll = wrapSite(SITE_POLL_EVENT, (void *)pollEventHook, (void **)&nextPollEvent);
     testFieldTextPollReady = poll != 0;

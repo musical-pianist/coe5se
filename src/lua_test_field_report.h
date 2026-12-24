@@ -118,7 +118,7 @@ static int lShowTestFieldReport(lua_State *L) {
     for (int i = 2; !reason && i <= lua_gettop(L); i++) {
         size_t length = 0;
         const char *label = lua_type(L, i) == LUA_TSTRING ? lua_tolstring(L, i, &length) : NULL;
-        if (!label || !length || length > 32 || strlen(label) != length || strpbrk(label, "\n\r\t%")) reason = "bad_action";
+        if (!label || !textDraws(label, length) || length > 32 || strlen(label) != length || strpbrk(label, "\n\r\t%")) reason = "bad_action";
         else labels[i - 2] = label;
     }
     if (reason) return refuseTestFieldRead(L, call, reason);

@@ -289,8 +289,28 @@ static int itemSlotsItemNamed(const char *name) {
     return -1;
 }
 
+static int squareOnMap(int x, int y);
+
+static int turnFileCarriesUnit(int player, int unit) {
+    if (unit < 0 || unit > G32(RVA_UNIT_COUNT) || unit >= UNIT_TABLE_MAX || player < 0) return 0;
+    size_t at = (size_t)unit * UNIT_SIZE;
+    if ((short)G16(RVA_UNIT_HP + at) <= 0) return 0;
+    if ((short)G16(RVA_UNIT_PLAYER + at) == player) return 1;
+    int x = G32(RVA_UNIT_X + at), y = G32(RVA_UNIT_X + 4 + at);
+    if (!squareOnMap(x, y)) return 0;
+    size_t square = (size_t)x * MAP_COLUMN_SQUARES + (size_t)y;
+    if ((short)G16(RVA_SQUARE_ARMY + square * 2) >= 0) return 0;
+    const unsigned char *record = gameBase + RVA_SQUARE_RECORDS + square * SQUARE_SIZE;
+    short owner, holder;
+    memcpy(&owner, record + SQUARE_ARMY_OWNER, 2);
+    memcpy(&holder, record + SQUARE_HOLDER, 2);
+    return owner == player || holder == player;
+}
+
+static int turnFileHoldsUnit(int player, int unit) { return itemSlotsUnitPlayer(unit) == player || turnFileCarriesUnit(player, unit); }
+
 static int itemSlotsUnitWritten(int unit, int turnPlayer) {
-    return unitExtraItemCount(unit) && (turnPlayer < 0 || itemSlotsUnitPlayer(unit) == turnPlayer);
+    return unitExtraItemCount(unit) && (turnPlayer < 0 || turnFileHoldsUnit(turnPlayer, unit));
 }
 
 static void addItemSlotsChunk(SaveList *list) {
@@ -343,8 +363,7 @@ static void useItemSlotsChunk(const SaveChunk *chunk, SaveFile kind) {
         char name[SAVE_STRING_MAX + 1];
         saveCursorString(&c, name, sizeof name);
         if (c.failed) break;
-        if (unit < 0 || unit >= UNIT_TABLE_MAX || position < UNIT_ITEM_SLOTS || position >= ITEM_POSITION_MAX ||
-            (turn && itemSlotsUnitPlayer(unit) != player)) {
+        if (unit < 0 || unit >= UNIT_TABLE_MAX || position < UNIT_ITEM_SLOTS || position >= ITEM_POSITION_MAX) {
             skipped++;
             continue;
         }

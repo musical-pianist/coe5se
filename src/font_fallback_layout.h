@@ -4,38 +4,10 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "unseen_letters.h"
+
 #define FALLBACK_MAX_RUNS   64
 #define FALLBACK_MAX_SIDE   16384
-#define FALLBACK_BAD_BYTE   0xfffd
-
-static int fallbackReadLetter(const unsigned char *s, size_t n, uint32_t *code) {
-    unsigned char c = s[0];
-    int length = c < 0x80 ? 1 : (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : (c & 0xf8) == 0xf0 ? 4 : 0;
-    *code = FALLBACK_BAD_BYTE;
-    if (length == 1) *code = c;
-    if (length <= 1 || (size_t)length > n) return 1;
-    uint32_t value = c & (0x7f >> length);
-    for (int i = 1; i < length; i++) {
-        if ((s[i] & 0xc0) != 0x80) return 1;
-        value = value << 6 | (s[i] & 0x3f);
-    }
-    static const uint32_t LEAST[5] = {0, 0, 0x80, 0x800, 0x10000};
-    if (value < LEAST[length] || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return 1;
-    *code = value;
-    return length;
-}
-
-static int fallbackJoinsPrevious(uint32_t code) {
-    return (code >= 0x300 && code <= 0x36f) || (code >= 0x1ab0 && code <= 0x1aff) || (code >= 0x1dc0 && code <= 0x1dff) ||
-           (code >= 0x20d0 && code <= 0x20ff) || (code >= 0xfe20 && code <= 0xfe2f) || (code >= 0xfe00 && code <= 0xfe0f) ||
-           code == 0x200d || (code >= 0x1f3fb && code <= 0x1f3ff) || (code >= 0xe0020 && code <= 0xe007f) ||
-           (code >= 0xe0100 && code <= 0xe01ef);
-}
-
-static int fallbackDrawsNothing(uint32_t code) {
-    return (code >= 0x200b && code <= 0x200f) || (code >= 0x2060 && code <= 0x2064) || (code >= 0xfe00 && code <= 0xfe0f) ||
-           code == 0xfeff || (code >= 0xe0000 && code <= 0xe0fff);
-}
 
 static const char *fallbackShapedScript(uint32_t code) {
     static const struct { uint32_t first, last; char tag[5]; } SCRIPTS[] = {

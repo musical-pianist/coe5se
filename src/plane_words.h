@@ -92,7 +92,6 @@ static void planezonepopulateLine(const char *args, int mod, int level);
 static void planeunitsLine(const char *args, int mod, int level);
 static void finishPlaneLayout(PlaneLayout *layout, int w, int h, const char *mod);
 static void notePlaneLayoutProblems(const PlaneLayout *layout, const char *mod);
-static void appendPlaneProblems(char *text, size_t size, size_t *n, int *count);
 static void dropPassPlaneProblems(void);
 
 static int isPlaneBlockWord(const char *line, size_t len) {
@@ -281,8 +280,9 @@ static void finishPlaneBlock(void) {
     }
     if (!reason) reason = declareCustomPlane(mod, planeBlock.name, w, h, fill, planeBlock.icon);
     if (reason) {
-        refuseC5mLine(NEWPLANE_WORD, mod, reason, "line=%d name=%s w=%d h=%d file_w=%d file_h=%d", planeBlock.line, planeBlock.name, w, h,
-                      planeBlock.fileW, planeBlock.fileH);
+        const CustomPlane *holder = strcmp(reason, "name_taken") ? NULL : findCustomPlane(planeBlock.name);
+        refuseC5mLine(NEWPLANE_WORD, mod, reason, "line=%d name=%s w=%d h=%d file_w=%d file_h=%d cause=%s", planeBlock.line, planeBlock.name, w, h,
+                      planeBlock.fileW, planeBlock.fileH, holder && strcmp(holder->mod, mod) ? holder->mod : "-");
         noteRefusedPlane(planeBlock.name, mod, reason, planeBlock.layout.source, planeBlock.line);
         freePlaneLayout(&planeBlock.layout);
         return;
@@ -337,7 +337,7 @@ static const struct { const char *word; int kind, id; } PLANE_NUMBER_WORDS[] = {
 };
 
 static const struct { const char *word; int arg, textsAfter; } PLANE_EVENT_WORDS[] = {
-    {"+plane", 0, 0}, {"-plane", 0, 0}, {"randloc", 0, 0}, {"+minterrains", 2, 0}, {"-minterrains", 2, 0}, {"+minunits", 2, 1}, {"-minunits", 2, 1},
+    {"+plane", 0, 0}, {"-plane", 0, 0}, {"randloc", 0, 0}, {"openportal", 0, 0}, {"+minterrains", 2, 0}, {"-minterrains", 2, 0}, {"+minunits", 2, 1}, {"-minunits", 2, 1},
 };
 
 static int gameQuotedTexts(const char *s) {
@@ -454,6 +454,27 @@ static void findPlaneRefSlots(void) {
     }
 }
 
+static void reopenPlaneRefs(void) {
+    for (int i = 0; i < planeRefCount; i++) {
+        PlaneNameRef *r = &planeRefs[i];
+        if (r->slot < 0) continue;
+        long long placeholder = PLANE_REF_PLACEHOLDER + i;
+        int held;
+        if (r->kind == PLANE_REF_CLASS) {
+            int *pair = classAbilityPairAt(r->record, r->slot);
+            held = pair[0] == r->id;
+            if (held) pair[1] = (int)placeholder;
+        } else {
+            unsigned char *fx = ritualEffectAt(r->record, r->slot);
+            int id;
+            memcpy(&id, fx, 4);
+            held = id == r->id || id == RITUAL_FX_PLANEREQ;
+            if (held) memcpy(fx, &r->id, 4), memcpy(fx + RITUAL_FX_VALUE, &placeholder, 8);
+        }
+        r->slot = held ? -1 : -2;
+    }
+}
+
 static int copyPlaneRefs(int source, int target) {
     int count = planeRefCount, ok = 1;
     for (int i = 0; i < count; i++) {
@@ -509,7 +530,7 @@ static void resolvePlaneNames(int planesKnown) {
 }
 
 static const char *planeNameEventLine(const char *line, int level, const char *mod) {
-    if (line[0] != '+' && line[0] != '-' && line[0] != 'r') return line;
+    if (line[0] != '+' && line[0] != '-' && line[0] != 'r' && line[0] != 'o') return line;
     size_t len = strcspn(line, " \t");
     const char *at = planeEventNameAt(line, len);
     if (!at || level == 4) return line;
@@ -523,7 +544,7 @@ static const char *planeNameEventLine(const char *line, int level, const char *m
     if (index < 0 && (nameLen <= 0 || nameLen >= PLANE_NAME_SIZE || (planeIndicesKnown() && !findCustomPlane(name))))
         refuseC5mLine(word, mod[0] ? mod : "-", nameLen <= 0 || nameLen >= PLANE_NAME_SIZE ? "bad_name" : "unknown_plane", "plane=%.40s line=%d", name,
                       G32(RVA_MOD_LINE));
-    if (index < 0 && !strcmp(word, "randloc")) {
+    if (index < 0 && (!strcmp(word, "randloc") || (!strcmp(word, "openportal") && G32(RVA_EVENT_STATE) == PLAYER_EVENT))) {
         G32(RVA_EVENT_STATE) = EVENT_FAILED;
         return NULL;
     }
@@ -531,8 +552,7 @@ static const char *planeNameEventLine(const char *line, int level, const char *m
     return putPlaneNumber(line, at, rest, number, planeEventLine, word, mod[0] ? mod : "-") ? planeEventLine : NULL;
 }
 
-// ---- The missing plane pop-up -------------------------------------------------------------------------
-#define MISSING_PLANE_ENTRIES 6
+// ---- The plane names the Mod Error box lists ------------------------------------------------------------
 typedef struct {
     char name[PLANE_NAME_SIZE], mod[MOD_NAME_MAX];
     char file[MAX_PATH];
@@ -665,46 +685,13 @@ static int isPlaneNameMissing(const char *name) {
 
 #define PLANE_REFUSED_FORMAT(log) "Plane '%s' refused, see " log
 
-static size_t missingPlanesText(char *text, size_t size, int *missing) {
-    size_t n = 0;
-    int count = 0;
-    text[0] = '\0';
-    for (int i = 0; i < namedPlaneCount; i++) {
-        const NamedPlane *p = &namedPlanes[i];
-        if (!isPlaneNameMissing(p->name)) continue;
-        if (count++ >= MISSING_PLANE_ENTRIES) continue;
-        appendText(text, size, &n, "%sError in %s '%s' at line %d\n\n", n ? "\n\n" : "", p->script ? "script" : "mod", p->file, p->line);
-        if (refusedPlaneMod(p->name)) appendText(text, size, &n, PLANE_REFUSED_FORMAT(LOG_SHOWN_PATH), p->name);
-        else appendText(text, size, &n, "No plane called '%s'", p->name);
-    }
-    appendPlaneProblems(text, size, &n, &count);
-    if (count > MISSING_PLANE_ENTRIES) appendText(text, size, &n, "\n\n...and %d more.", count - MISSING_PLANE_ENTRIES);
-    *missing = count;
-    return n;
-}
-
-static void popupMissingPlanes(void) {
-    static unsigned int shownHash;
-    static char text[POPUP_TEXT_SIZE];
-    int missing;
-    noteScriptPlaneNames();
-    missingPlanesText(text, sizeof text, &missing);
-    if (!missing) {
-        shownHash = 0;
-        return;
-    }
-    unsigned int hash = 2166136261u;
-    for (const char *c = text; *c; c++) hash = (hash ^ (unsigned char)*c) * 16777619u;
-    if (hash == shownHash) return;
-    shownHash = hash;
+static void logMissingPlanes(void) {
     for (int i = 0; i < namedPlaneCount; i++) {
         const NamedPlane *p = &namedPlanes[i];
         if (!isPlaneNameMissing(p->name)) continue;
         const char *refusedIn = refusedPlaneMod(p->name);
         writeLogWarning("plane_missing", "reason=not_declared name=%s mod=%s line=%d script=%d refused_in=%s", p->name, p->mod, p->line, p->script, refusedIn ? refusedIn : "-");
     }
-    writeLog("missing_planes_popup", "entries=%d", missing);
-    okBox("CoE5SE: Mod Error", text);
 }
 
 // ---- The line hook and the passes -----------------------------------------------------------------
@@ -716,6 +703,10 @@ static const char *planeWordLineHook(const char *line, size_t len, int mod, int 
     if (planeBlock.open) {
         if (spellWordIs(line, len, "planeswap")) {
             planeswapBlockLine(args, mod);
+            return NULL;
+        }
+        if (isEndLine(line, len)) {
+            finishPlaneBlock();
             return NULL;
         }
         if (!isPlaneBlockWord(line, len)) finishPlaneBlock();

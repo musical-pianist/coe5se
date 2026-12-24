@@ -14,7 +14,7 @@ static int livingCommanderUnit(int commander) {
 }
 
 static unsigned long long commanderMoveFlags(int commander) {
-    return GAME_FN(unsigned long long (*)(int), RVA_ARMY_MOVE_FLAGS)(commander);
+    return ((unsigned long long (*)(int))siteEntry(SITE_COMMANDER_MOVE_FLAGS, GAME_PTR(RVA_ARMY_MOVE_FLAGS)))(commander);
 }
 
 static int commanderRitpowOf(int commander, int *level) {
@@ -190,13 +190,14 @@ static int tradeStepChange(int type, int mode, int points, const int stocks[RESO
     memset(change, 0, RESOURCE_COUNT * sizeof change[0]);
     *randomGem = 0;
     if (points <= 0 || type < 1 || type > TRADE_TYPE_SELL_GEMS) return 0;
-    int rate = TRADE_GOODS[type].rate, odd = type & 1;
+    int rate = TRADE_GOODS[type].rate, odd = type & 1, held = points;
     if (mode > 1) points = odd ? points * 2 : points * 4;
     int left = rate > 1 ? points * 10 % rate : 0, drawAdds = left != 0;
     int units = points * 10 / (rate < 1 ? 1 : rate) + (2 * left > rate);
     if (mode > 1) rate = odd ? rate * 2 : rate / 2;
     if (faction && type <= 5) {
         if (type == 5) change[11] = -(units < stocks[0] * 10 / rate ? units : stocks[0] * 10 / rate);
+        if (change[11] < -held) change[11] = -held;
         return drawAdds;
     }
     if (type == TRADE_TYPE_SELL_GEMS) {
@@ -205,6 +206,7 @@ static int tradeStepChange(int type, int mode, int points, const int stocks[RESO
             if (n < 0) n = 0;
             change[0] += n * rate / 10, change[gem] -= n, change[11] -= n, units -= n;
         }
+        if (change[11] < -held) change[11] = -held;
         return drawAdds;
     }
     int good = TRADE_GOODS[type].resource, n;
@@ -220,7 +222,7 @@ static int tradeStepChange(int type, int mode, int points, const int stocks[RESO
         change[0] = n * rate / 10;
         change[good] = -n;
     }
-    change[11] = -n;
+    change[11] = -(n < held ? n : held);
     return drawAdds;
 }
 
@@ -254,7 +256,7 @@ static unsigned long long garrisonUnitFlagsOf(int u) { return GAME_FN(unsigned l
 
 static int garrisonUnitStrength(int u) {
     if (u < 0 || u >= UNIT_TABLE_MAX) return 0;
-    return GAME_FN(int (*)(int, int, int), RVA_UNIT_STRENGTH_CORE)(u, -1, (short)G16(RVA_UNIT_HP + (size_t)u * UNIT_SIZE));
+    return ((int (*)(int, int, int))siteEntry(SITE_UNIT_BATTLE_STRENGTH, GAME_PTR(RVA_UNIT_STRENGTH_CORE)))(u, -1, (short)G16(RVA_UNIT_HP + (size_t)u * UNIT_SIZE));
 }
 static int garrisonUnitX(int u) { return u < 0 || u >= UNIT_TABLE_MAX ? -1 : G32(RVA_UNIT_X + (size_t)u * UNIT_SIZE); }
 static int garrisonUnitY(int u) { return u < 0 || u >= UNIT_TABLE_MAX ? -1 : G32(RVA_UNIT_X + 4 + (size_t)u * UNIT_SIZE); }
@@ -321,7 +323,7 @@ static void garrisonGather(int c, int unit, int player, int x, int y, int last) 
     int gold = G16(RVA_TERRAIN_TABLE + (size_t)terrain * TERRAIN_SIZE + TERRAIN_GOLD);
     int citadel = squareCitadelFor(player, x, y) != 0;
     int keep = 0;
-    if (citadel) keep = GAME_FN(int (*)(int), RVA_AI_COUNT_CITADELS)(player) <= 1 ? 60 : 20;
+    if (citadel) keep = playerCitadelsNow(player) <= 1 ? 60 : 20;
     if (gold >= 4 && keep < 10) keep = 10;
     if (garrisonReformsHere(player, x, y, last) && keep < 50) keep = 50;
     int own = garrisonUnitStrength(unit) + GAME_FN(int (*)(int), RVA_COMMANDER_CASTER_BONUS)(c);
@@ -621,6 +623,7 @@ static int ritualEffectMetAt(const unsigned char *record, int i, int commander) 
         if (ritualFxId(record, j) == id) return 1;
     int code, rule = ritualNearbyRule(record + RITUAL_FX + (size_t)i * RITUAL_FX_SIZE, &code);
     if (rule < 0) return ritualCasterRuleMet(&c, id, ritualFxValue(record, i));
+    if (code == 0) return 1;
     if (c.x < 0 || c.x >= MAP_COLUMNS_MAX || c.y < 0 || c.y >= MAP_COLUMN_SQUARES) return -1;
     int count = GAME_FN(int (*)(int, int, int, int), RVA_TERRAIN_NEAR_COUNT)(c.x, c.y, code, RADII[rule % 5]);
     return rule < 5 ? count == 0 : count > 0;
@@ -747,7 +750,7 @@ static int setCeremonyCost(lua_State *L, unsigned char *table, int arg) {
     return 0;
 }
 
-// ---- Content records by their .c5m words: coe5.get("monster", m, "hp") -----------------------------
+// ---- Content records by their .c5m words: coe5.get("monster", monster, "hp") -----------------------------
 static const RecordWord *recordWordRow(int record, const char *word) {
     for (size_t i = 0; i < sizeof RECORD_WORDS / sizeof RECORD_WORDS[0]; i++)
         if (RECORD_WORDS[i].record == record && !strcmp(RECORD_WORDS[i].word, word)) return &RECORD_WORDS[i];
@@ -777,7 +780,7 @@ static void pushRecordWord(lua_State *L, const char *name, int kind, const unsig
     }
     if (row && (row->kind == WORD_FLAG || row->kind == WORD_FLAG_CLEAR)) {
         unsigned long long bits = row->size == 4 ? *(const unsigned int *)(record + row->offset) : *(const unsigned long long *)(record + row->offset);
-        lua_pushboolean(L, row->kind == WORD_FLAG ? (bits & row->value) == row->value : !(bits & row->value));
+        lua_pushboolean(L, row->kind == WORD_FLAG ? (bits & row->value) == row->value : !(bits & row->clears));
         return;
     }
     switch (kind) {
@@ -789,7 +792,7 @@ static void pushRecordWord(lua_State *L, const char *name, int kind, const unsig
     }
 }
 
-// ---- Record writes: coe5.set("monster", m, "hp", 30) on any mod's record or the game's -----------
+// ---- Record writes: coe5.set("monster", monster, "hp", 30) on any mod's record or the game's -----------
 static int weaponSoundPairKind(const char *word) {
     return !strcmp(word, "sndvol") ? 1 : !strcmp(word, "reloadsnd") ? 6 : 0;
 }
@@ -804,6 +807,7 @@ static int weaponSoundPairValue(const unsigned char *record, int kind) {
 static int weaponRuleOfWord(const char *word) {
     for (int rule = 0; rule < WEAPON_RULE_COUNT; rule++)
         if (!strcmp(word, WEAPON_RULE_WORDS[rule])) return rule;
+    if (!strcmp(word, CHAINREQ_FIRST_WORD)) return WEAPON_RULE_FROM;
     return -1;
 }
 
@@ -871,16 +875,46 @@ static int isTerrainFlagsWrite(long long terrain, unsigned long long old, unsign
 
 static int isFlyPair(long long mode, long long look) {
     if (mode < 1) return 1;
+    if (customLookOf(look)) return 1;
     if (mode == 1) return hasKindPicture(SPRITE_KIND_BLAST, look, BLAST_TRS_SPRITES);
     return look < VISUAL_FX_ROWS;
 }
 
+enum { OFFSET_NONE, OFFSET_UNIT, OFFSET_RECORD };
+static int offsetAbilityUse(long long ability) {
+    switch (ability) {
+    case MONSTER_ABILITY_LOOKSLIKE: case MONSTER_ABILITY_GROWOFFS: case MONSTER_ABILITY_SPAWNOFFS:
+    case MONSTER_ABILITY_FIRSTSHAPE: case MONSTER_ABILITY_SECONDSHAPE: case MONSTER_ABILITY_SPLIT:
+    case MONSTER_ABILITY_LANDSHAPE: case MONSTER_ABILITY_LANDSHAPE + 1: return OFFSET_UNIT;
+    case MONSTER_ABILITY_GROWHP: case MONSTER_ABILITY_SHRINKHP: case MONSTER_ABILITY_MASTERY: return OFFSET_RECORD;
+    }
+    return ability >= MONSTER_ABILITY_ELYSIUMSHAPE && ability < MONSTER_ABILITY_ELYSIUMSHAPE + MONSTER_PLANE_SHAPES ? OFFSET_UNIT : OFFSET_NONE;
+}
+
 static int monsterOffsetRange(long long ability, long long monster, lua_Integer *min, lua_Integer *max) {
-    int shape = ability == MONSTER_ABILITY_LANDSHAPE || ability == MONSTER_ABILITY_LANDSHAPE + 1;
-    *min = -monster, *max = G32(RVA_MONSTER_COUNT) - monster;
-    if (shape) *min = *min < -MONSTER_LANDSHAPE_MAX ? -MONSTER_LANDSHAPE_MAX : *min, *max = *max > MONSTER_LANDSHAPE_MAX ? MONSTER_LANDSHAPE_MAX : *max;
-    return shape || ability == MONSTER_ABILITY_LOOKSLIKE || ability == MONSTER_ABILITY_GROWOFFS || ability == MONSTER_ABILITY_SPAWNOFFS ||
-           (ability >= MONSTER_ABILITY_ELYSIUMSHAPE && ability < MONSTER_ABILITY_ELYSIUMSHAPE + MONSTER_PLANE_SHAPES);
+    long long last = G32(RVA_MONSTER_COUNT);
+    *min = -monster, *max = last - monster;
+    switch (ability) {
+    case MONSTER_ABILITY_LANDSHAPE:
+    case MONSTER_ABILITY_LANDSHAPE + 1:
+        *min = *min < -MONSTER_LANDSHAPE_MAX ? -MONSTER_LANDSHAPE_MAX : *min, *max = *max > MONSTER_LANDSHAPE_MAX ? MONSTER_LANDSHAPE_MAX : *max;
+        break;
+    case MONSTER_ABILITY_SHRINKHP: case MONSTER_ABILITY_FIRSTSHAPE: case MONSTER_ABILITY_SPLIT: *min = INT_MIN, *max = monster < last ? INT_MAX : 0; break;
+    case MONSTER_ABILITY_GROWHP: case MONSTER_ABILITY_SECONDSHAPE: *min = INT_MIN, *max = monster > 0 ? INT_MAX : 0; break;
+    case MONSTER_ABILITY_MASTERY: *min = INT_MIN; break;
+    }
+    return offsetAbilityUse(ability) != OFFSET_NONE;
+}
+
+static int isUnitOffsetAbility(long long ability) {
+    return offsetAbilityUse(ability) == OFFSET_UNIT;
+}
+
+static int unitOffsetRange(long long ability, int unit, lua_Integer *min, lua_Integer *max) {
+    int monster = (short)G16(RVA_UNIT_MONSTER + (size_t)unit * UNIT_SIZE);
+    *min = *max = 0;
+    if (monster >= 0) monsterOffsetRange(ability, monster, min, max);
+    return isUnitOffsetAbility(ability);
 }
 
 static int isMonsterAbilityValue(long long ability, long long monster, long long value) {
@@ -888,7 +922,16 @@ static int isMonsterAbilityValue(long long ability, long long monster, long long
     return !value || !monsterOffsetRange(ability, monster, &min, &max) || (value >= min && value <= max);
 }
 
+static int isLookWordOffset(int offset) { return offset == WEAPON_LOOK || offset == WEAPON_FLYLOOK; }
+
+static int lookNumberOfScript(lua_State *L, const char *name) {
+    LuaScript *s = luaScriptOf(L);
+    return lookNumberNamed(s ? s->mod : "", name);
+}
+
 #define ITEM_TYPE_LAST 8
+#define WEAPON_STRIKES_MAX 1000
+#define WEAPON_AOE_MAX     (9000 + 100 * 9999 + 99)
 static void recordWordRange(int kind, const RecordWord *row, lua_Integer *min, lua_Integer *max) {
     *min = row->size == 1 ? SCHAR_MIN : row->size == 2 ? SHRT_MIN : row->size == 4 ? INT_MIN : LUA_MININTEGER;
     *max = row->size == 1 ? UCHAR_MAX : row->size == 2 ? USHRT_MAX : row->size == 4 ? UINT_MAX : LUA_MAXINTEGER;
@@ -896,7 +939,107 @@ static void recordWordRange(int kind, const RecordWord *row, lua_Integer *min, l
     else if (kind == RECORD_WEAPON && !strcmp(row->word, "nextalwayswep")) *min = -(lastWeaponNumber() + 1), *max = lastWeaponNumber() + 1;
     else if (kind == RECORD_ITEM && !strcmp(row->word, "type")) *min = 0, *max = ITEM_TYPE_LAST;
     else if (kind == RECORD_WEAPON && !strcmp(row->word, "look")) *max = VISUAL_FX_ROWS - 1;
-    else if ((kind == RECORD_CLASS && !strcmp(row->word, "hometerr")) || (kind == RECORD_RITUAL && !strcmp(row->word, "terr"))) *max = lastTerrainCode();
+    else if (kind == RECORD_WEAPON && !strcmp(row->word, "aoe")) *min = -WEAPON_STRIKES_MAX, *max = WEAPON_AOE_MAX;
+    else if ((kind == RECORD_CLASS && !strcmp(row->word, "hometerr")) || (kind == RECORD_RITUAL && !strcmp(row->word, "terr")))
+        *min = TERRAIN_MATCH_CODE_MIN, *max = lastTerrainCode();
+}
+
+static int isRecordFieldNumber(int kind, const unsigned char *record, const RecordWord *row, long long value, lua_Integer *min, lua_Integer *max) {
+    const ContentNumber *number = contentNumberRow(CONTENT_KIND_LETTERS[kind], row->word, 0);
+    long long low, high, held = row->size == 1 ? *(const signed char *)(record + row->offset) : row->size == 2 ? *(const short *)(record + row->offset)
+                                                                                                             : *(const int *)(record + row->offset);
+    if (row->size == 2) value = (short)value;
+    if (held == value) return 1;
+    if (kind == RECORD_RITUAL && row->offset == RITUAL_LEVEL) {
+        unsigned long long flags = *(const unsigned long long *)(record + RITUAL_FLAGS);
+        return isRitualLevelWrite(record, value, flags) || (*min = 0, *max = isRitualLevel(CONTENT_LEVEL_LAST, flags) ? CONTENT_LEVEL_LAST : CONTENT_LEVEL_DRAWN, 0);
+    }
+    return !number || contentNumberTakes(number, value, &low, &high) || (*min = low, *max = high, 0);
+}
+
+// ---- What a weapon's fields allow together ------------------------------------------------------------
+static int isSpellAttackType(int type);
+#define WEAPON_CHAIN_MAX   11
+#define DMGTYPE_RELEASE    11
+#define DMGTYPE_POLYMORPH  15
+#define DMGTYPE_SUMMON     18
+static const char *weaponTypePrefix(int type) {
+    return type == DMGTYPE_RELEASE ? "Release " : type == DMGTYPE_POLYMORPH ? "Polymorph into " : type == DMGTYPE_SUMMON ? "Summon " : NULL;
+}
+static int weaponInt(const unsigned char *record, int offset) { return *(const int *)(record + offset); }
+static long long weaponLong(const unsigned char *record, int offset) { return *(const long long *)(record + offset); }
+static int isWeaponNamedForType(const unsigned char *record) {
+    const char *prefix = weaponTypePrefix(weaponInt(record, WEAPON_DMGTYPE));
+    return !prefix || !strncmp((const char *)record, prefix, strlen(prefix));
+}
+static int isUnitMakingType(int type) { return type == DMGTYPE_RELEASE || type == DMGTYPE_SUMMON; }
+static int makesTooMany(int weapon, long long damage) {
+    const unsigned char *record = damage > CONTENT_COUNT_MAX ? contentRecord(RECORD_WEAPON, weapon) : NULL;
+    return record && isUnitMakingType(weaponInt(record, WEAPON_DMGTYPE));
+}
+
+static int weaponAfter(int next) {
+    long long n = next < 0 ? -(long long)next : next;
+    return next == 0 || next == -1 || n > lastWeaponNumber() ? -1 : (int)n;
+}
+
+#define DEATH_STRIKE_LEVEL 8
+static int weaponChainMost(int weapon) {
+    int death = (weapon >= 283 && weapon <= 286) || weapon == 739;
+    return death ? WEAPON_CHAIN_MAX - DEATH_STRIKE_LEVEL : WEAPON_CHAIN_MAX;
+}
+static int isWeaponChainBroken(int weapon, int next, const int *nexts) {
+    int after = 0;
+    for (int w = weapon; w >= 0; after++) {
+        if (after >= WEAPON_CHAIN_MAX || (after && w == weapon)) return 1;
+        const unsigned char *record = contentRecord(RECORD_WEAPON, w);
+        w = weaponAfter(w == weapon ? next : nexts ? nexts[w] : record ? weaponInt(record, WEAPON_NEXT) : -1);
+    }
+    for (int from = 0; after > 1 && from <= lastWeaponNumber(); from++) {
+        int before = 0, w = from;
+        for (; w >= 0 && w != weapon && before < WEAPON_CHAIN_MAX; before++) {
+            const unsigned char *record = contentRecord(RECORD_WEAPON, w);
+            w = weaponAfter(nexts ? nexts[w] : record ? weaponInt(record, WEAPON_NEXT) : -1);
+        }
+        if (w == weapon && before + after > weaponChainMost(from)) return 1;
+    }
+    return 0;
+}
+
+static const char *weaponWriteRefusal(int weapon, const unsigned char *was, const unsigned char *now, const int *nexts) {
+    int type = weaponInt(now, WEAPON_DMGTYPE), next = weaponInt(now, WEAPON_NEXT);
+    long long dmg = weaponLong(now, WEAPON_DMG), nextDmg = weaponLong(now, WEAPON_NEXT_DMG);
+    if (!isWeaponNamedForType(now) && isWeaponNamedForType(was)) return "bad_weapon_name";
+    if (next != weaponInt(was, WEAPON_NEXT) && isWeaponChainBroken(weapon, next, nexts)) return "weapon_loop";
+    int typed = type != weaponInt(was, WEAPON_DMGTYPE);
+    if (isUnitMakingType(type) && dmg > CONTENT_COUNT_MAX && (typed || dmg != weaponLong(was, WEAPON_DMG))) return "out_of_range";
+    int after = weaponAfter(next);
+    if ((next != weaponInt(was, WEAPON_NEXT) || nextDmg != weaponLong(was, WEAPON_NEXT_DMG)) && after >= 0 && after != weapon && makesTooMany(after, nextDmg)) return "out_of_range";
+    if (!typed || !isUnitMakingType(type)) return NULL;
+    for (int w = 0; w <= lastWeaponNumber(); w++) {
+        const unsigned char *record = contentRecord(RECORD_WEAPON, w);
+        if (record && w != weapon && weaponLong(record, WEAPON_NEXT_DMG) > CONTENT_COUNT_MAX && weaponAfter(weaponInt(record, WEAPON_NEXT)) == weapon) return "out_of_range";
+    }
+    for (int m = 0; m <= G32(RVA_MONSTER_COUNT); m++) {
+        const unsigned char *record = contentRecord(RECORD_MONSTER, m);
+        for (int k = 0; record && k < MONSTER_ATTACK_MAX; k++) {
+            const unsigned char *row = record + MONSTER_ATTACKS + (size_t)k * MONSTER_ATTACK_SIZE;
+            if (weaponInt(row, 0) < 1) break;
+            if (weaponInt(row, MONSTER_ATTACK_WEAPON) == weapon && !isSpellAttackType(weaponInt(row, 0)) && weaponLong(row, MONSTER_ATTACK_VALUE) > CONTENT_COUNT_MAX) return "out_of_range";
+        }
+    }
+    return NULL;
+}
+static const char *weaponFieldRefusal(int weapon, int offset, const void *bytes, int width) {
+    const unsigned char *was = contentRecord(RECORD_WEAPON, weapon);
+    unsigned char now[WEAPON_SIZE];
+    if (!was || offset < 0 || width < 0 || offset + width > WEAPON_SIZE) return NULL;
+    memcpy(now, was, sizeof now);
+    memcpy(now + offset, bytes, (size_t)width);
+    return weaponWriteRefusal(weapon, was, now, NULL);
+}
+static int isAttackValue(long long type, long long weapon, long long value) {
+    return isSpellAttackType((int)type) || weapon < 0 || weapon > lastWeaponNumber() || !makesTooMany((int)weapon, value);
 }
 
 typedef struct { int offset, count, stride, valueAt, valueWidth, idWidth; } AbilityPairs;
@@ -908,6 +1051,55 @@ static AbilityPairs abilityPairsOf(int kind) {
     case RECORD_TERRAIN: return (AbilityPairs){TERRAIN_ABILITIES, TERRAIN_ABILITY_PAIRS, 16, 8, 8, 8};
     default: return (AbilityPairs){RITUAL_FX, RITUAL_FX_MAX, RITUAL_FX_SIZE, RITUAL_FX_VALUE, 8, 4};
     }
+}
+
+static int isItemAbilityValue(long long ability, int item, long long value, lua_Integer *min, lua_Integer *max) {
+    *min = INT_MIN, *max = INT_MAX;
+    if (!isUnitOffsetAbility(ability) || ability == MONSTER_ABILITY_FIRSTSHAPE || ability == MONSTER_ABILITY_SECONDSHAPE || ability == MONSTER_ABILITY_SPLIT) return 1;
+    int shape = ability == MONSTER_ABILITY_LANDSHAPE || ability == MONSTER_ABILITY_LANDSHAPE + 1;
+    lua_Integer most = G32(RVA_MONSTER_COUNT);
+    if (shape && most > MONSTER_LANDSHAPE_MAX) most = MONSTER_LANDSHAPE_MAX;
+    *min = -most, *max = most;
+    if (value >= *min && value <= *max) return 1;
+    AbilityPairs a = abilityPairsOf(RECORD_ITEM);
+    const unsigned char *record = contentRecord(RECORD_ITEM, item);
+    for (int i = 0; record && i < a.count; i++) {
+        const int *pair = (const int *)(record + a.offset + (size_t)i * a.stride);
+        if (pair[0] < 1) break;
+        if (pair[0] == ability) return pair[1] == value;
+    }
+    return 0;
+}
+
+static int recordAbilityOf(int kind, const unsigned char *record, long long id, long long *value) {
+    AbilityPairs a = abilityPairsOf(kind);
+    for (int i = 0; record && i < a.count; i++) {
+        const unsigned char *pair = record + a.offset + (size_t)i * a.stride;
+        long long have = a.idWidth == 8 ? *(const long long *)pair : *(const int *)pair;
+        if (have < 1) break;
+        if (have != id) continue;
+        *value = a.valueWidth == 8 ? *(const long long *)(pair + a.valueAt) : *(const int *)(pair + a.valueAt);
+        return 1;
+    }
+    return 0;
+}
+
+static int isRecordAbilityValue(int kind, int index, long long id, long long value, lua_Integer *min, lua_Integer *max) {
+    const unsigned char *record = contentRecord(kind, index);
+    long long held, low, high;
+    if (recordAbilityOf(kind, record, id, &held) && held == value) return 1;
+    int takes = isAbilityNumber(kind, id, value, &low, &high);
+    *min = low, *max = high;
+    if (!takes) return 0;
+    if (kind == RECORD_ITEM) return isItemAbilityValue(id, index, value, min, max);
+    if (kind == RECORD_RITUAL && id == RITUAL_FX_GAINRIT) return *min = -index, *max = G32(RVA_RITUAL_COUNT) - index, isRitualStep(index, value);
+    if (kind != RECORD_MONSTER) return 1;
+    if (!isMonsterAbilityValue(id, index, value)) return monsterOffsetRange(id, index, min, max), 0;
+    if (id > MONSTER_ABILITY_POWER_BASE && id <= G32(RVA_RITPOW_COUNT) && value > CONTENT_LEVEL_DRAWN && recordAbilityOf(kind, record, MONSTER_ABILITY_ALLRIT, &held) && held)
+        return *max = CONTENT_LEVEL_DRAWN, 0;
+    for (int school = MONSTER_ABILITY_POWER_BASE + 1; id == MONSTER_ABILITY_ALLRIT && value && school <= G32(RVA_RITPOW_COUNT); school++)
+        if (recordAbilityOf(kind, record, school, &held) && held > CONTENT_LEVEL_DRAWN) return *min = *max = 0, 0;
+    return 1;
 }
 
 static const char *setRecordAbility(int kind, int index, long long id, lua_Integer value) {
@@ -997,7 +1189,9 @@ static int setRecordWord(lua_State *L, const GameVar *v, int arg) {
         int pairKind = weaponSoundPairKind(word);
         if (pairKind) {
             lua_Integer value = luaL_checkinteger(L, arg + 1);
-            if (value < INT_MIN || value > INT_MAX) return refuseRecordWrite(L, "out_of_range", v->name, index, word);
+            long long low, high;
+            if (value < INT_MIN || value > INT_MAX || !contentNumberTakes(contentNumberRow('W', word, 0), value, &low, &high))
+                return refuseRecordWrite(L, "out_of_range", v->name, index, word);
             int pairs[2 * WEAPON_SOUND_PAIRS_MAX];
             memcpy(pairs, record + WEAPON_SOUND_PAIRS, sizeof pairs);
             int i = 0;
@@ -1024,17 +1218,23 @@ static int setRecordWord(lua_State *L, const GameVar *v, int arg) {
         if (lua_type(L, arg + 1) != LUA_TBOOLEAN) return refuseRecordWrite(L, "needs_boolean", v->name, index, word);
         unsigned long long old = row->size == 4 ? *(const unsigned int *)(record + row->offset) : *(const unsigned long long *)(record + row->offset);
         int on = lua_toboolean(L, arg + 1) == (row->kind == WORD_FLAG);
-        unsigned long long bits = on ? old | row->value : old & ~row->value;
+        unsigned long long bits = on ? (old & ~row->clears) | row->value : old & ~(row->kind == WORD_FLAG ? row->value : row->clears);
+        if (on && row->kind == WORD_FLAG_CLEAR && old & row->clears) bits = old;
         if (kind == RECORD_TERRAIN && row->offset == TERRAIN_FLAGS && !isTerrainFlagsWrite(index, old, bits))
             return refuseRecordWrite(L, "bad_sprite", v->name, index, word);
+        if (kind == RECORD_RITUAL && row->offset == RITUAL_FLAGS && !isRitualLevelWrite(record, *(const int *)(record + RITUAL_LEVEL), bits)) return refuseRecordWrite(L, "bad_level", v->name, index, word);
         unsigned int low = (unsigned int)bits;
         const char *reason = writeContent(kind, index, row->offset, row->size == 4 ? (const void *)&low : (const void *)&bits, row->size == 4 ? 4 : 8);
         return reason ? refuseRecordWrite(L, reason, v->name, index, word) : 0;
     }
-    lua_Integer value = luaL_checkinteger(L, arg + 1), min, max;
+    int named = kind == RECORD_WEAPON && row && isLookWordOffset(row->offset) && lua_type(L, arg + 1) == LUA_TSTRING && !lua_isnumber(L, arg + 1)
+                    ? lookNumberOfScript(L, lua_tostring(L, arg + 1)) : 0;
+    if (named < 0) return refuseRecordWrite(L, "unknown_vfx", v->name, index, word);
+    lua_Integer value = named ? named : luaL_checkinteger(L, arg + 1), min, max;
     if (row && row->kind == WORD_FIELD) {
         recordWordRange(kind, row, &min, &max);
-        if (value < min || value > max) {
+        if (kind == RECORD_WEAPON && row->offset == WEAPON_LOOK && customLookOf(value)) max = value;
+        if (value < min || value > max || !isRecordFieldNumber(kind, record, row, value, &min, &max)) {
             LuaScript *s = luaScriptOf(L);
             refuseLuaCall(s ? s->mod : "?", "coe5.set", "out_of_range", "name=%s index=%d word=%s value=%lld min=%lld max=%lld", v->name, index, word,
                           (long long)value, (long long)min, (long long)max);
@@ -1054,11 +1254,11 @@ static int setRecordWord(lua_State *L, const GameVar *v, int arg) {
         else if (row->size == 2) *(short *)bytes = (short)value;
         else if (row->size == 4) *(int *)bytes = (int)value;
         else *(long long *)bytes = value;
-        const char *reason = writeContent(kind, index, row->offset, bytes, row->size);
+        const char *reason = kind == RECORD_WEAPON ? weaponFieldRefusal(index, row->offset, bytes, row->size) : NULL;
+        if (!reason) reason = writeContent(kind, index, row->offset, bytes, row->size);
         return reason ? refuseRecordWrite(L, reason, v->name, index, word) : 0;
     }
-    if (kind == RECORD_MONSTER && !isMonsterAbilityValue(ability, index, value)) {
-        monsterOffsetRange(ability, index, &min, &max);
+    if (!isRecordAbilityValue(kind, index, ability, value, &min, &max)) {
         LuaScript *s = luaScriptOf(L);
         refuseLuaCall(s ? s->mod : "?", "coe5.set", "out_of_range", "name=%s index=%d word=%s value=%lld min=%lld max=%lld", v->name, index, word,
                       (long long)value, (long long)min, (long long)max);
@@ -1185,8 +1385,8 @@ static int lGet(lua_State *L) {
     case T_UNIT_STRENGTH: lua_pushinteger(L, unitStrengthFor((int)lua_tointeger(L, 2), (int)lua_tointeger(L, 3))); break;
     case T_UNIT_VISIBLE: lua_pushboolean(L, unitVisibleToNow((int)lua_tointeger(L, 2), (int)lua_tointeger(L, 3))); break;
     case T_UNIT_ARMOR: {
-        int armor = unitArmorNow((int)lua_tointeger(L, 2));
-        if (armor < 0) lua_pushnil(L);
+        int armor = 0;
+        if (!unitArmorNow((int)lua_tointeger(L, 2), &armor)) lua_pushnil(L);
         else lua_pushinteger(L, armor);
         break;
     }
@@ -1244,7 +1444,7 @@ static int lGet(lua_State *L) {
         int commander = (int)lua_tointeger(L, 2), unit = livingCommanderUnit(commander), level;
         if (unit < 0) lua_pushnil(L);
         else if (v->type == T_COMMANDER_MOVE_FLAGS) lua_pushinteger(L, (lua_Integer)commanderMoveFlags(commander));
-        else if (v->type == T_COMMANDER_SPELL_LEVEL) lua_pushinteger(L, GAME_FN(int (*)(int, int), RVA_UNIT_PATH_LEVEL)(unit, -1));
+        else if (v->type == T_COMMANDER_SPELL_LEVEL) lua_pushinteger(L, unitPathLevelThroughSite(unit, -1));
         else {
             int school = commanderRitpowOf(commander, &level);
             lua_pushinteger(L, v->type == T_COMMANDER_RITPOW ? school : level);
@@ -1260,7 +1460,7 @@ static int lGet(lua_State *L) {
         if (previewWorldOn()) lua_pushinteger(L, G32(RVA_WHEEL));
         else lua_pushnil(L);
         break;
-    case T_SLOT_CITADELS: lua_pushinteger(L, GAME_FN(int (*)(int), RVA_AI_COUNT_CITADELS)((int)lua_tointeger(L, 2))); break;
+    case T_SLOT_CITADELS: lua_pushinteger(L, playerCitadelsNow((int)lua_tointeger(L, 2))); break;
     case T_RECORD_WORD: {
         const char *word = luaL_checkstring(L, arg);
         int weapon = (int)lua_tointeger(L, 2), chainBare;
@@ -1281,7 +1481,7 @@ static int lGet(lua_State *L) {
     }
     case T_AI_ATTACK_MARGIN: lua_pushinteger(L, aiAttackMarginNow); break;
     case T_SLOT_ABILITY:
-        lua_pushinteger(L, GAME_FN(int (*)(int, int, int), RVA_PLAYER_ABILITY)((int)lua_tointeger(L, 2), (int)lua_tointeger(L, 3), v->size));
+        lua_pushinteger(L, playerAbilityThroughSite((int)lua_tointeger(L, 2), (int)lua_tointeger(L, 3), v->size));
         break;
     case T_UNIT_STATE_FLAGS: {
         unsigned long long flags = 0;
@@ -1339,8 +1539,8 @@ static const struct { const char *name; lua_Integer min, max; } GAME_VAR_RANGES[
     {"launchMapWidth", INT_MIN, MAP_COLUMNS_MAX}, {"launchMapHeight", INT_MIN, MAP_COLUMN_SQUARES},
     {"society", 0, SOCIETY_TABLE_MAX - 1},
     {"playerClass", INT_MIN, LAST_MOD_CLASS_SLOT},
-    {"playerAi", INT_MIN, AI_LEVEL_TABLE_MAX - 1},
-    {"startDefault", 0, 2}, {"northPart", -1, 100}, {"southPart", -1, 100}, {"wilder", 0, 2},
+    {"playerAiLevel", INT_MIN, AI_LEVEL_TABLE_MAX - 1},
+    {"startPositionsDefault", 0, 2}, {"northPart", -1, 100}, {"southPart", -1, 100}, {"wilder", 0, 2},
     {"mouseButtons", 0, 7},
     {"fullscreen", 0, 2}, {"battleGrid", 0, 1},
     {"aiMoveDelay", 0, 10000},
@@ -1370,7 +1570,7 @@ static const struct { const char *name; lua_Integer min, max; } GAME_VAR_RANGES[
     {"battleWidth", BATTLE_WIDTH_FIRST, BATTLE_WIDTH_MAX},
     {"sampleHighest", -1, SAMPLE_SLOT_LAST},
     {"autoNameLastIndex", -1, AUTO_NAME_LIST_SIZE - 1},
-    {"playerFixedClass", INT_MIN, LAST_MOD_CLASS_SLOT}, {"playerFixedAi", INT_MIN, AI_LEVEL_TABLE_MAX - 1},
+    {"playerFixedClass", INT_MIN, LAST_MOD_CLASS_SLOT}, {"playerFixedAiLevel", INT_MIN, AI_LEVEL_TABLE_MAX - 1},
     {"mapViewPlane", 0, INT_MAX},
     {"squareOwner", -1, INT_MAX},
     {"squareItem", -1, INT_MAX},
@@ -1378,7 +1578,7 @@ static const struct { const char *name; lua_Integer min, max; } GAME_VAR_RANGES[
     {"planeHeight", 0, MAP_COLUMN_SQUARES}, {"elysiumWidth", 0, MAP_COLUMNS_MAX}, {"elysiumHeight", 0, MAP_COLUMN_SQUARES},
     {"planeLastIndex", -1, INT_MAX}, {"mapPlaneIndex", -1, INT_MAX},
     {"mapFilePlane", 0, 9},
-    {"worldNorthPart", 0, 100}, {"worldSouthPart", 0, 100},
+    {"genNorthPercent", 0, 100}, {"genSouthPercent", 0, 100},
     {"season", 0, 3},
     {"messageLastIndex", -1, MESSAGE_RECORDS - 1},
     {"enchantLastIndex", -1, ENCHANTS_MAX - 1}, {"enchantCaster", -1, UNIT_TABLE_MAX - 1}, {"enchantOwner", -1, INT_MAX},
@@ -1389,9 +1589,9 @@ static const struct { const char *name; lua_Integer min, max; } GAME_VAR_RANGES[
     {"squareArmyOwner", -1, INT_MAX}, {"squareRememberedBattleStrength", -1, INT_MAX}, {"squareRememberedStrength", -1, INT_MAX},
     {"playerRitualCasts", 0, COMMANDER_CAST_MAX}, {"unitRitualCasts", 0, COMMANDER_CAST_MAX},
     {"unitItem", -1, INT_MAX}, {"unitBattleX", 0, BATTLE_WIDTH_MAX - 1}, {"unitBattleY", 0, BATTLE_ROWS - 1}, {"uiWheel", INT_MIN, INT_MAX},
-    {"monsterSprite", 0, MONSTER_SPRITE_END - 1}, {"itemSlotType", 0, ITEM_TYPE_LAST}, {"ritualTerrain", INT_MIN, TERRAIN_TABLE_MAX - 1},
+    {"monsterSprite", 0, MONSTER_SPRITE_END - 1}, {"itemSlotType", 0, ITEM_TYPE_LAST}, {"ritualTerrain", TERRAIN_MATCH_CODE_MIN, TERRAIN_TABLE_MAX - 1},
     {"ritualCostType", INT_MIN, RITUAL_COST_TYPE_LAST}, {"ritualEffect", INT_MIN, RITUAL_EFFECT_ID_COUNT - 1},
-    {"monsterAttackWeapon", -1, INT_MAX},
+    {"monsterAttackWeaponOrPath", -1, INT_MAX}, {"weaponAoe", -WEAPON_STRIKES_MAX, WEAPON_AOE_MAX},
 };
 
 static const struct { const char *name; double min, max; } GAME_VAR_FLOAT_RANGES[] = {
@@ -1430,6 +1630,8 @@ static int lastPlaneInUse(void) {
     int last = G32(RVA_LAST_PLANE);
     return last < lastPlaneRecord() ? last : lastPlaneRecord();
 }
+static int widestMap(void) { return G32(RVA_MAP_W) >= MAP_COLUMNS_MAX ? MAP_COLUMNS_MAX : MAP_COLUMNS_MAX - 1; }
+static int highestMap(void) { return G32(RVA_MAP_H) >= MAP_COLUMN_SQUARES ? MAP_COLUMN_SQUARES : MAP_COLUMN_SQUARES - 1; }
 static const struct { const char *name; int (*last)(void); } GAME_VAR_LAST[] = {
     {"activePlayer", lastPlayerSlot}, {"battleAttacker", lastPlayerSlot}, {"battleDefender", lastPlayerSlot},
     {"battleWinner", lastPlayerSlot}, {"enchantOwner", lastPlayerSlot}, {"eventPlayer", lastPlayerSlot},
@@ -1441,7 +1643,8 @@ static const struct { const char *name; int (*last)(void); } GAME_VAR_LAST[] = {
     {"commanderRitual", lastRitualSlot}, {"commanderRepeatRitual", lastRitualSlot}, {"commanderRitualPlan", lastRitualSlot},
     {"enchantRitual", lastRitualSlot}, {"unitKnownSpell", lastSpellSlot}, {"unitMemorizedSpell", lastSpellSlot},
     {"squareArmyOwner", lastPlayerSlot}, {"unitItem", lastItemNumber}, {"unitBattleX", lastBattleColumn},
-    {"monsterAttackWeapon", lastWeaponNumber},
+    {"mapWidth", widestMap}, {"mapHeight", highestMap},
+    {"monsterAttackWeaponOrPath", lastWeaponNumber},
 };
 
 static void gameVarRange(const GameVar *v, lua_Integer *min, lua_Integer *max) {
@@ -1627,13 +1830,14 @@ static int setTempAbility(int unit, int ability, int value) {
         G16(id) = (short)ability;
         G32(RVA_UNIT_TEMP_ABILITY_VALUES + (size_t)unit * UNIT_SIZE + (size_t)i * 4) = value;
         if (!has && i + 1 < UNIT_TEMP_ABILITIES) G16(id + 2) = 0;
+        noteWallWordGiven(ability);
         return 1;
     }
     return 0;
 }
 
-static const char *writeUnitAbility(int unit, int ability, int value, lua_Integer *own) {
-    *own = INT_MIN;
+static const char *writeUnitAbility(int unit, int ability, int value, lua_Integer *min, lua_Integer *max) {
+    lua_Integer offsetMin, offsetMax;
     if (!unitAliveInTable(unit)) return "no_unit";
     if (ability < 1) return "bad_ability";
     unsigned char *ids = GAME_PTR(RVA_UNIT_TEMP_ABILITY_IDS + (size_t)unit * UNIT_SIZE);
@@ -1648,14 +1852,15 @@ static const char *writeUnitAbility(int unit, int ability, int value, lua_Intege
             memcpy(ids + (size_t)i * 2, &freed, 2), memcpy(values + (size_t)i * 4, &none, 4);
         }
     int total = unitAbilityTotal(unit, ability, 0);
-    *own = total;
     if (total == value) return NULL;
     const char *reason = NULL;
-    if (!setTempAbility(unit, ability, value)) reason = "no_room";
+    int own = total;
+    if (unitOffsetRange(ability, unit, &offsetMin, &offsetMax) && value > offsetMax) reason = "out_of_range", *max = offsetMax;
+    else if (!setTempAbility(unit, ability, value)) reason = "no_room", *min = own;
     else if ((total = unitAbilityTotal(unit, ability, 0)) != value) {
         long long lowered = (long long)value - ((long long)total - value);
         if (lowered >= INT_MIN && lowered <= INT_MAX && setTempAbility(unit, ability, (int)lowered)) total = unitAbilityTotal(unit, ability, 0);
-        if (total != value) reason = "below_own";
+        if (total != value) reason = "below_own", *min = own;
     }
     if (reason) memcpy(ids, oldIds, sizeof oldIds), memcpy(values, oldValues, sizeof oldValues);
     return reason;
@@ -1708,6 +1913,32 @@ static int setKeyHeld(lua_State *L, const GameVar *v, int arg) {
     return 1;
 }
 
+static int refuseOffsetWrite(lua_State *L, const GameVar *v, lua_Integer value) {
+    int first = (int)lua_tointeger(L, 2), at = (int)lua_tointeger(L, 3);
+    if (!strcmp(v->name, "playerBlessingListId")) {
+        if (!isUnitOffsetAbility(value)) return 0;
+        LuaScript *s = luaScriptOf(L);
+        refuseLuaCall(s ? s->mod : "?", "coe5.set", "bad_ability", "name=%s player=%d place=%d ability=%lld", v->name, first, at, (long long)value);
+        return 1;
+    }
+    int idWrite = !strcmp(v->name, "unitTempAbilityId"), valueWrite = !strcmp(v->name, "unitTempAbilityValue"), monsterWrite = !strcmp(v->name, "unitMonster");
+    if (monsterWrite && value < 0) return 0;
+    if (!idWrite && !valueWrite && !monsterWrite) return 0;
+    for (int i = monsterWrite ? 0 : at; i < (monsterWrite ? UNIT_TEMP_ABILITIES : at + 1); i++) {
+        int id = idWrite ? (short)value : (short)G16(RVA_UNIT_TEMP_ABILITY_IDS + (size_t)first * UNIT_SIZE + (size_t)i * 2);
+        int held = valueWrite ? (int)value : G32(RVA_UNIT_TEMP_ABILITY_VALUES + (size_t)first * UNIT_SIZE + (size_t)i * 4);
+        lua_Integer min, max;
+        if (monsterWrite && !id) return 0;
+        if (!unitOffsetRange(id, first, &min, &max)) continue;
+        if (monsterWrite) monsterOffsetRange(id, (short)value, &min, &max);
+        if (held <= max) continue;
+        LuaScript *s = luaScriptOf(L);
+        refuseLuaCall(s ? s->mod : "?", "coe5.set", "out_of_range", "name=%s unit=%d place=%d ability=%d value=%d max=%lld", v->name, first, i, id, held, (long long)max);
+        return 1;
+    }
+    return 0;
+}
+
 static int setComputedValue(lua_State *L, const GameVar *v, unsigned char *p, int arg) {
     int integer = v->type == T_ARMY_OWNER || v->type == T_UNIT_AP_LEFT || v->type == T_UNIT_BATTLE_X || v->type == T_UNIT_BATTLE_Y ||
                   v->type == T_REMEMBERED_STRENGTH || v->type == T_CAST_COUNT || v->type == T_UNIT_RITUAL_CASTS || v->type == T_UNIT_ITEM ||
@@ -1751,7 +1982,7 @@ static int setComputedValue(lua_State *L, const GameVar *v, unsigned char *p, in
     if (v->type == T_UNIT_ABILITY) {
         min = INT_MIN, max = INT_MAX;
         if (value < min || value > max) return refusedSetValue(L, "out_of_range", v, value, min, max);
-        const char *reason = writeUnitAbility((int)lua_tointeger(L, 2), (int)lua_tointeger(L, 3), (int)value, &min);
+        const char *reason = writeUnitAbility((int)lua_tointeger(L, 2), (int)lua_tointeger(L, 3), (int)value, &min, &max);
         if (reason) return refusedSetValue(L, reason, v, value, min, max);
         return 1;
     }
@@ -1785,13 +2016,13 @@ static int setComputedValue(lua_State *L, const GameVar *v, unsigned char *p, in
 static const struct { const char *name; int kind, nameSize; } CONTENT_VALUES[] = {
     {"monsterName", CONTENT_MONSTER, MONSTER_NAME_SIZE}, {"monsterSprite", CONTENT_MONSTER, 0}, {"monsterHp", CONTENT_MONSTER, 0},
     {"monsterTraitFlags", CONTENT_MONSTER, 0}, {"monsterMoveFlags", CONTENT_MONSTER, 0}, {"monsterAttackType", CONTENT_MONSTER, 0},
-    {"monsterAttackWeapon", CONTENT_MONSTER, 0}, {"monsterAttackValue", CONTENT_MONSTER, 0}, {"monsterAbility", CONTENT_MONSTER, 0},
+    {"monsterAttackWeaponOrPath", CONTENT_MONSTER, 0}, {"monsterAttackValue", CONTENT_MONSTER, 0}, {"monsterAbility", CONTENT_MONSTER, 0},
     {"itemName", CONTENT_ITEM, ITEM_NAME_SIZE}, {"itemSlotType", CONTENT_ITEM, 0},
-    {"className", CONTENT_CLASS, CLASS_NAME_SIZE}, {"classLeader", CONTENT_CLASS, MONSTER_NAME_SIZE},
+    {"className", CONTENT_CLASS, CLASS_NAME_SIZE}, {"classLeaderMonsterName", CONTENT_CLASS, MONSTER_NAME_SIZE},
     {"classStartArmy", CONTENT_CLASS, CLASS_START_UNIT_SIZE}, {"classStandardTroops", CONTENT_CLASS, 0}, {"classAbility", CONTENT_CLASS, 0},
-    {"classRecruitName", CONTENT_CLASS_RECRUITS, MONSTER_NAME_SIZE}, {"classRecruitCount", CONTENT_CLASS_RECRUITS, 0},
+    {"classRecruitName", CONTENT_CLASS_RECRUITS, MONSTER_NAME_SIZE}, {"classRecruitUnitCount", CONTENT_CLASS_RECRUITS, 0},
     {"terrainName", CONTENT_TERRAIN, TERRAIN_GOLD}, {"terrainFlags", CONTENT_TERRAIN, 0}, {"terrainIncome", CONTENT_TERRAIN, 0},
-    {"ritualName", CONTENT_RITUAL, RITUAL_NAME_SIZE}, {"ritualString", CONTENT_RITUAL, RITUAL_STRING_SIZE}, {"ritualRitpow", CONTENT_RITUAL, 0},
+    {"ritualName", CONTENT_RITUAL, RITUAL_NAME_SIZE}, {"ritualString", CONTENT_RITUAL, RITUAL_STRING_SIZE}, {"ritualSchool", CONTENT_RITUAL, 0},
     {"ritualLevel", CONTENT_RITUAL, 0}, {"ritualCostType", CONTENT_RITUAL, 0}, {"ritualCost", CONTENT_RITUAL, 0},
     {"ritualTerrain", CONTENT_RITUAL, 0}, {"ritualEffect", CONTENT_RITUAL, 0}, {"ritualEffectValue", CONTENT_RITUAL, 0},
     {"ritualFlags", CONTENT_RITUAL, 0}, {"ritualSummons", CONTENT_RITUAL, 0}, {"ritualCasterMaxCast", CONTENT_CASTER_MAX_CAST, 0},
@@ -1848,13 +2079,17 @@ static int setContentValue(lua_State *L, const GameVar *v, unsigned char *p, int
                                            : luaL_error(L, "%s: index %d out of range", v->name, index);
     if (!record) return luaL_error(L, "%s: index %d out of range", v->name, index);
     int offset = (int)(p - record);
+    if (kind == CONTENT_RITUAL && ((offset == RITUAL_LEVEL && !isRitualLevelWrite(record, value, *(const unsigned long long *)(record + RITUAL_FLAGS))) ||
+                                   (offset == RITUAL_FLAGS && !isRitualLevelWrite(record, *(const int *)(record + RITUAL_LEVEL), (unsigned long long)value))))
+        return refuseContentWrite(L, "bad_level", v, index, value);
     if (v->type == T_STR) {
         const char *text = luaL_checkstring(L, arg);
         int size = CONTENT_VALUES[row].nameSize;
         char field[RITUAL_STRING_SIZE] = {0};
         snprintf(field, (size_t)size, "%s", text);
         int appends = shape.list == LIST_TO_EMPTY_NAME && !*p && field[0] && at2 + 1 < v->count2;
-        reason = writeContent(kind, index, offset, field, size);
+        if (kind == CONTENT_WEAPON) reason = weaponFieldRefusal(index, offset, field, size);
+        if (!reason) reason = writeContent(kind, index, offset, field, size);
         if (!reason && appends && p[v->stride2]) {
             char ended = 0;
             reason = writeContent(kind, index, offset + v->stride2, &ended, 1);
@@ -1884,15 +2119,20 @@ static int setContentValue(lua_State *L, const GameVar *v, unsigned char *p, int
         int field = terrainIncomeField(at2);
         short n = (short)value;
         if (field < 0) return refuseContentWrite(L, "no_field", v, index, value);
+        for (size_t i = 0; i < sizeof RECORD_WORDS / sizeof RECORD_WORDS[0]; i++) {
+            const RecordWord *word = &RECORD_WORDS[i];
+            lua_Integer low, high;
+            if (word->record == RECORD_TERRAIN && word->kind == WORD_FIELD && word->offset == field && !isRecordFieldNumber(RECORD_TERRAIN, record, word, value, &low, &high))
+                return refuseContentWrite(L, "out_of_range", v, index, value);
+        }
         reason = writeContent(kind, index, field, &n, 2);
         break;
     }
     case T_CLASS_ABILITY:
     case T_MONSTER_ABILITY:
         if (at2 < 1) return refuseContentWrite(L, "bad_ability", v, index, value);
-        if (v->type == T_MONSTER_ABILITY && !isMonsterAbilityValue(at2, index, value)) {
-            lua_Integer min, max;
-            monsterOffsetRange(at2, index, &min, &max);
+        lua_Integer min, max;
+        if (!isRecordAbilityValue(v->type == T_CLASS_ABILITY ? RECORD_CLASS : RECORD_MONSTER, index, at2, value, &min, &max)) {
             LuaScript *s = luaScriptOf(L);
             refuseLuaCall(s ? s->mod : "?", "coe5.set", "out_of_range", "name=%s index=%d ability=%d value=%lld min=%lld max=%lld", v->name, index, at2,
                           (long long)value, (long long)min, (long long)max);
@@ -1909,6 +2149,10 @@ static int setContentValue(lua_State *L, const GameVar *v, unsigned char *p, int
         int end = monsterAttackEnd(record), field = (int)(v->addr - (RVA_MONSTER_TABLE + MONSTER_ATTACKS));
         if (at2 > end) return luaL_error(L, "%s: index %d past end of list", v->name, at2);
         long long wide = value;
+        const unsigned char *attack = record + MONSTER_ATTACKS + (size_t)at2 * MONSTER_ATTACK_SIZE;
+        if (!isAttackValue(field ? weaponInt(attack, 0) : value, field == MONSTER_ATTACK_WEAPON ? value : weaponInt(attack, MONSTER_ATTACK_WEAPON),
+                           field == MONSTER_ATTACK_VALUE ? value : weaponLong(attack, MONSTER_ATTACK_VALUE)))
+            return refuseContentWrite(L, "out_of_range", v, index, value);
         reason = writeContent(kind, index, MONSTER_ATTACKS + at2 * MONSTER_ATTACK_SIZE + field, &wide, 8);
         if (!reason && at2 == end && monsterAttackEnd(record) > end && end + 1 < MONSTER_ATTACK_MAX && monsterAttackEnd(record) > end + 1) {
             long long ended = 0;
@@ -1923,7 +2167,8 @@ static int setContentValue(lua_State *L, const GameVar *v, unsigned char *p, int
             return refuseContentWrite(L, "bad_sprite", v, index, value);
         int endsBefore = shape.list == LIST_TO_BELOW_ZERO_I32 ? *(const int *)p < 0 : shape.list == LIST_TO_BELOW_ONE_I32 ? *(const int *)p < 1 : 0;
         int keyAppends = !shape.nameBack && endsBefore && (shape.list == LIST_TO_BELOW_ZERO_I32 ? value >= 0 : value >= 1) && at2 + 1 < v->count2;
-        reason = writeContent(kind, index, offset, &wide, width);
+        if (kind == CONTENT_WEAPON) reason = weaponFieldRefusal(index, offset, &wide, width);
+        if (!reason) reason = writeContent(kind, index, offset, &wide, width);
         if (!reason && keyAppends) {
             int ended = shape.list == LIST_TO_BELOW_ZERO_I32 ? -1 : 0;
             if (shape.list == LIST_TO_BELOW_ZERO_I32 ? *(const int *)(p + v->stride2) >= 0 : *(const int *)(p + v->stride2) >= 1)
@@ -1934,13 +2179,74 @@ static int setContentValue(lua_State *L, const GameVar *v, unsigned char *p, int
     return reason ? refuseContentWrite(L, reason, v, index, value) : 0;
 }
 
+static int setContentOnce(lua_State *L, const GameVar *v, unsigned char *p, int arg) {
+    return v->type == T_RECORD_WORD ? setRecordWord(L, v, arg) : setContentValue(L, v, p, arg);
+}
+static int setContentAgain(lua_State *L) {
+    const GameVar *v;
+    int arg = 2;
+    unsigned char *p = gameVarAddress(L, &v, &arg, 1);
+    return setContentOnce(L, v, p, arg);
+}
+
+static int isConsoleLineRunning(void);
+static int isContentSetTyped(lua_State *L) {
+    lua_Debug ar;
+    if (isConsoleLineRunning()) return 1;
+    for (int level = 1; lua_getstack(L, level, &ar); level++) {
+        lua_getinfo(L, "S", &ar);
+        if (ar.what[0] != 'C') return !strcmp(ar.source, CONSOLE_CHUNK_NAME);
+    }
+    return consoleLineRuns(luaScriptOf(L));
+}
+
+static void noteConsoleContentSet(void);
+
+static int setContent(lua_State *L, const GameVar *v, unsigned char *p, int arg) {
+    int index = (int)lua_tointeger(L, 2), typed = isContentSetTyped(L);
+    int kind = v->type == T_RECORD_WORD ? contentRecordKindOf(v->size, 0) : contentRecordKindOf(CONTENT_VALUES[contentValueRow(v)].kind, 0);
+    ContentUnder *under = typed ? keepContentUnder(kind, index) : contentUnderOf(kind, index);
+    contentWriteUnlisted = 0;
+    if (!under && typed && contentRecord(kind, index)) {
+        refuseLuaCall(runningLuaMod(), "coe5.set", "out_of_memory", "name=%s index=%d", v->name, index);
+        return 0;
+    }
+    if (!under) return setContentOnce(L, v, p, arg);
+    int writes = contentUnlistedWrites, top = lua_gettop(L);
+    contentWriteUnlisted = 1;
+    setContentOnce(L, v, p, arg);
+    contentWriteUnlisted = 0;
+    if (typed && contentUnlistedWrites != writes) noteConsoleContentSet();
+    if (typed || under->made) return 0;
+    ContentState stands = keepContentState(kind, index);
+    if (!stands.record || !lua_checkstack(L, top + 2)) {
+        freeContentState(&stands);
+        refuseLuaCall(runningLuaMod(), "coe5.set", "out_of_memory", "name=%s index=%d kept_in_saves=0", v->name, index);
+        return 0;
+    }
+    putContentState(&under->state);
+    lua_pushcfunction(L, setContentAgain);
+    for (int i = 1; i <= top; i++) lua_pushvalue(L, i);
+    if (lua_pcall(L, top, 0, 0) != LUA_OK) lua_pop(L, 1);
+    ContentState kept = keepContentState(kind, index);
+    if (kept.record) freeContentState(&under->state), under->state = kept;
+    putContentState(&stands);
+    freeContentState(&stands);
+    return 0;
+}
+
 static int lSet(lua_State *L) {
     const GameVar *v;
     int arg = 2;
     unsigned char *p = gameVarAddress(L, &v, &arg, 1);
-    if (v->type == T_RECORD_WORD && p) return setRecordWord(L, v, arg);
+    if (v->type == T_RECORD_WORD && p) return setContent(L, v, p, arg);
     if (!v->writable) return luaL_error(L, "game variable '%s' is read-only", v->name);
-    if (contentValueRow(v) >= 0) return setContentValue(L, v, p, arg);
+    if ((v->type == T_STR || v->type == T_FRAME_STR || v->type == T_PTR_STR) && lua_type(L, arg) == LUA_TSTRING &&
+        textDrawsNothing(lua_tostring(L, arg))) {
+        refuseLuaCall(runningLuaMod(), "coe5.set", "text_draws_nothing", "name=%s", v->name);
+        return 0;
+    }
+    if (contentValueRow(v) >= 0) return setContent(L, v, p, arg);
     if (v->type == T_PLANE_TINT) return setPlaneTintValue(L, arg);
     int pastListEnd = !p && gameVarShape(v).list != LIST_NONE;
     if (!p && !pastListEnd) return luaL_error(L, "%s can only be set while a wrap of its site runs", v->name);
@@ -1968,6 +2274,7 @@ static int lSet(lua_State *L) {
                           (long long)value, (long long)min, (long long)max);
             return 0;
         }
+        if (p && refuseOffsetWrite(L, v, value)) return 0;
     }
     int isFlag = v->type == T_FLAG_U8 || v->type == T_FLAG_I32 || v->type == T_FLAG_I16 || v->type == T_FLAG_TWO;
     if (isFlag && lua_type(L, arg) != LUA_TBOOLEAN) {
@@ -2027,7 +2334,15 @@ static int lSet(lua_State *L) {
         refuseLuaCall(s ? s->mod : "?", "coe5.set", "not_writable", "name=%s", v->name);
     }
     }
-    if (appends && *(short *)p > endMark && lua_tointeger(L, arg - 1) + 1 < v->count2) *(short *)(p + v->stride2) = endMark;
+    if (appends && *(short *)p > endMark) {
+        lua_Integer next = lua_tointeger(L, arg - 1) + 1;
+        if (v->addr != RVA_COMMANDER_KNOWN_RITUALS) {
+            if (next < v->count2) *(short *)(p + v->stride2) = endMark;
+        } else if (next < knownRitualsMax()) *knownRitualEntry((int)lua_tointeger(L, 2), (int)next) = endMark;
+    }
+    if (v->addr == RVA_UNIT_TEMP_ABILITY_IDS) noteWallWordGiven(*(short *)p);
+    if (v->addr == RVA_PLAYER_BLESSINGS) noteWallWordGiven(*(int *)p);
+    if (v->addr == RVA_PLAYER_BLESSINGS + 4) noteWallWordGiven(*(int *)(p - 4));
     if (!strcmp(v->name, "unitCommander")) flushCommanderCache(oldLeader), flushCommanderCache(*(int *)p);
     if (!strcmp(v->name, "unitApUsed")) flushArmyApCaches((int)((p - GAME_PTR(v->addr)) / UNIT_SIZE));
     if (!strcmp(v->name, "loadedGame") && lua_tointeger(L, arg)) {

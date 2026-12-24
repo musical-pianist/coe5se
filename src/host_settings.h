@@ -19,9 +19,9 @@ static int hostSettingValueOf(const ModSetting *s) {
         if (!p->refused++)
             refuseIniLine(s->isKey ? "key" : s->optionCount ? "choice" : "onoff", s->mod, "out_of_range", "name=%s value=%d max=%d from=host", s->name, p->value,
                           s->isKey ? -1 : max);
-        return s->defaultValue;
+        return settingDeclaredDefault(s);
     }
-    return s->defaultValue;
+    return settingDeclaredDefault(s);
 }
 
 static void addHostSettingsChunk(SaveList *list) {
@@ -33,7 +33,7 @@ static void addHostSettingsChunk(SaveList *list) {
     saveBufferInt(&b, 0);
     for (int i = 0; i < settingCount; i++) {
         const ModSetting *s = settings[i];
-        if (!s->declared || s->rejected || s->value == s->defaultValue) continue;
+        if (!s->declared || s->rejected || s->value == settingDeclaredDefault(s)) continue;
         if (!strcmp(s->mod, COE5SE_MOD) || modClassNow(s->mod) != LUA_CLASS_CONTENT) continue;
         saveBufferString(&b, s->mod);
         saveBufferString(&b, s->name);

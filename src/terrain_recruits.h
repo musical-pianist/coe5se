@@ -2,10 +2,10 @@
 
 #define TERRAIN_RECRUITS_END (-999)
 
-enum { TR_ADD_UNIT, TR_ADD_MERC, TR_ADD_COM, TR_CLEAR, TR_XCOST, TR_TEMPLE, TR_LIBRARY, TR_ATAVI, TR_LIMITER, TR_TERRAIN, TR_WORDS };
+enum { TR_ADD_UNIT, TR_ADD_MERC, TR_ADD_COM, TR_CLEAR, TR_XCOST, TR_TEMPLE, TR_LIBRARY, TR_ATAVI, TR_TERRAIN_SQUARES, TR_LIMITER, TR_TERRAIN, TR_WORDS };
 
 static const char *const TERRAIN_RECRUIT_WORDS[TR_WORDS] = {
-    "addunitrec", "addmercrec", "addcomrec", "clearrec", "recxcost", "templerec", "libraryrec", "atavirec", "reclimiter", "recterr",
+    "addunitrec", "addmercrec", "addcomrec", "clearrec", "recxcost", "templerec", "libraryrec", "atavirec", TERRAIN_REC_WORD, "reclimiter", "recterr",
 };
 
 static struct {
@@ -116,11 +116,13 @@ static void clearTerrainRecruits(int terrain) {
     for (int i = 0; i < terrainRecruits.count; i++) {
         if (*terrainRecruitInt(i, RECRUIT_TERRAIN) == terrain) {
             moveTerrainListRecBonuses(i, -1);
+            moveTerrainListMixedOffer(i, -1);
             continue;
         }
         if (kept != i) {
             memcpy(terrainRecruitAt(kept), terrainRecruitAt(i), CLASS_RECRUIT_SIZE);
             moveTerrainListRecBonuses(i, kept);
+            moveTerrainListMixedOffer(i, kept);
         }
         kept++;
     }
@@ -153,9 +155,9 @@ static int terrainRecruitLineHook(const char *line, size_t len, int mod, int lev
     if (level != 2) return 0;
     int terrain = G32(RVA_TERRAIN_CURRENT);
     if (terrain < 0 || G32(RVA_CLASS_CURRENT) >= 0) return 0;
-    int word = terrainRecruitWordOf(line, len), flagWord = word == TR_WORDS ? recFlagWordOf(line, len) : RF_WORDS;
-    if (word == TR_WORDS && flagWord == RF_WORDS) return 0;
-    const char *name = word < TR_WORDS ? TERRAIN_RECRUIT_WORDS[word] : recFlagWords[flagWord];
+    int word = terrainRecruitWordOf(line, len), flagWord = word == TR_WORDS ? recFlagWordOf(line, len) : RF_WORDS, mixedWord = mixedRecruitWordOf(line, len);
+    if (word == TR_WORDS && flagWord == RF_WORDS && mixedWord == MX_WORDS) return 0;
+    const char *name = word < TR_WORDS ? TERRAIN_RECRUIT_WORDS[word] : flagWord < RF_WORDS ? recFlagWords[flagWord] : mixedRecruitWords[mixedWord];
     if (!featureOn(FEATURE_MOD_SETTINGS)) {
         refuseC5mLine(name, spellModName(mod), "site_unavailable", "line=%d", G32(RVA_MOD_LINE));
         return 1;
@@ -177,9 +179,11 @@ static int terrainRecruitLineHook(const char *line, size_t len, int mod, int lev
     int i = terrainRecruits.last;
     if (i < 0) return 1;
     if (flagWord < RF_WORDS) setRecFlag(flagWord, line, len, terrainRecruitAt(i), 1, mod);
+    else if (mixedWord < MX_WORDS) readMixedRecruitWord(mixedWord, line + len, REC_BONUS_TERRAIN_LIST, i, mod);
     else if (word == TR_XCOST) setTerrainRecruitCost(i, line);
     else if (word == TR_TERRAIN) *terrainRecruitInt(i, RECRUIT_TERRAIN) = terrainRecruitIntArg(line, 0);
     else if (word == TR_LIMITER) addTerrainRecruitLimiter(i, line, len, mod);
+    else if (word == TR_TERRAIN_SQUARES) readTerrainRecWord(line + len, REC_BONUS_TERRAIN_LIST, i, mod);
     else {
         int kind = recBonusKindOf(line, len);
         *terrainRecruitInt(i, RECRUIT_FLAGS) |= REC_BONUS_WORDS[kind].flag;

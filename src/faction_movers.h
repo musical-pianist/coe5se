@@ -78,10 +78,8 @@ static int moverUnitCommander(int unit) {
 static void moverSitepop(int slot, int x, int y, const char *group) { GAME_FN(void (*)(int, int, int, int, const char *), RVA_SITEPOP)(slot, x, y, 0, group); }
 #endif
 
-static void moverPlaneShiftMonsters(int plane, int percent, int each, const char *name) {
-#ifndef __APPLE__
-    GAME_FN(void (*)(int, int, int, const char *), RVA_PLANE_SPAWN_CHANCE)(plane, percent, each, name);
-#else
+#ifdef __APPLE__
+static void planeShiftMonstersMac(int plane, int percent, int each, const char *name) {
     int x0 = planeField(plane, PLANE_X), w = planeField(plane, PLANE_W), h = planeField(plane, PLANE_H);
     int (*random)(int) = GAME_FN(int (*)(int), RVA_RANDOM);
     for (int y = 0; y < h; y++)
@@ -106,7 +104,13 @@ static void moverPlaneShiftMonsters(int plane, int percent, int each, const char
             int again = (shifted * 100 + 50) / 100;
             if (again > 0) GAME_FN(int (*)(int, int, const char *, int, int, int), RVA_POPULATE)(lx, ly, name, again, owner, -1);
         }
+}
+#define PLANE_SHIFT_MONSTERS ((void *)planeShiftMonstersMac)
+#else
+#define PLANE_SHIFT_MONSTERS GAME_PTR(RVA_PLANE_SPAWN_CHANCE)
 #endif
+static void moverPlaneShiftMonsters(int plane, int percent, int each, const char *name) {
+    ((void (*)(int, int, int, const char *))siteEntry(SITE_PLANE_RISE_TO_ELYSIUM, PLANE_SHIFT_MONSTERS))(plane, percent, each, name);
 }
 
 #define INFERNO_SPAWN_TRIES       500000
@@ -201,7 +205,7 @@ static void removeSlotMonstersAt(int slot, int x, int y, const char *name, int m
         size_t at = (size_t)u * UNIT_SIZE;
         if ((short)G16(RVA_UNIT_HP + at) <= 0 || (int)G32(RVA_UNIT_X + at) != x || (int)G32(RVA_UNIT_X + at + 4) != y) continue;
         if ((short)G16(RVA_UNIT_PLAYER + at) != slot || strcmp((const char *)monsterRecord((short)G16(RVA_UNIT_MONSTER + at)), name)) continue;
-        GAME_FN(void (*)(int), RVA_REMOVE_UNIT)(u);
+        ((void (*)(int))siteEntry(SITE_REMOVE_UNIT, GAME_PTR(RVA_REMOVE_UNIT)))(u);
         if (++removed >= most) break;
     }
 }
@@ -498,7 +502,7 @@ static int installFactionAvoidStub(void) {
     return ok;
 }
 
-#define FACTION_WANDER_STUB_COUNT 33
+#define FACTION_WANDER_STUB_COUNT 31
 static int installFactionWanderStubs(void) {
     static const struct { unsigned int rva; unsigned char as; } TESTS[] = {
         {RVA_WANDER_ABILITY_TEST_29, FACTION_AS_WANDER}, {RVA_WANDER_ABILITY_TEST_24, FACTION_AS_WANDER},
@@ -511,9 +515,9 @@ static int installFactionWanderStubs(void) {
         {RVA_TITHE_EXCEPTION_TEST, FACTION_AS_TITHE},    {RVA_EVENT_SQUARE_TEST_A, FACTION_AS_EVENTS},
         {RVA_EVENT_SQUARE_TEST_B, FACTION_AS_EVENTS},    {RVA_EVENT_SQUARE_TEST_C, FACTION_AS_EVENTS},
         {RVA_EVENT_ARMY_TEST, FACTION_AS_EVENTS},        {RVA_EVENT_SQUARE_TEST_D, FACTION_AS_EVENTS},
-        {RVA_EVENT_SQUARE_TEST_E, FACTION_AS_EVENTS},    {RVA_METEOR_OWNER_TEST, FACTION_AS_EVENTS},
+        {RVA_EVENT_SQUARE_TEST_E, FACTION_AS_EVENTS},
         {RVA_RANDOM_SQUARE_OWNER_TEST, FACTION_AS_EVENTS}, {RVA_CONQUER_SQUARE_OWNER_TEST, FACTION_AS_CONQUEST},
-        {RVA_WANDERER_TARGET_CITY_TEST, FACTION_AS_STATUE}, {RVA_IMPERIAL_STATUE_TEST, FACTION_AS_STATUE},
+        {RVA_WANDERER_TARGET_CITY_TEST, FACTION_AS_STATUE},
         {RVA_GOD_VESSEL_OWNER_TEST, FACTION_AS_LIKE},
         {RVA_GOD_VESSEL_OWNER_TEST_B, FACTION_AS_LIKE},  {RVA_POPHORRORS_OWNER_TEST, FACTION_AS_LIKE},
         {RVA_HORRORS_OWNER_TEST_B, FACTION_AS_LIKE},     {RVA_HORRORS_OWNER_TEST_C, FACTION_AS_LIKE},
@@ -632,7 +636,7 @@ static void factionCarrierStep(int slot, const Faction *f, int home, int unit) {
         }
         if (f->gatewayNews[0])
             GAME_FN(void (*)(int, int, int, int, int, int, const char *, const char *), RVA_ADD_MESSAGE)(-1, -2, x, y, 0, 0, INFERNO_GATEWAY_NEWS_TITLE,
-                                                                                                    f->gatewayNews);
+                                                                                                    textToDraw(f->gatewayNews));
         writeLog("faction_gateway_restored", "slot=%d x=%d y=%d exit_x=%d exit_y=%d portal=%d", slot, x, y, ex, ey, portal);
         return;
     }
@@ -818,13 +822,20 @@ static int factionMonumentCount(const Faction *f, int plane, int owner) {
 }
 
 static int changeLoyaltyTo(int x, int y, const char *name, int from, int to);
-// @platform-split commander_the_name: Mac copied the commander's "the" name into each caller, so CoE5SE's copy runs there
+// @platform-split commander_the_name: Mac copied the commander's "the" name into most callers, so CoE5SE's copy runs there
 static const char *moverCommanderTheName(int commander) {
 #ifdef __APPLE__
     return commanderTheName(commander);
 #else
     return GAME_FN(const char *(*)(int), RVA_COMMANDER_THE_NAME)(commander);
 #endif
+}
+static int monsterLeavesSquare(unsigned long long moves, int x, int y);
+static int factionMonumentFalls(const Faction *f, int plane, int x, int y) {
+    int monster = monsterByName(f->eventUnfinished);
+    if (monster < 0) return 0;
+    StockedMonster stocked = readStockedMonster(monster);
+    return monsterLeavesSquare(stockedMonsterMoves(&stocked, squareIsWater(x, y), plane), x, y);
 }
 static void factionMonumentFounding(int slot, const Faction *f) {
     if (f->eventTurn < 0 || G32(RVA_TURN) <= f->eventTurn) return;
@@ -846,9 +857,13 @@ static void factionMonumentFounding(int slot, const Faction *f) {
     GAME_FN(int (*)(int, int, int, int, int, int, int *), RVA_SQUARE_TOP_UNIT)(24, -1, x, y, -1, -1, &commander);
 #endif
     if (commander < 0) return;
+    if (factionMonumentFalls(f, plane, x, y)) {
+        writeLog("faction_monument_skipped", "slot=%d x=%d y=%d monster=%.40s reason=would_fall", slot, x, y, f->eventUnfinished);
+        return;
+    }
     changeLoyaltyTo(x, y, "", 24, slot);
     if (f->eventNews[0])
-        GAME_FN(void (*)(int, int, int, int, int, int, const char *, const char *, ...), RVA_ADD_MESSAGE)(-1, -2, -1, -1, 0, 0, "World News", f->eventNews,
+        GAME_FN(void (*)(int, int, int, int, int, int, const char *, const char *, ...), RVA_ADD_MESSAGE)(-1, -2, -1, -1, 0, 0, "World News", textToDraw(f->eventNews),
                                                                                                          moverCommanderTheName(commander));
     GAME_FN(int (*)(int, int, int, const char *, int), RVA_SUMMON_STRING)(slot, x, y, f->eventUnfinished, 100);
     GAME_FN(void (*)(int, int, int), RVA_POPULATE_SET_HOLDIT)(x, y, 1);
@@ -895,7 +910,7 @@ static void factionCaravan(int slot, const Faction *f) {
     GAME_FN(int (*)(int, int, int *, int *), RVA_RANDOM_SQUARE_OF_TERRAIN)(plane, f->caravanTerrain, &sx, &sy);
     if (sx < 0) return;
     if (f->caravanNews[0])
-        GAME_FN(void (*)(int, int, int, int, int, int, const char *, const char *, ...), RVA_ADD_MESSAGE)(-1, -2, -1, -1, 0, 0, "World News", f->caravanNews,
+        GAME_FN(void (*)(int, int, int, int, int, int, const char *, const char *, ...), RVA_ADD_MESSAGE)(-1, -2, -1, -1, 0, 0, "World News", textToDraw(f->caravanNews),
                                                                                                          GAME_FN(const char *(*)(int, int, int), RVA_SQUARE_SHOWN_NAME)(-1, sx, sy));
     int x = -1, y = -1, found = 0;
     for (int tries = 0; tries < 100 && !found; tries++) {
@@ -1116,7 +1131,7 @@ static const MacPresetTest MAC_PRESET_TESTS[] = {
     MAC_TEST(RVA_RANDOM_SQUARE_OWNER_TEST, FACTION_AS_EVENTS, "random_square_owner"),
     MAC_TEST(RVA_HORRORS_OWNER_TEST_B, FACTION_AS_LIKE, "horrors_owner_b"),
     MAC_TEST(RVA_CONQUER_SQUARE_OWNER_TEST, FACTION_AS_CONQUEST, "conquer_square_owner"),
-    MAC_TEST(RVA_WANDERER_TARGET_CITY_TEST, FACTION_AS_STATUE, "wanderer_target_city"), MAC_TEST(RVA_IMPERIAL_STATUE_TEST, FACTION_AS_STATUE, "imperial_statue"),
+    MAC_TEST(RVA_WANDERER_TARGET_CITY_TEST, FACTION_AS_STATUE, "wanderer_target_city"),
     MAC_TEST(RVA_GOD_VESSEL_OWNER_TEST, FACTION_AS_LIKE, "god_vessel_owner"),
     {RVA_INDEP_AVOID_MOVER_TEST, MAC_SITE_AVOID, 0, 0, "indep_avoid"},
     MAC_TEST(RVA_GOD_VESSEL_OWNER_TEST_B, FACTION_AS_LIKE, "god_vessel_owner_b"), MAC_TEST(RVA_POPHORRORS_OWNER_TEST, FACTION_AS_LIKE, "pophorrors_owner"),
@@ -1140,7 +1155,7 @@ static int installFactionMovers(void) {
     gameRulershipCheck = GAME_FN(RulershipCheckFn, RVA_RULERSHIP_CHECK);
     refreshFactionWanderTables();
     int hooked = (macHookCalls(RVA_MOVE_ALL_INDEPENDENTS, (void *)moveAllIndependentsHook, "move_all_independents") > 0) +
-                 (macHookCalls(RVA_TURN_UNIT_UPKEEP, (void *)turnUnitUpkeepHook, "turn_unit_upkeep") > 0) +
+                 (macHookCalls(RVA_TURN_UNIT_UPKEEP, (void *)turnUnitUpkeepHook, "player_turn_unit_upkeep") > 0) +
                  (macHookCalls(RVA_WANDERER_PICK_TARGET, (void *)wandererPickTargetHook, "wanderer_pick_target") > 0) +
                  (macHookCalls(RVA_RULERSHIP_CHECK, (void *)rulershipCheckHook, "rulership_check") > 0);
     int tests = installMacPresetTests();
@@ -1247,8 +1262,7 @@ static void populateFactions(void) {
                 writeLog("faction_units_skipped", "faction=%s monster=%s plane=%s reason=%s", factions[i].name, u->monster, u->plane[0] ? u->plane : "-", skip);
                 continue;
             }
-            unsigned long long moves = 0;
-            memcpy(&moves, monsterRecord(monster) + MONSTER_MOVE_FLAGS, sizeof moves);
+            StockedMonster stocked = readStockedMonster(monster);
             int squares = 0, groups = 0;
             for (int x = x0; x < x1; x++)
                 for (int y = y0; y < y1; y++) {
@@ -1256,12 +1270,15 @@ static void populateFactions(void) {
                     const unsigned char *square = squareRecordAt(x, y);
                     int owner = *(const signed char *)(square + SQUARE_OWNER), terrain = *(const short *)(square + SQUARE_TERRAIN_TYPE);
                     short apcost = terrain >= 0 && terrain < TERRAIN_TABLE_MAX ? (short)G16(RVA_TERRAIN_TABLE + (size_t)terrain * TERRAIN_SIZE + TERRAIN_APCOST) : 0;
-                    if (mark[at] || planeHoldingSquare(x, y) < 0 || (owner >= 0 && owner != PLANE_UNITS_PLAYER) || G16(RVA_SQUARE_ARMY + at * 2) ||
+                    int plane = planeHoldingSquare(x, y);
+                    if (mark[at] || plane < 0 || (owner >= 0 && owner != PLANE_UNITS_PLAYER) || G16(RVA_SQUARE_ARMY + at * 2) ||
                         apcost >= TERRAIN_APCOST_WALL)
                         continue;
                     if (u->terrain != -1 && ritualTerrainAt(u->terrain, x, y) <= 0) continue;
                     squares++;
-                    if (!monsterFitsSquare(moves, squareIsWater(x, y)) || monsterLeavesSquare(moves, x, y) || t.random(100) >= u->chance) continue;
+                    int water = squareIsWater(x, y);
+                    unsigned long long moves = stockedMonsterMoves(&stocked, water, plane);
+                    if (!monsterFitsSquare(moves, water) || monsterLeavesSquare(moves, x, y) || t.random(100) >= u->chance) continue;
                     t.populate(x, y, u->monster, u->count * wilder, PLANE_UNITS_PLAYER, -1);
                     mark[at] = (unsigned char)(i + 1), groups++;
                 }

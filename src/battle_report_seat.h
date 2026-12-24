@@ -32,7 +32,7 @@ static int installBattleReportStub(void) {
     unsigned long long seat = (unsigned long long)(uintptr_t)&battleReportSeat;
     unsigned long long reports = (unsigned long long)(uintptr_t)GAME_PTR(RVA_BATTLE_REPORTS);
     unsigned long long controllers = (unsigned long long)(uintptr_t)&battleReportControllers;
-    unsigned char *p = page, *done1, *done2, *done3, *done4, *done5;
+    unsigned char *p = page, *done1, *done2, *done3, *done4, *done5, *modAttacker, *modDefender;
     *p++ = 0x48; *p++ = 0xb8; memcpy(p, &seat, 8); p += 8;
     *p++ = 0x48; *p++ = 0x63; *p++ = 0x00;
     *p++ = 0x85; *p++ = 0xc0;
@@ -56,8 +56,16 @@ static int installBattleReportStub(void) {
     *p++ = 0xff; *p++ = 0xc2;
     *p++ = 0x83; *p++ = 0xfa; *p++ = FIRST_INDEPENDENT_SLOT;
     *p++ = 0x72; *p = (unsigned char)(sideLoop - (p + 1)); p++;
+    *p++ = 0x41; *p++ = 0x8d; *p++ = 0x54; *p++ = 0x24; *p++ = (unsigned char)-PLAYER_SLOTS_GAME;
+    *p++ = 0x83; *p++ = 0xfa; *p++ = PLAYER_SLOTS_MOVED - PLAYER_SLOTS_GAME;
+    *p++ = 0x72; modAttacker = p++;
+    *p++ = 0x41; *p++ = 0x8d; *p++ = 0x55; *p++ = (unsigned char)-PLAYER_SLOTS_GAME;
+    *p++ = 0x83; *p++ = 0xfa; *p++ = PLAYER_SLOTS_MOVED - PLAYER_SLOTS_GAME;
+    *p++ = 0x72; modDefender = p++;
     *p++ = 0xeb; done5 = p++;
     *aiSide = (unsigned char)(p - (aiSide + 1));
+    *modAttacker = (unsigned char)(p - (modAttacker + 1));
+    *modDefender = (unsigned char)(p - (modDefender + 1));
     *p++ = 0x83; *p++ = 0x7c; *p++ = 0x85; *p++ = (unsigned char)-DO_ALL_FIGHTS_ROLES; *p++ = 0x00;
     *p++ = 0x75; done3 = p++;
     *p++ = 0xc7; *p++ = 0x44; *p++ = 0x85; *p++ = (unsigned char)-DO_ALL_FIGHTS_ROLES;

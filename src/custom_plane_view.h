@@ -40,6 +40,7 @@ static int customPlaneSprite(CustomPlane *p, int viewed) {
     if (p->icon[0]) snprintf(path, sizeof path, "%s", p->icon);
     else if (coe5se < 0 || !buildPath(path, sizeof path, __func__, "%s" PATH_SEP PLANE_ICON_FALLBACK, modFolder(coe5se), slot + 1)) path[0] = 0;
     int image = -1;
+    if (path[0] && !isWholePictureFile(path)) path[0] = 0;
 #ifndef __APPLE__
     if (path[0]) image = GAME_FN(int (*)(int, int, int, const char *), RVA_REPLACE_SPRITE)(SPRITE_KIND_ICON, sprite, 0, path);
 #else

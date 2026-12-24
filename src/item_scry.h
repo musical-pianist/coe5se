@@ -247,7 +247,7 @@ static void itemScryLine(const char *word, int unseenFirst, const char *args, in
     else if (!addRitualWordEffect(ritual, RITUAL_FX_RANDOMLOC, (long long)itemScryValue(itemScry.setCount)))
         reason = "too_many_effects", max = RITUAL_FX_MAX;
     if (reason) {
-        refuseC5mLine(word, r.mod, reason, "line=%d ritual=%.48s max=%d", line, ritualName, max);
+        refuseC5mLine(word, r.mod, reason, "line=%d ritual=%.48s max=%d cause=%s", line, ritualName, max, strcmp(reason, "too_many_lines") ? "-" : CAUSE_ALL_MODS);
         return;
     }
     r.set = itemScry.setCount++;
@@ -326,15 +326,60 @@ static int gameItemScryRandom(int n) { return GAME_FN(int (*)(int), RVA_RANDOM)(
 static int gameItemScryPlaneAt(int x, int y) { return GAME_FN(int (*)(int, int), RVA_PLANE_AT)(x, y); }
 static int gameItemScrySameTeam(int a, int b) { return GAME_FN(int (*)(int, int), RVA_SAME_TEAM)(a, b); }
 static int gameItemScrySeenAt(int player, int x, int y) { return GAME_FN(int (*)(int, int, int), RVA_SQUARE_SEEN_AT)(player, x, y); }
+#else
+typedef int (*RandomRitualSquareFn)(int plane, int mode, int empty, int size, int terrainA, int terrainB, int *x, int *y);
+__attribute__((used)) int coe5seItemScryCall[2];
+
+int coe5seItemScryRandomSquare(int plane, int mode, int empty, int size, int terrainA, int terrainB, int *x, int *y);
+__attribute__((used)) int coe5seItemScryRandomSquare(int plane, int mode, int empty, int size, int terrainA, int terrainB, int *x, int *y) {
+    if (itemScryAtEffect(coe5seItemScryCall[0], coe5seItemScryCall[1] / 2, plane, x, y)) return 1;
+    return GAME_FN(RandomRitualSquareFn, RVA_RANDOM_RITUAL_SQUARE)(plane, mode, empty, size, terrainA, terrainB, x, y);
+}
+__asm__(".text\n.p2align 2\n_coe5seItemScryRandomSquareStub:\n"
+        "  adrp x16, _coe5seItemScryCall@PAGE\n"
+        "  add x16, x16, _coe5seItemScryCall@PAGEOFF\n"
+        "  ldr w17, [sp, #0x2b0]\n"
+        "  str w17, [x16]\n"
+        "  str w27, [x16, #4]\n"
+        "  b _coe5seItemScryRandomSquare\n");
+extern const unsigned char coe5seItemScryRandomSquareStub[] __asm__("_coe5seItemScryRandomSquareStub");
+_Static_assert(FRAME_EXECUTE_RITUAL_NUMBER == 0x2b0, "the stub's immediate is the frame entry's Mac column");
+
+static int gameItemScryRandom(int n) { return GAME_FN(int (*)(int), RVA_RANDOM)(n); }
+static int gameItemScryPlaneAt(int x, int y) { return GAME_FN(int (*)(int, int), RVA_PLANE_AT)(x, y); }
+static int gameItemScrySameTeam(int a, int b) { return playerSameTeam(a, b); }
+static int gameItemScrySeenAt(int player, int x, int y) {
+    if (!squareInMap(x, y) || player < 0) return -1;
+    if (factionSlot(player)) return *factionSeen(x, y, player);
+    return (signed char)sightSquare(x, y)[SQUARE_SEEN + player];
+}
+
+static int installItemScryCallMac(void) {
+    unsigned char *call = gameBase + RVA_RANDOMLOC_SQUARE_CALL;
+    if (blTarget(call) != gameBase + RVA_RANDOM_RITUAL_SQUARE) {
+        writeLog("hook_skipped", "site=randomloc_square reason=not_the_expected_call va=0x%llx", RVA_RANDOMLOC_SQUARE_CALL + 0x100000000ULL);
+        return 0;
+    }
+    unsigned char *trampoline = newTrampoline((void *)coe5seItemScryRandomSquareStub);
+    uint32_t word = trampoline ? blTo(call, trampoline) : 0;
+    if (trampoline && writeGameCode(call, &word, 4)) return 1;
+    writeLog("hook_skipped", "site=randomloc_square reason=%s", trampoline ? "code_unwritable" : "no_padding");
+    return 0;
+}
 #endif
 
-// @platform-split item_scry: Windows only for now; Mac keeps no effect index in randomloc's frame
 static int installItemScry(void) {
     if (itemScry.state) return itemScry.state > 0;
 #ifdef __APPLE__
-    itemScry.state = -1;
-    writeLogWarning("item_scry_installed", "ok=0 reason=windows_first");
-    return 0;
+    itemScryRandom = gameItemScryRandom;
+    itemScryPlaneAt = gameItemScryPlaneAt;
+    itemScrySameTeam = gameItemScrySameTeam;
+    itemScrySeenAt = gameItemScrySeenAt;
+    int calls = installItemScryCallMac();
+    int sites = calls && wrapSite(SITE_EXECUTE_RITUAL, (void *)itemScryExecuteRitual, (void **)&nextItemScryExecute);
+    itemScry.state = calls + sites == 2 ? 1 : -1;
+    writeInstallLogFields("item_scry_installed", calls + sites, 2, "calls=%d sites=%d", calls, sites);
+    return itemScry.state > 0;
 #else
     itemScryRandom = gameItemScryRandom;
     itemScryPlaneAt = gameItemScryPlaneAt;

@@ -78,27 +78,13 @@ static void battleSizeLine(const char *args, int mod, int level) {
         refuseC5mLine(BATTLE_SIZE_WORD, spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
 }
 
-static int copystatsSource(const char *args) {
-    const char *p = args;
-    skipSpaces(&p);
-    if (*p == '"') {
-        const char *end = strchr(p + 1, '"');
-        char name[OFFSET_NAME_TEXT_MAX];
-        if (!end || (size_t)(end - p - 1) >= sizeof name) return -1;
-        snprintf(name, sizeof name, "%.*s", (int)(end - p - 1), p + 1);
-        return monsterByName(name);
-    }
-    int n;
-    return readInt(&p, &n) && isLineEnd(p) && monsterRecord(n) ? n : -1;
-}
-
 static void battleTokenLineHook(const char *line, size_t len, int level) {
     if (level != 2 || !battleTokens.count) return;
     int monster = G32(RVA_MONSTER_CURRENT);
     if (!monsterRecord(monster)) return;
     if (len == sizeof "clearspec" - 1 && !strncmp(line, "clearspec", len)) setBattleTokenSize(monster, 0, 0);
-    else if (len == sizeof "copystats" - 1 && !strncmp(line, "copystats", len)) {
-        int from = copystatsSource(line + len);
+    else {
+        int from = copystatsCarrySource(line, level);
         if (from >= 0) setBattleTokenSize(monster, battleTokenSizeOf(from, BATTLE_AXIS_WIDTH), battleTokenSizeOf(from, BATTLE_AXIS_HEIGHT));
     }
 }
@@ -513,7 +499,7 @@ static int battleTokenSitesBuilt;
 static int buildBattleTokenSitesMac(void) {
     if (battleTokenSitesBuilt) return battleTokenSitesBuilt > 0;
     battleTokenSitesBuilt = -1;
-    long need = 24, room = paddingLeft() + (helperLeft() > 0 ? helperLeft() : 0);
+    long need = 24, room = paddingLeft() + (helperLeft() > 0 ? helperLeft() : 0) + (ritualRoomLeft() > 0 ? ritualRoomLeft() : 0);
     for (int i = 0; i < BATTLE_TOKEN_MAC_SITE_COUNT; i++) {
         const BattleTokenSite *s = &BATTLE_TOKEN_MAC_SITES[i];
         uint32_t word;

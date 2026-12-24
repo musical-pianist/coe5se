@@ -230,11 +230,10 @@ static u64 playGameHook(int arg) {
     return result;
 }
 
-static void clearBattleReportSeat(void);
+static void dropEarlierGameState(void);
 static u64 (*nextPlayGameInner)(int);
 static u64 playGameInnermost(int arg) {
-    playGameSerial++;
-    clearBattleReportSeat();
+    dropEarlierGameState();
     if (playGameEntries++) loadedTurn = -1;
     if (playGameEntries > 1 && restartPhase != RESTART_NONE) {
         writeLog("restart_game", "phase=cancelled reason=play_game_reentered");
@@ -242,6 +241,20 @@ static u64 playGameInnermost(int arg) {
         loadPath[0] = 0;
     }
     return nextPlayGameInner(arg);
+}
+
+static void clearBattleReportSeat(void);
+static void dropEarlierGameState(void) {
+    playGameSerial++;
+    clearBattleReportSeat();
+}
+
+static void dropEarlierGameStateForNetwork(int role) {
+    dropEarlierGameState();
+    loadedTurn = -1;
+    restartPhase = RESTART_NONE;
+    loadPath[0] = 0;
+    writeLog("earlier_game_state_cleared", "role=%d game=%u", role, playGameSerial);
 }
 
 static const void *luaCallbackScript(int i);
@@ -427,13 +440,13 @@ static int unitListSheetOpen, unitListNeedsSheet;
 
 static int (*nextUnitListWait)(int, int);
 static int boundUnitListWait(int a, int b) {
-    siteResultMod[SITE_UNIT_LIST_WAIT] = NULL;
+    siteResultMod[SITE_BATTLE_UNIT_LIST_WAIT] = NULL;
     int id = nextUnitListWait(a, b);
     if (unitListNeedsSheet && !unitListSheetOpen) return id;
     int last = G32(RVA_UNIT_COUNT);
-    const char *mod = siteResultMod[SITE_UNIT_LIST_WAIT];
+    const char *mod = siteResultMod[SITE_BATTLE_UNIT_LIST_WAIT];
     if (unitIdPast(id, last)) {
-        refuseLuaCall(mod ? mod : "?", "UNIT_LIST_WAIT", "unit_past_table", "id=%d last=%d", id, last);
+        refuseLuaCall(mod ? mod : "?", "BATTLE_UNIT_LIST_WAIT", "unit_past_table", "id=%d last=%d", id, last);
         return 0;
     }
     return id;
@@ -442,6 +455,7 @@ static int boundUnitListWait(int a, int b) {
 static int dispatchCommanderLineClick(int id);
 static void keepCommanderLinePress(int clicked);
 static void showLanNotices(void);
+static void showPathNotices(void);
 static int (*nextMapScreenWait)(int, int);
 static int boundMapScreenWait(int a, int b) {
     siteResultMod[SITE_MAP_SCREEN_WAIT] = NULL;
@@ -458,6 +472,7 @@ static int boundMapScreenWait(int a, int b) {
     keepCommanderLinePress(line);
     if (line) return 0;
     if (!id) showLuaNotices();
+    if (!id) showPathNotices();
     if (!id) showLanNotices();
     return id;
 }
@@ -510,7 +525,7 @@ static void installWaitIdBounds(void) {
     char owner[64];
     moduleFileName((void *)boundUnitListWait, owner, sizeof owner);
     const WrapPlace outermost = {.priority = WRAP_PRIORITY_DEFAULT, .layer = WRAP_LAYER_OUTERMOST};
-    int unitList = insertWrap(SITE_UNIT_LIST_WAIT, (void *)boundUnitListWait, (void **)&nextUnitListWait, outermost, owner, NULL);
+    int unitList = insertWrap(SITE_BATTLE_UNIT_LIST_WAIT, (void *)boundUnitListWait, (void **)&nextUnitListWait, outermost, owner, NULL);
     int mapScreen = insertWrap(SITE_MAP_SCREEN_WAIT, (void *)boundMapScreenWait, (void **)&nextMapScreenWait, outermost, owner, NULL);
     int ritualScreen = insertWrap(SITE_RITUAL_SCREEN_WAIT, (void *)boundRitualScreenWait, (void **)&nextRitualScreenWait, outermost, owner, NULL) &&
                        insertWrap(SITE_RITUAL_SCREEN_WAIT, (void *)keepRitualScreenScroll, (void **)&nextRitualScreenGameWait,
@@ -521,7 +536,7 @@ static void installWaitIdBounds(void) {
 static int luaCallbackRetired(int i);
 static int addGameMenuLineFor(void *caller, const char *label, const char *tip, int (*visible)(void), int (*onClick)(void), int lua,
                               int section, const char *sectionName) {
-    if (!label || !label[0]) {
+    if (!label || !textDraws(label, strlen(label))) {
         refuseApiCall(caller, "addGameMenuLine", "no_label", "tooltip=%s", tip ? tip : "");
         return 0;
     }
@@ -534,7 +549,7 @@ static int addGameMenuLineFor(void *caller, const char *label, const char *tip, 
         refuseApiCall(caller, "addGameMenuLine", "unknown_section", "label=%s section=%d", label, section);
         return 0;
     }
-    if (named && !sectionName[0]) {
+    if (named && !textDraws(sectionName, strlen(sectionName))) {
         refuseApiCall(caller, "addGameMenuLine", "no_section_name", "label=%s", label);
         return 0;
     }

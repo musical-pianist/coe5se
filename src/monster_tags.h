@@ -227,7 +227,6 @@ static unsigned long long woundBitsAfterImmunity(int unit, unsigned long long bi
 
 static int copystatsCarrySource(const char *line, int level) {
     if (level != 2 || !spellWordIs(line, strcspn(line, " \t\r\n"), "copystats")) return -1;
-    if (!featureOn(FEATURE_WEAPON_TRAITS) && !featureOn(FEATURE_CORPSE_KINDS) && !featureOn(FEATURE_FACTION_WORDS)) return -1;
     int target = G32(RVA_MONSTER_CURRENT);
     if (!monsterRecord(target)) return -1;
     char text[OFFSET_NAME_TEXT_MAX] = "";
@@ -250,13 +249,19 @@ static void carryCopiedMonsterWords(int source, int mod) {
     if (!copyMonsterReformBanishRefs(source, target)) ok = 0;
     copyMonsterItemSlots(source, target);
     copyMonsterKeepsWeapons(source, target);
+    copyMonsterKeepsPaths(source, target);
     copyMonsterCarryWords(source, target);
     copyMoveWords(MOVE_WORD_MONSTER, source, target);
     copyTransportWords(source, target);
     copyAffresRules(0, source, target);
+    copyBlessMarks(source, target);
     copyHealArmyRules(0, source, target);
     if (featureOn(FEATURE_GROWTH) && !copyMonsterGrowth(source, target)) ok = 0;
+    if (featureOn(FEATURE_SPLIT_NAMES) && !copyMonsterSplit(source, target)) ok = 0;
+    if (!copyMonsterTripleEntity(source, target)) ok = 0;
+    if (!copyMonsterWallWords(source, target)) ok = 0;
     copyMonsterUniqueGroup(source, target);
+    if (!copyMonsterPlaneShapes(source, target, spellModName(mod), G32(RVA_MOD_LINE))) ok = 0;
     if (!ok) refuseC5mLine("copystats", spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
 }
 
@@ -280,25 +285,35 @@ static void carryCopiedItemWords(int source, int mod) {
     for (int i = 0; i < marks && ok; i++)
         if (monsterTags.itemMarks[i].monster == source) ok = addItemTagMark(target, monsterTags.itemMarks[i].tag);
     if (!copyItemReformBanishRefs(source, target)) ok = 0;
+    if (!copyItemWallWords(source, target)) ok = 0;
     if ((bits && !growItemRes()) || !ok) refuseC5mLine("copystats", spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
     if (target < monsterTags.itemResSize) monsterTags.itemRes[target] = (unsigned char)bits;
     copyAffresRules(1, source, target);
     copyHealArmyRules(1, source, target);
+    copyItemBlessMarks(source, target);
     indestructibleCopy(source, target);
     itemSpellPathsCopy(source, target);
+    itemTaughtPathsCopy(source, target);
     copyMoveWords(MOVE_WORD_ITEM, source, target);
 }
 
 static void clearspecLineHook(const char *line, int level) {
     if (level != 2 || !spellWordIs(line, strcspn(line, " \t\r\n"), "clearspec")) return;
+    if (G32(RVA_MONSTER_CURRENT) < 0) clearTerrainForestWords(G32(RVA_TERRAIN_CURRENT));
     clearMonsterItemSlots(G32(RVA_MONSTER_CURRENT));
     clearMonsterKeepsWeapons(G32(RVA_MONSTER_CURRENT));
+    clearMonsterKeepsPaths(G32(RVA_MONSTER_CURRENT));
     clearMonsterCarryWords(G32(RVA_MONSTER_CURRENT));
     clearTransportWords(G32(RVA_MONSTER_CURRENT));
     clearAffresRules(0, G32(RVA_MONSTER_CURRENT));
+    clearMonsterBlessMarks(G32(RVA_MONSTER_CURRENT));
     clearHealArmyRules(0, G32(RVA_MONSTER_CURRENT));
     if (featureOn(FEATURE_GROWTH)) clearMonsterGrowth(G32(RVA_MONSTER_CURRENT));
+    if (featureOn(FEATURE_SPLIT_NAMES)) clearMonsterSplit(G32(RVA_MONSTER_CURRENT));
+    clearMonsterTripleEntity(G32(RVA_MONSTER_CURRENT));
+    clearMonsterWallWords(G32(RVA_MONSTER_CURRENT));
     clearMonsterUniqueGroup(G32(RVA_MONSTER_CURRENT));
+    clearMonsterPlaneShapes(G32(RVA_MONSTER_CURRENT));
     if (!featureOn(FEATURE_WEAPON_TRAITS) && !featureOn(FEATURE_CORPSE_KINDS)) return;
     int monster = G32(RVA_MONSTER_CURRENT);
     if (!monsterRecord(monster)) return;
@@ -310,12 +325,13 @@ static void clearspecLineHook(const char *line, int level) {
 enum { ITEM_WORD_CLEARSPEC = 1, ITEM_WORD_CLEARMOVE, ITEM_WORD_CLEARWEAPONS, ITEM_WORD_MAKEAFF, ITEM_WORD_MAKEBEN, ITEM_WORD_USEABLE,
        ITEM_WORD_CONSUMABLE, ITEM_WORD_EXTRALIFE, ITEM_WORD_EYE, ITEM_WORD_HEART,
        ITEM_WORD_USEBEANSTALK, ITEM_WORD_USEPIT, ITEM_WORD_USEBREAKSEAL, ITEM_WORD_CUREONEAFF, ITEM_WORD_NEWSPELL1, ITEM_WORD_NEWSPELL2, ITEM_WORD_NEWSPELL3,
-       ITEM_WORD_USEREVEAL, ITEM_WORD_USETELEPORT, ITEM_WORD_USEPLANETRAVEL, ITEM_WORD_USEONLYIN, ITEM_WORD_INDESTRUCTIBLE };
+       ITEM_WORD_USEREVEAL, ITEM_WORD_USETELEPORT, ITEM_WORD_USEPLANETRAVEL, ITEM_WORD_USEONLYIN, ITEM_WORD_INDESTRUCTIBLE,
+       ITEM_WORD_GROUP, ITEM_WORD_SPELL_WEAPON };
 static const char *const itemBlockWords[] = {"clearspec", "clearmove", "clearweapons", "makeaff", "makeben", "useableitem",
                                               "consumableitem", "extralife", "eyeitem", "heartitem",
                                               "usebeanstalk", "usepit", "usebreakseal", "cureoneaff", "newspell1", "newspell2",
                                               "newspell3", "usereveal", "useteleport", "useplanetravel",
-                                              "useonlyin", "indestructible"};
+                                              "useonlyin", "indestructible", "itemgroup", "spellweaponitem"};
 static const int ITEM_WORD_ABILITIES[] = {ITEM_ABILITY_USEABLE, ITEM_ABILITY_CONSUMABLE, ITEM_ABILITY_EXTRA_LIFE, ITEM_ABILITY_EYE,
                                           ITEM_ABILITY_HEART, ITEM_ABILITY_BEANSTALK, ITEM_ABILITY_PIT, ITEM_ABILITY_BREAK_SEAL,
                                           ITEM_ABILITY_CURE_AFFLICTION,
@@ -339,6 +355,11 @@ static int itemWordLineHook(const char *line, size_t len, int mod, int level) {
     if (item < 0 || item >= tableRecords(TABLE_ITEM)) return 0;
     unsigned char *record = tableAddress(TABLE_ITEM) + (size_t)item * ITEM_SIZE;
     if (word == ITEM_WORD_INDESTRUCTIBLE) return indestructibleLine(item, !isFlagOff(line + len), mod);
+    if (word == ITEM_WORD_GROUP) return itemGroupLine(item, itemBlockWords[word - 1], line + len, mod);
+    if (word == ITEM_WORD_SPELL_WEAPON) {
+        refuseC5mLine(itemBlockWords[word - 1], spellModName(mod), "hooks_failed", "line=%d item=%d", G32(RVA_MOD_LINE), item);
+        return 1;
+    }
     if (word == ITEM_WORD_MAKEAFF || word == ITEM_WORD_MAKEBEN) {
         unsigned long long bits = (unsigned long long)gameFirstNumber(line + len), have;
         unsigned char *field = record + (word == ITEM_WORD_MAKEAFF ? ITEM_AFFLICTIONS : ITEM_BLESSINGS);
@@ -380,22 +401,14 @@ static int itemWordLineHook(const char *line, size_t len, int mod, int level) {
         removeItemTagMarks(item, -1);
         clearAffresRules(1, item);
         clearHealArmyRules(1, item);
+        clearItemBlessMarks(item);
         indestructibleClear(item);
         itemSpellPathsClear(item);
+        itemTaughtPathsClear(item);
+        clearItemWallWords(item);
     }
     writeLog("item_words_cleared", "word=%.*s item=%d mod=%d", (int)len, line, item, mod);
     return 1;
-}
-
-static int declinedItemWordLine(const char *line, size_t len, int mod, int level) {
-    static int inItem, blockMod = -1, blockLevel = -1;
-    if (mod != blockMod || level != blockLevel) inItem = 0;
-    blockMod = mod;
-    blockLevel = level;
-    if ((len == 7 && !strncmp(line, "newitem", len)) || (len == 10 && !strncmp(line, "selectitem", len))) inItem = 1;
-    else if (isSpellBlockEnder(line, len)) inItem = 0;
-    int word = itemBlockWord(line, len);
-    return inItem && level == 2 && word && (word < ITEM_WORD_CUREONEAFF || word == ITEM_WORD_INDESTRUCTIBLE);
 }
 
 static void monsterTagsBeforePass(int level) {
@@ -408,6 +421,7 @@ static void monsterTagsBeforePass(int level) {
     healArmyBeforePass();
     indestructibleBeforePass(level);
     itemSpellPathsBeforePass(level);
+    itemTaughtPathsBeforePass(level);
 }
 
 static int monsterTagsInit(void) {

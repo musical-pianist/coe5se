@@ -602,10 +602,10 @@ static void writeTranslatorTemplate(FILE *f, int mod, const char *pick, int read
     fprintf(f, "# Uncommented lines are currently active translations. Commented lines (#) still need translation:\n");
     fprintf(f, "# fill in the second quoted string and remove the leading #.\n");
     fprintf(f, "# Copy this file into your mod before editing (CoE5SE overwrites this template whenever mods reload).\n");
-    if (pick[0] && languageName[0]) fprintf(f, "language \"%s\" \"%s\"\n", pick, languageName);
+    if (pick[0] && languageName[0]) fprintf(f, "language \"%s\"\nlanguagename \"%s\"\n", pick, languageName);
     else if (pick[0]) fprintf(f, "language \"%s\"\n", pick);
-    else if (reads) fprintf(f, "# Language is set to Default in Mod Settings (each enabled translation mod uses its declared language).\n# Start your file with a language tag and display name:\n# language \"fr\" \"Fran\xc3\xa7" "ais\"\n");
-    else fprintf(f, "# No language selected in Mod Settings. Start your file with a language tag and display name:\n# language \"fr\" \"Fran\xc3\xa7" "ais\"\n");
+    else if (reads) fprintf(f, "# Language is set to Default in Mod Settings (each enabled translation mod uses its declared language).\n# Start your file with a language tag and display name:\n# language \"fr\"\n# languagename \"Fran\xc3\xa7" "ais\"\n");
+    else fprintf(f, "# No language selected in Mod Settings. Start your file with a language tag and display name:\n# language \"fr\"\n# languagename \"Fran\xc3\xa7" "ais\"\n");
     const char *file = NULL;
     for (int i = 0; i < translators.textCount; i++) {
         const TranslatorText *t = &translators.texts[i];

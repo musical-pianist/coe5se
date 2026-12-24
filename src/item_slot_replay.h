@@ -5,6 +5,10 @@
 #define REPLAY_STORE_TAG      SAVE_TAG('C', '5', 'L', 'S')
 #define REPLAY_END_TAG        SAVE_TAG('C', '5', 'R', 'E')
 #define REPLAY_AFFLICTIONS_TAG SAVE_TAG('C', '5', 'R', 'A')
+#define REPLAY_PATHS_TAG      SAVE_TAG('C', '5', 'R', 'P')
+static int anyTaughtPaths(void);
+static int writeReplayTaughtPaths(FILE *file);
+static void readReplayTaughtPaths(const unsigned char *file, size_t size);
 static int anyCustomAfflictions(void);
 static int writeReplayAfflictions(FILE *file);
 static void readReplayAfflictions(const unsigned char *file, size_t size);
@@ -87,7 +91,7 @@ static int findReplayChunk(const unsigned char *file, size_t size, int tag, cons
     while (end >= REPLAY_HEADER_BYTES + REPLAY_ITEMS_TRAILER) {
         SaveCursor c = {file + end - REPLAY_ITEMS_TRAILER, file + end, 0};
         int bytes = saveCursorInt(&c), found = saveCursorInt(&c);
-        if (found != REPLAY_ITEMS_TAG && found != REPLAY_STORE_TAG && found != REPLAY_END_TAG && found != REPLAY_AFFLICTIONS_TAG) return 0;
+        if (found != REPLAY_ITEMS_TAG && found != REPLAY_STORE_TAG && found != REPLAY_END_TAG && found != REPLAY_AFFLICTIONS_TAG && found != REPLAY_PATHS_TAG) return 0;
         if (bytes < 0 || (size_t)bytes > end - REPLAY_HEADER_BYTES - REPLAY_ITEMS_TRAILER) {
             writeLogWarning("replay_trailer_read", "reason=bad_size bytes=%d file=%zu", bytes, size);
             return -1;
@@ -201,6 +205,7 @@ static void readReplayFileItems(void) {
     if (!readReplayFileBytes("item_slots_replay_read", &bytes, &size)) return;
     readReplayItems(bytes, size);
     readReplayAfflictions(bytes, size);
+    readReplayTaughtPaths(bytes, size);
     free(bytes);
 }
 
@@ -244,8 +249,8 @@ static BattleReplayFileFn gameSaveBattleReplay, gameLoadBattleReplay;
 static void saveBattleReplayHook(const char *path) {
     gameSaveBattleReplay(path);
     noteBattleReplayWritten(path);
-    int items = anyExtraItems(), store = replayCarriesScripts(), afflictions = anyCustomAfflictions();
-    if (!items && !store && !afflictions) return;
+    int items = anyExtraItems(), store = replayCarriesScripts(), afflictions = anyCustomAfflictions(), paths = anyTaughtPaths();
+    if (!items && !store && !afflictions && !paths) return;
     FILE *file = fopen(path, "ab");
     if (!file) {
         writeLogError("item_slots_replay_written", "ok=0 reason=no_file");
@@ -253,6 +258,7 @@ static void saveBattleReplayHook(const char *path) {
     }
     if (items) writeReplayItems(file);
     if (afflictions) writeReplayAfflictions(file);
+    if (paths) writeReplayTaughtPaths(file);
     if (store) writeReplayScriptStore(file);
     fclose(file);
 }
@@ -280,6 +286,7 @@ static int installItemSlotReplaySites(void) {
 static int closeBattleReplayWritten(FILE *file) {
     writeReplayItems(file);
     writeReplayAfflictions(file);
+    writeReplayTaughtPaths(file);
     if (replayCarriesScripts()) writeReplayScriptStore(file);
     int closed = fclose(file);
     char path[2600];

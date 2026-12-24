@@ -320,27 +320,66 @@ static void fillTableBlock(unsigned char *block, const size_t at[], const TableM
 }
 
 // ---- The refusal of an entry past a table's last slot ------------------------------------------
-static struct { int active, table, mod, line, skipped; char name[64]; } refusedTableEntry;
+static struct { int active, table, mod, line, skipped, logged; char name[64]; } refusedTableEntry;
 static char tableEntryLineName[64];
+
+#define TABLE_ENTRY_LEVEL 2
+
+#define TABLE_REFUSALS_LOGGED 20
+static struct { int mod, count; } tableRefusals[TABLE_MOVE_COUNT];
 
 #define TABLE_LEFT_OUT_LINES 16
 #define TABLE_LEFT_OUT_ROWS  10
+enum { FULL_CORPSE_TYPES, FULL_BLESSING_POOLS, FULL_BLESSING_LINES, FULL_AFFLICTIONS, FULL_FACTIONS, FULL_PLANES, FULL_LANGUAGES, FULL_FALLBACK_FONTS,
+       FULL_PICTURES, FULL_TERRAIN_RECRUITS, FULL_ITEM_LOCATIONS, FULL_TAUGHT_PATHS, FULL_TRANSPORTS, FULL_LIST_COUNT };
+static const char *const FULL_LIST_OPENINGS[FULL_LIST_COUNT] = {
+    [FULL_CORPSE_TYPES] = "No free corpse types:", [FULL_BLESSING_POOLS] = "No free blessing pools:", [FULL_BLESSING_LINES] = "No free blessing lines:",
+    [FULL_AFFLICTIONS] = "No free afflictions:", [FULL_FACTIONS] = "No free factions:", [FULL_PLANES] = "No free planes:", [FULL_LANGUAGES] = "No free languages:",
+    [FULL_FALLBACK_FONTS] = "No free fallback fonts:", [FULL_PICTURES] = "No free pictures:", [FULL_TERRAIN_RECRUITS] = "No free terrain recruits:",
+    [FULL_ITEM_LOCATIONS] = "No free randitemloc lines:", [FULL_TAUGHT_PATHS] = "No free taught magic paths:", [FULL_TRANSPORTS] = "No free transports:",
+};
+#define LISTS_LEFT_OUT_TITLE  "CoE5SE: Content left out"
+#define LISTS_LEFT_OUT_HEADER "Content left out"
+#define LISTS_LEFT_OUT_LINES  20
+#define LISTS_LEFT_OUT_ROW    56
+
+enum { LEFT_OUT_SPELLS = TABLE_MOVE_COUNT, LEFT_OUT_SPELL_PATHS, LEFT_OUT_LISTS, LEFT_OUT_COUNT = LEFT_OUT_LISTS + FULL_LIST_COUNT };
+typedef struct { const char *name, *title, *opening, *header; } LeftOutTexts;
+static LeftOutTexts leftOutTexts(int table) {
+    if (table == LEFT_OUT_SPELLS) return (LeftOutTexts){"spell", "CoE5SE: Spells left out", "No free spell slots:", "Spells left out"};
+    if (table == LEFT_OUT_SPELL_PATHS) return (LeftOutTexts){"spell_path", "CoE5SE: Magic paths left out", "No free magic paths:", "Magic paths left out"};
+    return (LeftOutTexts){tableMoves[table].name, tableMoves[table].title, tableMoves[table].opening, tableMoves[table].header};
+}
 static struct {
     char (*mods)[MOD_NAME_MAX];
-    int count, capacity, level;
+    int count, capacity;
     unsigned int shownHash;
-} tableLeftOut[TABLE_MOVE_COUNT];
-static int tableLeftOutLastLevel = -1;
+} tableLeftOut[LEFT_OUT_COUNT];
+static int tableLineLastLevel = -1, tableLineLastMod = -1;
 
 static void endRefusedTableEntry(void) {
     if (!refusedTableEntry.active) return;
     refusedTableEntry.active = 0;
+    if (!refusedTableEntry.logged) return;
     int known = refusedTableEntry.mod >= 0 && refusedTableEntry.mod <= G32(RVA_MOD_LAST_INDEX);
     writeLog("table_refused_lines_skipped", "table=%s mod=%s name=%.48s lines=%d", tableMoves[refusedTableEntry.table].name,
              known ? modName(refusedTableEntry.mod) : "-", refusedTableEntry.name, refusedTableEntry.skipped);
 }
 
+static void endTableRefusals(void) {
+    endRefusedTableEntry();
+    for (int t = 0; t < TABLE_MOVE_COUNT; t++) {
+        int count = tableRefusals[t].count, mod = tableRefusals[t].mod;
+        tableRefusals[t].count = 0;
+        if (count <= TABLE_REFUSALS_LOGGED) continue;
+        writeLogWarning("table_more_refused", "table=%s mod=%s reason=%s more=%d refused=%d", tableMoves[t].name,
+                        mod >= 0 && mod <= G32(RVA_MOD_LAST_INDEX) ? modName(mod) : "-", tableMoves[t].reason, count - TABLE_REFUSALS_LOGGED, count);
+    }
+}
+
+static int isConsoleLineRunning(void);
 static void noteTableLeftOut(int table, const char *mod) {
+    if (isConsoleLineRunning()) return;
     for (int i = 0; i < tableLeftOut[table].count; i++)
         if (!strcmp(tableLeftOut[table].mods[i], mod)) return;
     if (!growList((void **)&tableLeftOut[table].mods, &tableLeftOut[table].capacity, tableLeftOut[table].count + 1,
@@ -353,7 +392,7 @@ static size_t tableLeftOutText(int table, char *text, size_t size) {
     size_t n = 0;
     char label[80];
     text[0] = '\0';
-    appendText(text, size, &n, "%s\n", tableMoves[table].opening);
+    appendText(text, size, &n, "%s\n", leftOutTexts(table).opening);
     for (int i = 0; i < tableLeftOut[table].count && i < TABLE_LEFT_OUT_LINES; i++) {
         modDisplayName(tableLeftOut[table].mods[i], label, sizeof label);
         appendText(text, size, &n, "\n%s", label);
@@ -362,32 +401,94 @@ static size_t tableLeftOutText(int table, char *text, size_t size) {
     return n;
 }
 
+static int listsLeftOutText(char *text, size_t size) {
+    size_t n = 0;
+    int lines = 0, mods = 0, more = 0;
+    char label[80];
+    text[0] = '\0';
+    for (int t = LEFT_OUT_LISTS; t < LEFT_OUT_COUNT; t++) {
+        int count = tableLeftOut[t].count, room = LISTS_LEFT_OUT_LINES - lines - (lines ? 2 : 1);
+        mods += count;
+        if (room < 1) more += count;
+        if (!count || room < 1) continue;
+        appendText(text, size, &n, "%s%s", lines ? "\n\n" : "", FULL_LIST_OPENINGS[t - LEFT_OUT_LISTS]);
+        lines = LISTS_LEFT_OUT_LINES - room;
+        for (int i = 0; i < count && i < room; i++, lines++) {
+            modDisplayName(tableLeftOut[t].mods[i], label, sizeof label);
+            appendText(text, size, &n, "\n%s", label);
+        }
+        if (count > room) more += count - room;
+    }
+    if (more) appendText(text, size, &n, "\n\n...and %d more.", more);
+    return mods;
+}
+
+static void clearListsLeftOut(void) {
+    for (int t = LEFT_OUT_LISTS; t < LEFT_OUT_COUNT; t++) tableLeftOut[t].count = 0;
+}
+
+static void popupLeftOut(unsigned int *shownHash, const char *name, const char *title, const char *text, int mods) {
+    unsigned int hash = 2166136261u;
+    for (const char *c = text; *c; c++) hash = (hash ^ (unsigned char)*c) * 16777619u;
+    if (hash == *shownHash) return;
+    *shownHash = hash;
+    writeLog("table_left_out_popup", "table=%s mods=%d", name, mods);
+    okBox(title, text);
+}
+
 static void popupTablesLeftOut(void) {
     static char text[POPUP_TEXT_SIZE];
-    endRefusedTableEntry();
-    for (int t = 0; t < TABLE_MOVE_COUNT; t++) {
+    endTableRefusals();
+    for (int t = 0; t < LEFT_OUT_LISTS; t++) {
         if (!tableLeftOut[t].count) {
             tableLeftOut[t].shownHash = 0;
             continue;
         }
         tableLeftOutText(t, text, sizeof text);
-        unsigned int hash = 2166136261u;
-        for (const char *c = text; *c; c++) hash = (hash ^ (unsigned char)*c) * 16777619u;
-        if (hash == tableLeftOut[t].shownHash) continue;
-        tableLeftOut[t].shownHash = hash;
-        writeLog("table_left_out_popup", "table=%s mods=%d", tableMoves[t].name, tableLeftOut[t].count);
-        okBox(tableMoves[t].title, text);
+        popupLeftOut(&tableLeftOut[t].shownHash, leftOutTexts(t).name, leftOutTexts(t).title, text, tableLeftOut[t].count);
     }
+    static unsigned int listsShownHash;
+    int mods = listsLeftOutText(text, sizeof text);
+    if (mods) popupLeftOut(&listsShownHash, "lists", LISTS_LEFT_OUT_TITLE, text, mods);
+    else listsShownHash = 0;
 }
 
 #define TABLE_LEFT_OUT_TIP_FORMAT(log) "%.79s exceeded slot limit; excess entries left out. See " log "."
 
+static void listLeftOutRow(int list, const char *label, char *out, size_t size) {
+    size_t n = strlen(FULL_LIST_OPENINGS[list]) + 1, room = LISTS_LEFT_OUT_ROW - n;
+    int whole = strlen(label) <= room;
+    snprintf(out, size, "%s %.*s%s", FULL_LIST_OPENINGS[list], (int)textCutLength(label, whole ? room : room - 3), label, whole ? "" : "...");
+}
+
+static void drawListsLeftOut(void) {
+    char label[80], row[LEFT_OUT_MORE_SIZE], tip[LEFT_OUT_TIP_SIZE];
+    int rows = 0, mods = 0;
+    for (int t = LEFT_OUT_LISTS; t < LEFT_OUT_COUNT; t++) mods += tableLeftOut[t].count;
+    if (!mods) return;
+    sectionBegin();
+    sectionHeader(LISTS_LEFT_OUT_HEADER);
+    for (int t = LEFT_OUT_LISTS; t < LEFT_OUT_COUNT; t++)
+        for (int i = 0; i < tableLeftOut[t].count && rows < TABLE_LEFT_OUT_ROWS; i++, rows++) {
+            modDisplayName(tableLeftOut[t].mods[i], label, sizeof label);
+            listLeftOutRow(t - LEFT_OUT_LISTS, label, row, sizeof row);
+            textButton(0, row);
+            snprintf(tip, sizeof tip, TABLE_LEFT_OUT_TIP_FORMAT(LOG_SHOWN_PATH), label);
+            tooltip(tip);
+        }
+    if (mods > rows) {
+        snprintf(row, sizeof row, LEFT_OUT_MORE_FORMAT(LOG_SHOWN_PATH), mods - rows);
+        textButton(0, row);
+    }
+    sectionEnd();
+}
+
 static void drawTablesLeftOut(void) {
     char label[80], tip[LEFT_OUT_TIP_SIZE];
-    for (int t = 0; t < TABLE_MOVE_COUNT; t++) {
+    for (int t = 0; t < LEFT_OUT_LISTS; t++) {
         if (!tableLeftOut[t].count) continue;
         sectionBegin();
-        sectionHeader(tableMoves[t].header);
+        sectionHeader(leftOutTexts(t).header);
         for (int i = 0; i < tableLeftOut[t].count && i < TABLE_LEFT_OUT_ROWS; i++) {
             modDisplayName(tableLeftOut[t].mods[i], label, sizeof label);
             textButton(0, label);
@@ -401,6 +502,7 @@ static void drawTablesLeftOut(void) {
         }
         sectionEnd();
     }
+    drawListsLeftOut();
 }
 
 static void refuseTableEntry(int table, const char *name) {
@@ -409,9 +511,11 @@ static void refuseTableEntry(int table, const char *name) {
     if (!name || !*name) name = tableEntryLineName;
     int known = modCommandMod >= 0 && modCommandMod <= G32(RVA_MOD_LAST_INDEX);
     if (known) noteTableLeftOut(table, modName(modCommandMod));
-    tableLeftOut[table].level = modCommandLevel;
-    refuseC5mLine(t->word, known ? modName(modCommandMod) : "-", t->reason, "line=%d name=%.48s last_slot=%d", G32(RVA_MOD_LINE),
-                  name ? name : "", t->lastModSlot);
+    tableRefusals[table].mod = modCommandMod;
+    refusedTableEntry.logged = ++tableRefusals[table].count <= TABLE_REFUSALS_LOGGED;
+    if (refusedTableEntry.logged)
+        refuseC5mLine(t->word, known ? modName(modCommandMod) : "-", t->reason, "line=%d name=%.48s last_slot=%d", G32(RVA_MOD_LINE),
+                      name ? name : "", t->lastModSlot);
     refusedTableEntry.active = 1;
     refusedTableEntry.table = table;
     refusedTableEntry.mod = modCommandMod;
@@ -427,11 +531,14 @@ static void quotedLineName(const char *args, char *out, size_t size) {
 }
 
 static int refusedTableLine(const char *line, size_t len, int mod, int level) {
-    if (level != tableLeftOutLastLevel) {
-        for (int t = 0; t < TABLE_MOVE_COUNT; t++)
-            if (level == tableLeftOut[t].level) tableLeftOut[t].count = 0;
-        tableLeftOutLastLevel = level;
+    if (level != tableLineLastLevel || mod != tableLineLastMod) {
+        endTableRefusals();
+        if (level == TABLE_ENTRY_LEVEL && level != tableLineLastLevel)
+            for (int t = 0; t < TABLE_MOVE_COUNT; t++) tableLeftOut[t].count = 0;
+        tableLineLastLevel = level;
+        tableLineLastMod = mod;
     }
+    if (level != TABLE_ENTRY_LEVEL) return 0;
     int starter = -1;
     for (int t = 0; t < TABLE_MOVE_COUNT; t++) {
         if (!tableMoves[t].word || len != strlen(tableMoves[t].word) || strncmp(line, tableMoves[t].word, len)) continue;

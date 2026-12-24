@@ -433,9 +433,11 @@ static UNUSED void screenBegin(void) { GAME_FN(void (*)(void), RVA_SCREEN_BEGIN)
 #endif
 static UNUSED int textArgsLookedUp;
 #define CALL_WITH_TEXT_LOOKED_UP(call) do { textArgsLookedUp = 1; call; textArgsLookedUp = 0; } while (0)
+static UNUSED const char *(*textWithoutUnseen)(const char *text);
+static UNUSED const char *shownText(const char *text) { return textWithoutUnseen && text ? textWithoutUnseen(text) : text; }
 static UNUSED void screenTitle(const char *t) {
     static char translated[TRANSLATED_SIZE];
-    CALL_WITH_TEXT_LOOKED_UP(GAME_FN(void (*)(FMT_ARGS), RVA_SCREEN_TITLE)("%s", translateText(t, translated, sizeof translated)));
+    CALL_WITH_TEXT_LOOKED_UP(GAME_FN(void (*)(FMT_ARGS), RVA_SCREEN_TITLE)("%s", shownText(translateText(t, translated, sizeof translated))));
 }
 
 #define LAYOUT_F(e, off) (*(float *)((e) + (off)))
@@ -521,7 +523,7 @@ static UNUSED void screenWidth(float w) { GAME_FN(void (*)(float), RVA_SCREEN_WI
 #endif
 static UNUSED void sectionBegin(void) { GAME_FN(int (*)(unsigned int), RVA_SECTION_BEGIN)(1); }
 static UNUSED void sectionEnd(void) { GAME_FN(int (*)(void), RVA_SECTION_END)(); }
-static UNUSED void sectionHeader(const char *t) { GAME_FN(void (*)(const char *), RVA_SECTION_HEADER)(t); }
+static UNUSED void sectionHeader(const char *t) { GAME_FN(void (*)(const char *), RVA_SECTION_HEADER)(shownText(t)); }
 static UNUSED int (*textAlreadyLookedUp)(const char *text);
 static UNUSED const char *translatedText(const char *text) {
     static char translated[TRANSLATED_SIZE];
@@ -529,27 +531,35 @@ static UNUSED const char *translatedText(const char *text) {
     return translateText(text, translated, sizeof translated);
 }
 static UNUSED void radioOptionAsIs(int id, int selected, const char *text) {
-    CALL_WITH_TEXT_LOOKED_UP(GAME_FN(void (*)(int, int, FMT_ARGS), RVA_RADIO_OPTION)(id, selected, "%s", text));
+    CALL_WITH_TEXT_LOOKED_UP(GAME_FN(void (*)(int, int, FMT_ARGS), RVA_RADIO_OPTION)(id, selected, "%s", shownText(text)));
 }
 static UNUSED void radioOption(int id, int selected, const char *text) { radioOptionAsIs(id, selected, translatedText(text)); }
 static UNUSED void textButtonAsIs(int id, const char *text) {
-    CALL_WITH_TEXT_LOOKED_UP(GAME_FN(void (*)(int, FMT_ARGS), RVA_TEXT_BUTTON)(id, "%s", text));
+    CALL_WITH_TEXT_LOOKED_UP(GAME_FN(void (*)(int, FMT_ARGS), RVA_TEXT_BUTTON)(id, "%s", shownText(text)));
 }
 static UNUSED void textButton(int id, const char *text) { textButtonAsIs(id, translatedText(text)); }
 static UNUSED void checkboxAsIs(int id, int *value, const char *label) {
-    CALL_WITH_TEXT_LOOKED_UP(GAME_FN(int (*)(int, int *, FMT_ARGS), RVA_CHECKBOX)(id, value, "%s", label));
+    CALL_WITH_TEXT_LOOKED_UP(GAME_FN(int (*)(int, int *, FMT_ARGS), RVA_CHECKBOX)(id, value, "%s", shownText(label)));
 }
 static UNUSED void checkbox(int id, int *value, const char *label) { checkboxAsIs(id, value, translatedText(label)); }
 static UNUSED void tooltipAsIs(const char *text) {
-    CALL_WITH_TEXT_LOOKED_UP(GAME_FN(unsigned long long (*)(FMT_ARGS), RVA_TOOLTIP)("%s", text));
+    CALL_WITH_TEXT_LOOKED_UP(GAME_FN(unsigned long long (*)(FMT_ARGS), RVA_TOOLTIP)("%s", shownText(text)));
 }
 static UNUSED void tooltip(const char *text) { tooltipAsIs(translatedText(text)); }
 static UNUSED void bindHotkey(int id, int key) { GAME_FN(void (*)(int, int), RVA_BIND_HOTKEY)(id, key); }
 #define POPUP_TEXT_SIZE 4000
+static UNUSED const char *keepBoxLine(const char *text, char *out, size_t size) {
+    if (!text) return NULL;
+    snprintf(out, size, "%s", shownText(text));
+    return out;
+}
 static UNUSED int messageBox(const char *title, const char *text, const char *button1, const char *button2, int cancel,
                              int key1, int key2) {
+    char lines[3][TRANSLATED_SIZE];
+    title = keepBoxLine(title, lines[0], sizeof lines[0]);
+    button1 = keepBoxLine(button1, lines[1], sizeof lines[1]), button2 = keepBoxLine(button2, lines[2], sizeof lines[2]);
     return GAME_FN(int (*)(const char *, const char *, const char *, const char *, int, int, int), RVA_MESSAGE_BOX)(
-        title, text, button1, button2, cancel, key1, key2);
+        title, shownText(text), button1, button2, cancel, key1, key2);
 }
 #ifdef __APPLE__
 static UNUSED void buttonRow(void) { buttonRowStyle(LAYOUT_TYPE_BUTTON_ROW); }
@@ -629,7 +639,7 @@ static UNUSED int runNameBox(int spriteKind, int sprite, char *buf, int maxLen, 
     for (;;) {
         screenBegin();
         screenWidth(NAME_BOX_WIDTH);
-        CALL_WITH_TEXT_LOOKED_UP(GAME_FN(void (*)(FMT_ARGS), RVA_SCREEN_TITLE)("%s", title));
+        CALL_WITH_TEXT_LOOKED_UP(GAME_FN(void (*)(FMT_ARGS), RVA_SCREEN_TITLE)("%s", shownText(title)));
         listGap(NAME_BOX_TOP_GAP);
         rowOpen();
         listStyle(LAYOUT_TYPE_LIST_STYLE);
@@ -637,7 +647,7 @@ static UNUSED int runNameBox(int spriteKind, int sprite, char *buf, int maxLen, 
         drawSprite30(0, spriteKind, sprite);
         layoutMarkClose();
         columnX(0.0f);
-        GAME_FN(int (*)(char *, int, int, int, FMT_ARGS), RVA_TEXT_FIELD)(buf, maxLen, 1, NAME_BOX_FIELD_ARG, "%s", prompt);
+        GAME_FN(int (*)(char *, int, int, int, FMT_ARGS), RVA_TEXT_FIELD)(buf, maxLen, 1, NAME_BOX_FIELD_ARG, "%s", shownText(prompt));
         listStyle(LAYOUT_TYPE_BUTTON_ROW);
         rowClose();
         listGap(NAME_BOX_BUTTON_GAP);

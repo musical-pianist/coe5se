@@ -6,7 +6,7 @@
 #define CUSTOM_AFFLICTIONS_VERSION   1
 #define REPLAY_AFFLICTIONS_VERSION   1
 #define AFFRES_IMMUNE                100
-#define AFFLICTION_CHUNKS_KEPT_AFTER 8
+#define AFFLICTION_CHUNKS_KEPT_AFTER 12
 #define AFFLICTION_UNIT_BYTES_MAX    (8 + CUSTOM_AFFLICTIONS_MAX * 9)
 #define AFFLICTION_STAT_COUNT        18
 _Static_assert(CUSTOM_AFFLICTIONS_MAX == AFFLICTION_DESCRIPTION_SLOTS, "one card description slot per kind");
@@ -23,7 +23,6 @@ typedef struct {
     unsigned effectStats;
     int icon;
     int picture;
-    int cardLua;
     char cardLabel[64];
     char cardText[512];
 } CustomAffliction;
@@ -96,7 +95,7 @@ static int addCustomAffliction(const char *name) {
     memset(a, 0, sizeof *a);
     snprintf(a->name, sizeof a->name, "%s", name);
     a->hash = afflictionNameHash(a->name);
-    a->icon = a->picture = a->cardLua = -1;
+    a->icon = a->picture = -1;
     return customAfflictionCount++;
 }
 
@@ -286,18 +285,28 @@ static void undoReplayAfflictionChanges(void) {
 }
 
 // ---- Giving and curing ----------------------------------------------------------------------------
-static int giveCustomAffliction(int unit, int k) {
-    if (unitAfflictionEntry(unit, k)) return 1;
+static int customAfflictionResisted(int unit, int k) {
     int chance = afflictionResistance(unit, k);
-    if (chance >= AFFRES_IMMUNE) return 0;
-    if (chance > 0 && afflictionRandom(100) < chance) return 0;
+    return chance >= AFFRES_IMMUNE || (chance > 0 && afflictionRandom(100) < chance);
+}
+
+static int putCustomAffliction(int unit, int k, int value) {
+    if (unitAfflictionEntry(unit, k)) return 1;
     int replay = replayLoadingUnits();
     if (replay && !keepReplayUnitAfflictions(unit)) return 1;
-    if (!addAfflictionEntry(unit, k, G32(RVA_TURN), 0)) return 0;
+    if (!addAfflictionEntry(unit, k, G32(RVA_TURN), value)) return 0;
     if (!replay) noteAfflictionUnit(unit);
     writeLog("custom_affliction_given", "unit=%d name=%.63s turn=%d replay=%d", unit, customAfflictions[k].name, G32(RVA_TURN), replay);
     return 1;
 }
+
+static int afflictionGiverValue(int k, int player);
+static int giveCustomAfflictionFrom(int unit, int k, int player) {
+    if (unitAfflictionEntry(unit, k)) return 1;
+    if (customAfflictionResisted(unit, k)) return 0;
+    return putCustomAffliction(unit, k, afflictionGiverValue(k, player));
+}
+static int giveCustomAffliction(int unit, int k) { return giveCustomAfflictionFrom(unit, k, -1); }
 
 static int cureCustomAffliction(int unit, int k) {
     if (!unitAfflictionEntry(unit, k)) return 0;
@@ -398,7 +407,7 @@ static int turnFileReadPlayer(void);
 static int afflictionUnitWritten(int unit, int turnPlayer) {
     if (turnPlayer < 0) return unitAfflictionCount(unit) && afflictionUnitInUse(unit);
     if (changedAfflictionUnitBits[unit / 8] & 1 << unit % 8) return 1;
-    return unitAfflictionCount(unit) && (short)G16(RVA_UNIT_PLAYER + (size_t)unit * UNIT_SIZE) == turnPlayer;
+    return unitAfflictionCount(unit) && turnFileHoldsUnit(turnPlayer, unit);
 }
 
 static void startAfflictionsChunk(SaveBuffer *chunk) {

@@ -70,6 +70,40 @@ static void logIgnoredIni(const char *mod, ...) {
     va_end(ap);
 }
 
+static int settingsReadPrio;
+static int modPrioInText(const char *mod, const char *text) {
+    ModInfo info;
+    initModInfo(&info, mod, 0);
+    info.prio = 0;
+    readModOrderText(&info, text);
+    int prio = info.prio;
+    freeModInfo(&info);
+    return prio;
+}
+
+static void readSettingsFiles(IniParse *r) {
+    const char *mod = r->mod, *dir = r->dir;
+    settingsReadPrio = 0;
+    char path[MAX_PATH], *text;
+    static const struct { const char *suffix; int in; } files[] = {{MOD_FILE_SUFFIX, SETTINGS_IN_C5M}, {SIDECAR_SUFFIX, SETTINGS_IN_C5SE}};
+    for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
+        if (buildPath(path, sizeof path, __func__, "%s" PATH_SEP "%s%s", dir, mod, files[i].suffix) &&
+            (text = readSettingsFileText(mod, path, files[i].in)) != NULL) {
+            readSidecarSettingsText(r, text, files[i].in);
+            if (files[i].in == SETTINGS_IN_C5M && !r->apart) settingsReadPrio = modPrioInText(mod, text);
+            free(text);
+        }
+    }
+    if (!buildPath(path, sizeof path, __func__, "%s" PATH_SEP "%s.ini", dir, mod)) {
+    } else if (r->sidecarBlocks) {
+        if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) logIgnoredIni(mod, mod);
+    } else if ((text = readSettingsFileText(mod, path, 0)) != NULL) {
+        readIniText(r, text);
+        free(text);
+    }
+    settleLateUnderLines(mod);
+}
+
 static void readSettingsIn(const char *mod, const char *dir) {
     if (!settingsFileTried(mod) && growList((void **)&triedMods, &triedModCapacity, triedModCount + 1, sizeof triedMods[0]))
         snprintf(triedMods[triedModCount++], MOD_NAME_MAX, "%s", mod);
@@ -78,24 +112,9 @@ static void readSettingsIn(const char *mod, const char *dir) {
     startSettingsReading(&r, mod);
     r.dir = dir;
     forgetSettingsIncludes(mod);
-    char path[MAX_PATH], *text;
-    static const struct { const char *suffix; int in; } files[] = {{MOD_FILE_SUFFIX, SETTINGS_IN_C5M}, {SIDECAR_SUFFIX, SETTINGS_IN_C5SE}};
-    for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
-        if (buildPath(path, sizeof path, __func__, "%s" PATH_SEP "%s%s", dir, mod, files[i].suffix) &&
-            (text = readSettingsFileText(mod, path, files[i].in)) != NULL) {
-            readSidecarSettingsText(&r, text, files[i].in);
-            free(text);
-        }
-    }
-    if (!buildPath(path, sizeof path, __func__, "%s" PATH_SEP "%s.ini", dir, mod)) {
-    } else if (r.sidecarBlocks) {
-        if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) logIgnoredIni(mod, mod);
-    } else if ((text = readSettingsFileText(mod, path, 0)) != NULL) {
-        readIniText(&r, text);
-        free(text);
-    }
-    settleLateUnderLines(mod);
+    readSettingsFiles(&r);
     resolveKeyConflicts(mod);
+    applySettingSelects(0);
     refreshSettingReads();
 }
 
@@ -103,6 +122,52 @@ static void readSettingsFile(const char *mod) {
     int m = modIndexByName(mod);
     if (m < 0) return;
     readSettingsIn(modName(m), modFolder(m));
+}
+
+// ---- A reading apart -----------------------------------------------------------------------------
+typedef struct {
+    ModSetting **settings;
+    BadLine *badLines;
+    ModPage *modPages;
+    SettingSelect *selects;
+    SettingsInclude *includes;
+    int *index;
+    unsigned int indexSize, leftOut;
+    int settingCount, settingCapacity, badLineCount, badLineCapacity, modPageCount, modPageCapacity;
+    int selectCount, selectCapacity, includeCount, includeCapacity, prio, readingActive;
+} SettingsLists;
+
+static void swapSettingsLists(SettingsLists *out, const SettingsLists *in) {
+    *out = (SettingsLists){settings, badLines, modPages, settingSelects, settingsIncludes, settingIndex, settingIndexSize, leftOutVersion,
+                           settingCount, settingCapacity, badLineCount, badLineCapacity, modPageCount, modPageCapacity,
+                           settingSelectCount, settingSelectCapacity, settingsIncludeCount, settingsIncludeCapacity, settingsReadPrio, reading.active};
+    settings = in->settings, settingCount = in->settingCount, settingCapacity = in->settingCapacity;
+    badLines = in->badLines, badLineCount = in->badLineCount, badLineCapacity = in->badLineCapacity;
+    modPages = in->modPages, modPageCount = in->modPageCount, modPageCapacity = in->modPageCapacity;
+    settingSelects = in->selects, settingSelectCount = in->selectCount, settingSelectCapacity = in->selectCapacity;
+    settingsIncludes = in->includes, settingsIncludeCount = in->includeCount, settingsIncludeCapacity = in->includeCapacity;
+    settingIndex = in->index, settingIndexSize = in->indexSize, leftOutVersion = in->leftOut;
+    settingsReadPrio = in->prio, reading.active = in->readingActive;
+}
+
+static void freeSettingsLists(SettingsLists *l) {
+    for (int i = 0; i < l->settingCount; i++) free(l->settings[i]);
+    for (int i = 0; i < l->selectCount; i++) free(l->selects[i].lines);
+    free(l->settings), free(l->badLines), free(l->modPages), free(l->selects), free(l->includes), free(l->index);
+    *l = (SettingsLists){0};
+}
+
+static void readSettingsApart(const char *mod, const char *dir, SettingsLists *out) {
+    SettingsLists inUse, empty = {0};
+    swapSettingsLists(&inUse, &empty);
+    refusalsQuiet++;
+    IniParse r;
+    startSettingsReading(&r, mod);
+    r.dir = dir;
+    r.apart = 1;
+    readSettingsFiles(&r);
+    refusalsQuiet--;
+    swapSettingsLists(out, &inUse);
 }
 
 // ---- A reading whose files haven't changed -------------------------------------------------------
@@ -116,6 +181,8 @@ typedef struct {
     int fileBadLines;
     SettingRef *sidecarRefs;
     int sidecarRefCount, sidecarRefCapacity;
+    int prio;
+    unsigned int pass;
     int valid;
 } SettingsRead;
 
@@ -131,6 +198,14 @@ static SettingsRead *settingsReadOf(const char *mod) {
 static void forgetSettingsRead(const char *mod) {
     SettingsRead *e = settingsReadOf(mod);
     if (e) e->valid = 0;
+}
+
+static struct { unsigned int now, count; } settingsPass;
+
+static int settingSelectRank(const char *mod) {
+    int rank = scatterModRank(mod);
+    const SettingsRead *e = settingsPass.now ? settingsReadOf(mod) : NULL;
+    return rank >= 0 && e && e->valid && e->prio ? e->prio * 4096 + rank % 4096 : rank;
 }
 
 static int settingsReadNow(const char *mod, SettingsRead *now) {
@@ -229,14 +304,19 @@ static int settingLineHook(const char *line, size_t len, int mod, int level) {
         return 1;
     }
     if (gameSettingBlock.open && isSettingBlockWord(word)) return 1;
+    int end = gameSettingBlock.open && isEndLine(line, len);
     gameSettingBlock.open = 0;
-    return 0;
+    return end;
 }
 
 static void resetModSettings(const char *mod) {
     forgetSettingsRead(mod);
+    forgetSettingSelects(mod);
     for (int i = 0; i < settingCount; i++)
-        if (!_stricmp(settings[i]->mod, mod)) settings[i]->declared = settings[i]->value = settings[i]->reads = 0;
+        if (!_stricmp(settings[i]->mod, mod)) {
+            settings[i]->declared = settings[i]->value = settings[i]->reads = 0;
+            dropOwnSetting(settings[i]);
+        }
     int kept = 0;
     for (int i = 0; i < badLineCount; i++)
         if (_stricmp(badLines[i].mod, mod)) badLines[kept++] = badLines[i];
@@ -259,13 +339,19 @@ static void startReading(const char *mod) {
     snprintf(reading.mod, sizeof reading.mod, "%s", mod);
     passReadings++;
     reading.disabled = !modEnabledByName(mod);
-    SettingsRead now;
+    SettingsRead now, *last = settingsReadOf(mod);
+    if (!reading.disabled && settingsPass.now && last && last->pass == settingsPass.now && keepSettingsRead(last)) return;
     int known = !reading.disabled && settingsReadNow(mod, &now);
-    if (known && keepSettingsRead(&now)) return;
+    if (known && keepSettingsRead(&now)) {
+        last->pass = settingsPass.now;
+        return;
+    }
     resetModSettings(mod);
     if (reading.disabled) return;
     readSettingsFile(mod);
     if (known) {
+        now.prio = settingsReadPrio;
+        now.pass = settingsPass.now;
         now.includes = settingsIncludeStamp(now.mod);
         rememberSettingsRead(&now);
     }
@@ -297,6 +383,23 @@ static void finishReading(void) {
     }
 }
 
+static void beginSettingsPass(void) {
+    finishReading();
+    settingsPass.now = ++settingsPass.count;
+    unsigned int readings = passReadings;
+    for (int m = 0; m <= G32(RVA_MOD_LAST_INDEX); m++)
+        if (modEnabled(m) && modName(m)[0]) startReading(modName(m));
+    reading.active = 0;
+    passReadings = readings;
+    applySettingSelects(0);
+}
+
+static void endSettingsPass(void) {
+    finishReading();
+    applySettingSelects(1);
+    settingsPass.now = 0;
+}
+
 static void noteModLine(const char *mod, int level) {
     int number = G32(RVA_MOD_LINE);
     if (level != 1 || number < 1 || !mod[0]) return;
@@ -319,6 +422,7 @@ static void readEnabledSettingsFiles(int all) {
         readSettingsFile(modName(m));
         read++;
     }
+    applySettingSelects(1);
     if (read) writeLog("settings_files_read", "mods=%d all=%d", read, all);
 }
 

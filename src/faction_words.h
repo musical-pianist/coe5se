@@ -1,6 +1,8 @@
 #pragma once
 
 #define NEWFACTION_WORD      "newfaction"
+#define SELECTFACTION_WORD   "selectfaction"
+#define CLEARFACTION_WORD    "clearfaction"
 #define FACTION_NAME_SIZE    32
 #define FACTION_LIKE_DEFAULT 24
 #define FACTION_EARLIER_PASS 2
@@ -21,26 +23,38 @@ typedef struct {
     int min, use, chance, terrain;
     char group[FACTION_GROUP_SIZE];
     int line;
+    int mod;
 } FactionSpawn;
 
 typedef struct {
     char monster[MONSTER_NAME_SIZE], plane[PLANE_NAME_SIZE];
     int count, chance, terrain;
     int line;
+    int mod;
+    int planeOwnLine;
+    const char *file;
 } FactionUnits;
 
 typedef struct {
     char plane[PLANE_NAME_SIZE];
     int terrain;
-    int line;
+    int line, mod, planeOwnLine;
+    const char *file;
 } FactionTake;
+
+enum { FACTION_LINE_HOME, FACTION_LINE_SPAWN_SITE, FACTION_LINE_FUEL, FACTION_LINE_MONUMENT, FACTION_LINE_EVENT, FACTION_LINE_SHIFT,
+       FACTION_LINE_LOYALTY, FACTION_LINE_CARAVAN, FACTION_LINE_COUNT };
 
 typedef struct {
     char name[FACTION_NAME_SIZE];
+    char shownName[FACTION_NAME_SIZE];
     char mod[MOD_NAME_MAX];
     int like;
     float colour[3];
     int hasColour;
+    int clearedColour;
+    float scriptColour[3];
+    int scriptHasColour;
     char home[PLANE_NAME_SIZE];
     int hasHome;
     int active, hasActive;
@@ -72,6 +86,9 @@ typedef struct {
     FactionTake takes[FACTION_TAKES_MAX];
     int takeCount;
     int homeLine, spawnPlaneLine, eventPlaneLine, caravanPlaneLine, scriptLine;
+    int lineMods[FACTION_LINE_COUNT];
+    int planeOwnLines[FACTION_LINE_COUNT];
+    const char *lineFiles[FACTION_LINE_COUNT];
     int fromPass;
     int scriptRestarting;
 } Faction;
@@ -96,9 +113,10 @@ static void freeFactionLists(Faction *f) {
 static int factionCount;
 
 static const char *const FACTION_PRESET_NAMES[] = {"Independents", "Special Monsters", "Horrors", "Hades", "Inferno", "Celestial", "Empire"};
+#define FACTION_PRESETS ((int)(sizeof FACTION_PRESET_NAMES / sizeof FACTION_PRESET_NAMES[0]))
 
 static int factionPresetNamed(const char *name) {
-    for (int i = 0; i < (int)(sizeof FACTION_PRESET_NAMES / sizeof FACTION_PRESET_NAMES[0]); i++)
+    for (int i = 0; i < FACTION_PRESETS; i++)
         if (!strcasecmp(name, FACTION_PRESET_NAMES[i])) return 24 + i;
     return !strcasecmp(name, "Kingdom") ? 30 : -1;
 }
@@ -112,19 +130,19 @@ static const char *const FACTION_SITE_WORDS[] = {"none", "owncitadel", "monument
 static const char *const FACTION_TERRAIN_WORDS[] = {"magma", "ice", "waste"};
 
 static const FactionSpawn INFERNO_SPAWNS[] = {
-    {40, 40, 100, FACTION_TERRAIN_ANY, "c*Greater Devil & 1d3*Devil & 2d6*Hellhound & 2d6*Fiery Imp", 0},
-    {10, 10, 25, FACTION_TERRAIN_ANY, "c*Bone Devil & 1d4*Bone Imp & 1d6*Longdead", 0},
-    {10, 10, 100, FACTION_TERRAIN_MAGMA, "c*Devil & 1d6+1*Fiery Imp", 0},
-    {10, 10, 100, FACTION_TERRAIN_ICE, "c*Frost Fiend & 1d6+1*Ice Imp", 0},
-    {10, 10, 50, FACTION_TERRAIN_ANY, "c*Demon Knight & 1d4+1*Bloodsworn", 0},
-    {10, 10, 100, FACTION_TERRAIN_ANY, "c*Disease Demon & 1d3*Spine Devil", 0},
+    {40, 40, 100, FACTION_TERRAIN_ANY, "c*Greater Devil & 1d3*Devil & 2d6*Hellhound & 2d6*Fiery Imp", 0, 0},
+    {10, 10, 25, FACTION_TERRAIN_ANY, "c*Bone Devil & 1d4*Bone Imp & 1d6*Longdead", 0, 0},
+    {10, 10, 100, FACTION_TERRAIN_MAGMA, "c*Devil & 1d6+1*Fiery Imp", 0, 0},
+    {10, 10, 100, FACTION_TERRAIN_ICE, "c*Frost Fiend & 1d6+1*Ice Imp", 0, 0},
+    {10, 10, 50, FACTION_TERRAIN_ANY, "c*Demon Knight & 1d4+1*Bloodsworn", 0, 0},
+    {10, 10, 100, FACTION_TERRAIN_ANY, "c*Disease Demon & 1d3*Spine Devil", 0, 0},
 };
 static const FactionSpawn HADES_SPAWNS[] = {
-    {30, 30, 100, FACTION_TERRAIN_ANY, "c*Wraith & 1d2*Ghost & 3d6*Shade & 2d4*Shade Beast & 3d6*Ghost Warrior", 0},
-    {20, 20, 25, FACTION_TERRAIN_ANY, "c*Tartarian Spirit & 1d4*Shade Beast", 0},
-    {10, 10, 50, FACTION_TERRAIN_ANY, "c*Bane Lord & 1d4*Bane", 0},
-    {10, 10, 25, FACTION_TERRAIN_ANY, "c*Wraith & 1d4*Umbral", 0},
-    {10, 10, 50, FACTION_TERRAIN_ANY, "c*Shade Mage & 2d4*Shade", 0},
+    {30, 30, 100, FACTION_TERRAIN_ANY, "c*Wraith & 1d2*Ghost & 3d6*Shade & 2d4*Shade Beast & 3d6*Ghost Warrior", 0, 0},
+    {20, 20, 25, FACTION_TERRAIN_ANY, "c*Tartarian Spirit & 1d4*Shade Beast", 0, 0},
+    {10, 10, 50, FACTION_TERRAIN_ANY, "c*Bane Lord & 1d4*Bane", 0, 0},
+    {10, 10, 25, FACTION_TERRAIN_ANY, "c*Wraith & 1d4*Umbral", 0, 0},
+    {10, 10, 50, FACTION_TERRAIN_ANY, "c*Shade Mage & 2d4*Shade", 0, 0},
 };
 static const char *const HADES_MONUMENT_NEWS = "It is said that %s has started to construct the Monument of Hades. A construction that will draw "
                                                "the spirits of Hades to it and empower them to kill the living beings of Elysium. This "
@@ -199,10 +217,11 @@ static void setUpFactionSlots(void) {
         memcpy(playerSlotAddress(RVA_SLOT_CONTROLLER, slot, 2), &controller, 2);
         unsigned char *block = playerSlotAddress(RVA_SLOT_NAME, slot, PLAYER_BLOCK_SIZE);
         memset(block, 0, FACTION_NAME_SIZE);
-        memcpy(block, f->name, strlen(f->name));
+        const char *shown = f->shownName[0] ? f->shownName : f->name;
+        memcpy(block, shown, strlen(shown));
         float colour[3];
         if (f->hasColour) memcpy(colour, f->colour, sizeof colour);
-        else memcpy(colour, playerSlotAddress(RVA_PLAYER_COLOURS, f->like, sizeof colour), sizeof colour);
+        else memcpy(colour, playerSlotAddress(RVA_PLAYER_COLOURS, f->clearedColour ? f->clearedColour : f->like, sizeof colour), sizeof colour);
         memcpy(playerSlotAddress(RVA_PLAYER_COLOURS, slot, sizeof colour), colour, sizeof colour);
         memcpy(block + (RVA_SLOT_COLOUR - RVA_SLOT_NAME), colour, sizeof colour);
     }
@@ -247,21 +266,7 @@ static void dropScriptFactions(const char *mod) {
         if (factions[i].fromPass == FACTION_FROM_SCRIPT && !strcmp(factions[i].mod, mod)) factions[i].fromPass = FACTION_EARLIER_PASS;
 }
 
-static const char *declareFaction(const char *mod, Faction *draft) {
-    const char *name = draft->name;
-    if (!name[0] || strlen(name) >= FACTION_NAME_SIZE) return "bad_name";
-    if (factionPresetNamed(name) >= 0) return "name_taken";
-    Faction *again = findFaction(name);
-    if (again && ((again->fromPass != FACTION_EARLIER_PASS && !again->scriptRestarting) || strcmp(again->mod, mod))) return "name_taken";
-    if (!again && factionCount >= FACTION_SLOT_TARGET) return "too_many_factions";
-    if (!ensureFactionSlots()) return "faction_slots_not_ready";
-    if (!installFactionResetHook() || !installSaveMagicHooks()) return "hooks_not_installed";
-    Faction *f = again ? again : &factions[factionCount++];
-    if (again) freeFactionLists(again);
-    *f = *draft;
-    draft->spawns = NULL, draft->units = NULL;
-    draft->spawnCount = draft->spawnRoom = draft->unitCount = draft->unitRoom = 0;
-    snprintf(f->mod, sizeof f->mod, "%s", mod);
+static void fillFactionFromPreset(Faction *f) {
     if (!f->hasHome) snprintf(f->home, sizeof f->home, "%s", factionPresetHome(f->like));
     if (!f->hasActive) f->active = factionPresetActive(f->like);
     if (!f->hasPopulate) f->populate = factionPresetPopulate(f->like);
@@ -295,25 +300,82 @@ static const char *declareFaction(const char *mod, Faction *draft) {
         f->gatewayExit = TERRAIN_INFERNO_GATEWAY_EXIT;
         snprintf(f->gatewayNews, sizeof f->gatewayNews, "%s", inferno ? INFERNO_GATEWAY_NEWS : "");
     }
+}
+
+static void takeFactionDraft(Faction *f, Faction *draft) {
+    freeFactionLists(f);
+    *f = *draft;
+    draft->spawns = NULL, draft->units = NULL;
+    draft->spawnCount = draft->spawnRoom = draft->unitCount = draft->unitRoom = 0;
+}
+
+static int factionKeepsName(const Faction *f, const char *mod, int byScript) {
+    if (!byScript && f->fromPass != FACTION_FROM_SCRIPT) return 0;
+    return (f->fromPass != FACTION_EARLIER_PASS && !f->scriptRestarting) || strcmp(f->mod, mod);
+}
+
+static const char *declareFaction(const char *mod, int line, Faction *draft) {
+    const char *name = draft->name;
+    if (!textDraws(name, strlen(name)) || strlen(name) >= FACTION_NAME_SIZE) return "bad_name";
+    if (factionPresetNamed(name) >= 0) return "name_taken";
+    Faction *again = findFaction(name);
+    if (again && factionKeepsName(again, mod, !line)) return "name_taken";
+    if (!again && factionCount >= FACTION_SLOT_TARGET) return "too_many_factions";
+    if (!ensureFactionSlots()) return "faction_slots_not_ready";
+    if (!installFactionResetHook() || !installSaveMagicHooks()) return "hooks_not_installed";
+    if (!again) memset(&factions[factionCount], 0, sizeof factions[0]);
+    if (again && again->fromPass == 1 && strcmp(again->mod, mod)) writeLog("faction_replaced", "name=%s mod=%s by=%s line=%d", name, again->mod, mod, line);
+    Faction *f = again ? again : &factions[factionCount++];
+    takeFactionDraft(f, draft);
+    snprintf(f->mod, sizeof f->mod, "%s", mod);
+    fillFactionFromPreset(f);
     f->fromPass = 1;
     writeLog("faction_declared", "mod=%s name=%s slot=%d like=%s colour=%d home=%s active=%d populate=%d", mod, name, factionSlotOf(f),
              FACTION_PRESET_NAMES[f->like - 24], f->hasColour, f->home[0] ? f->home : "-", f->active, f->populate);
     return NULL;
 }
 
-// ---- The newfaction block ------------------------------------------------------------------------
+static void changeFaction(const char *mod, Faction *draft) {
+    Faction *f = findFaction(draft->name);
+    if (!f) return;
+    takeFactionDraft(f, draft);
+    fillFactionFromPreset(f);
+    writeLog("faction_changed", "mod=%s name=%s of=%s slot=%d like=%s shown=%s home=%s active=%d spawns=%d units=%d", mod, f->name, f->mod, factionSlotOf(f),
+             FACTION_PRESET_NAMES[f->like - 24], f->shownName[0] ? f->shownName : f->name, f->home[0] ? f->home : "-", f->active, f->spawnCount, f->unitCount);
+}
+
+// ---- The newfaction and selectfaction blocks -----------------------------------------------------
 static struct {
     int open, refused, mod, line;
+    int selected;
+    int earlierSpawns;
+    int presetSpawns;
+    int populateLine, likeLine;
     unsigned int fileId;
     Faction draft;
 } factionBlock;
 
-static const char *const FACTION_BLOCK_WORDS[] = {"factionlike", "factioncolor", "factionhome", "factionactive", "factionpopulate", "factionwander",
+enum { FACTION_TAIL_NONE, FACTION_TAIL_REFUSED, FACTION_TAIL_UNITS, FACTION_TAIL_TAKE, FACTION_TAIL_SITE, FACTION_TAIL_GATEWAY, FACTION_TAIL_EVENT,
+       FACTION_TAIL_CARAVAN };
+typedef struct {
+    int hasSite, site, planeLine, mod, planeOwnLine;
+    const char *file;
+    char plane[PLANE_NAME_SIZE];
+} FactionSite;
+static struct {
+    int kind, set, line;
+    char text[64];
+    int turn, chance, terrain;
+    char name[FACTION_GROUP_SIZE + 2], news[FACTION_NEWS_SIZE + 2];
+    FactionSite before;
+} factionTail;
+
+static const char *const FACTION_BLOCK_WORDS[] = {CLEARFACTION_WORD, "factionname", "factionlike", "factioncolor", "factionhome", "factionactive", "factionpopulate", "factionwander",
                                                    "factionwandergate", "factiontithe", "factionworldevents", "factionconquest", "factionstatue",
                                                    "factionspawnsite", "factionfuel", "factionspawn", "factionmonument",
                                                    "factionmonumentrule", "factionmonumentevent", "factionplaneshift", "factionloyalty",
                                                    "factiongather", "factiongateway", "factioncaravan",
-                                                   "factionhorrors", "factionavoid", "factionunits", "factionpopulateterrain"};
+                                                   "factionhorrors", "factionavoid", "factionunits", "factionpopulateterrain", "factionplane", "factionnews"};
 
 static int isFactionBlockWord(const char *line, size_t len) {
     for (size_t i = 0; i < sizeof FACTION_BLOCK_WORDS / sizeof FACTION_BLOCK_WORDS[0]; i++)
@@ -367,46 +429,64 @@ static const char *factionSpawnSiteDead(const Faction *d, const FactionSpawn *s)
     return (d->hasMonument ? d->monument[0] != 0 : d->like == 27) ? NULL : "no_monument";
 }
 
+static void closeFactionTail(void);
 static void finishFactionBlock(void) {
     if (!factionBlock.open) return;
+    closeFactionTail();
     factionBlock.open = 0;
     if (factionBlock.refused) return;
     const char *mod = spellModName(factionBlock.mod);
     Faction *d = &factionBlock.draft;
+    const Faction *selected = factionBlock.selected ? findFaction(d->name) : NULL;
+    const char *cause = selected && strcmp(selected->mod, mod) ? selected->mod : "-";
     if (factionPopulatesGamePlane(d)) {
-        refuseC5mLine("factionpopulate", mod, "game_plane", "line=%d faction=%s home=%s", factionBlock.line, d->name, d->hasHome ? d->home : factionPresetHome(d->like));
+        const char *word = factionBlock.populateLine ? "factionpopulate" : d->hasHome ? "factionhome" : "factionlike";
+        int line = factionBlock.populateLine ? factionBlock.populateLine : d->hasHome ? d->homeLine : factionBlock.likeLine;
+        refuseC5mLine(word, mod, "game_plane", "line=%d faction=%s home=%s populate=off cause=%s", line, d->name, d->hasHome ? d->home : factionPresetHome(d->like), cause);
         d->populate = 0;
     }
-    int kept = 0;
-    for (int i = 0; d->hasSpawns && i < d->spawnCount; i++) {
+    int kept = factionBlock.earlierSpawns;
+    for (int i = kept; d->hasSpawns && i < d->spawnCount; i++) {
         const FactionSpawn *spawn = &d->spawns[i];
         if (factionSpawnTerrainDead(d, spawn)) {
-            refuseC5mLine("factionspawn", mod, "terrain_needs_owncitadel", "line=%d faction=%s terrain=%s site=%s", spawn->line, d->name,
-                          FACTION_TERRAIN_WORDS[spawn->terrain - FACTION_TERRAIN_MAGMA], FACTION_SITE_WORDS[factionDraftSpawnSite(d)]);
+            refuseC5mLine("factionspawn", mod, "terrain_needs_owncitadel", "line=%d faction=%s terrain=%s site=%s cause=%s", spawn->line, d->name,
+                          FACTION_TERRAIN_WORDS[spawn->terrain - FACTION_TERRAIN_MAGMA], FACTION_SITE_WORDS[factionDraftSpawnSite(d)], cause);
             continue;
         }
         const char *dead = factionSpawnSiteDead(d, spawn);
         if (dead) {
-            refuseC5mLine("factionspawn", mod, dead, "line=%d faction=%s site=%s", spawn->line, d->name, FACTION_SITE_WORDS[factionDraftSpawnSite(d)]);
+            refuseC5mLine("factionspawn", mod, dead, "line=%d faction=%s site=%s cause=%s", spawn->line, d->name, FACTION_SITE_WORDS[factionDraftSpawnSite(d)], cause);
             continue;
         }
         d->spawns[kept++] = *spawn;
     }
     if (d->hasSpawns) d->spawnCount = kept;
-    const char *reason = declareFaction(mod, &factionBlock.draft);
-    if (reason) refuseC5mLine(NEWFACTION_WORD, mod, reason, "line=%d name=%s", factionBlock.line, factionBlock.draft.name);
+    if (!kept && factionBlock.presetSpawns) d->hasSpawns = 0;
+    if (factionBlock.selected) {
+        changeFaction(mod, d);
+        return;
+    }
+    const char *reason = declareFaction(mod, factionBlock.line, &factionBlock.draft);
+    if (!reason) return;
+    const Faction *holder = strcmp(reason, "name_taken") ? NULL : findFaction(factionBlock.draft.name);
+    refuseC5mLine(NEWFACTION_WORD, mod, reason, "line=%d name=%s cause=%s", factionBlock.line, factionBlock.draft.name, holder && strcmp(holder->mod, mod) ? holder->mod : "-");
 }
 
-static void newfactionLine(const char *args, int mod, int level) {
-    if (level != 2) return;
+static void openFactionBlock(int mod) {
     finishSpellBlock();
     finishPlaneBlock();
     finishFactionBlock();
     clearParserCurrentRecords();
     freeFactionLists(&factionBlock.draft);
     memset(&factionBlock, 0, sizeof factionBlock);
+    factionTail.kind = FACTION_TAIL_NONE;
     factionBlock.open = 1, factionBlock.mod = mod, factionBlock.line = G32(RVA_MOD_LINE), factionBlock.fileId = modFileNow();
-    factionBlock.draft.like = FACTION_LIKE_DEFAULT;
+    factionBlock.draft.like = FACTION_LIKE_DEFAULT, factionBlock.presetSpawns = 1;
+}
+
+static void newfactionLine(const char *args, int mod, int level) {
+    if (level != 2) return;
+    openFactionBlock(mod);
     const char *p = args;
     char name[FACTION_NAME_SIZE + 2];
     int len = readSpellQuoted(&p, name, sizeof name);
@@ -422,6 +502,84 @@ static void newfactionLine(const char *args, int mod, int level) {
     snprintf(factionBlock.draft.name, sizeof factionBlock.draft.name, "%.*s", FACTION_NAME_SIZE - 1, name);
 }
 
+static int copyFactionToDraft(Faction *draft, const Faction *f) {
+    *draft = *f;
+    draft->spawns = NULL, draft->units = NULL;
+    draft->spawnCount = draft->spawnRoom = draft->unitCount = draft->unitRoom = 0;
+    for (int i = 0; f->hasSpawns && i < f->spawnCount; i++) {
+        if (!growFactionList((void **)&draft->spawns, &draft->spawnRoom, draft->spawnCount, sizeof *draft->spawns)) return 0;
+        draft->spawns[draft->spawnCount++] = f->spawns[i];
+    }
+    for (int i = 0; i < f->unitCount; i++) {
+        if (!growFactionList((void **)&draft->units, &draft->unitRoom, draft->unitCount, sizeof *draft->units)) return 0;
+        draft->units[draft->unitCount++] = f->units[i];
+    }
+    return 1;
+}
+
+static void selectfactionLine(const char *args, int mod, int level) {
+    if (level != 2) return;
+    openFactionBlock(mod);
+    const char *p = args;
+    char name[FACTION_NAME_SIZE + 2];
+    int len = readSpellQuoted(&p, name, sizeof name);
+    const Faction *f = len > 0 && len < FACTION_NAME_SIZE ? findFaction(name) : NULL;
+    const char *reason = mod < 0 || mod > G32(RVA_MOD_LAST_INDEX)    ? "not_in_a_mod"
+                       : len <= 0                                    ? "no_name"
+                       : len >= FACTION_NAME_SIZE                    ? "name_too_long"
+                       : !isLineEnd(p)                               ? "bad_value"
+                       : factionPresetNamed(name) >= 0               ? "vanilla_faction"
+                       : !f || f->fromPass == FACTION_EARLIER_PASS   ? "unknown_faction"
+                       : f->fromPass == FACTION_FROM_SCRIPT          ? "script_faction"
+                       : !copyFactionToDraft(&factionBlock.draft, f) ? "out_of_memory"
+                       : NULL;
+    if (reason) {
+        factionBlock.refused = 1;
+        refuseFactionLine(SELECTFACTION_WORD, mod, reason, "text=%.60s", args);
+        return;
+    }
+    factionBlock.selected = 1;
+    factionBlock.earlierSpawns = factionBlock.draft.spawnCount;
+    factionBlock.presetSpawns = !factionBlock.draft.hasSpawns;
+}
+
+static void clearfactionLine(const char *args, int mod, int level) {
+    if (!factionBlockTakes(CLEARFACTION_WORD, mod, level)) return;
+    Faction *d = &factionBlock.draft;
+    if (!isLineEnd(args)) {
+        refuseFactionLine(CLEARFACTION_WORD, mod, "bad_value", "faction=%s text=%.40s", d->name, args);
+        return;
+    }
+    freeFactionLists(d);
+    Faction kept = *d;
+    memset(d, 0, sizeof *d);
+    memcpy(d->name, kept.name, sizeof d->name);
+    memcpy(d->shownName, kept.shownName, sizeof d->shownName);
+    memcpy(d->mod, kept.mod, sizeof d->mod);
+    memcpy(d->colour, kept.colour, sizeof d->colour);
+    d->hasColour = kept.hasColour, d->clearedColour = kept.hasColour ? 0 : kept.clearedColour ? kept.clearedColour : kept.like;
+    d->like = FACTION_LIKE_DEFAULT, d->fromPass = kept.fromPass;
+    factionBlock.earlierSpawns = factionBlock.populateLine = factionBlock.likeLine = 0;
+    factionBlock.presetSpawns = 1;
+}
+
+static void factionnameLine(const char *args, int mod, int level) {
+    if (!factionBlockTakes("factionname", mod, level)) return;
+    const char *p = args;
+    char name[FACTION_NAME_SIZE + 2];
+    int len = readSpellQuoted(&p, name, sizeof name);
+    const char *reason = len <= 0                       ? "no_name"
+                       : len >= FACTION_NAME_SIZE       ? "name_too_long"
+                       : !isLineEnd(p)                  ? "bad_value"
+                       : !textDraws(name, strlen(name)) ? "bad_name"
+                       : NULL;
+    if (reason) {
+        refuseFactionLine("factionname", mod, reason, "faction=%s text=%.60s", factionBlock.draft.name, args);
+        return;
+    }
+    snprintf(factionBlock.draft.shownName, sizeof factionBlock.draft.shownName, "%.*s", FACTION_NAME_SIZE - 1, name);
+}
+
 static void factionlikeLine(const char *args, int mod, int level) {
     if (!factionBlockTakes("factionlike", mod, level)) return;
     const char *p = args;
@@ -432,7 +590,7 @@ static void factionlikeLine(const char *args, int mod, int level) {
         refuseFactionLine("factionlike", mod, len <= 0 ? "no_name" : "unknown_preset", "faction=%s text=%.40s", factionBlock.draft.name, args);
         return;
     }
-    factionBlock.draft.like = like;
+    factionBlock.draft.like = like, factionBlock.likeLine = G32(RVA_MOD_LINE);
 }
 
 static void factioncolorLine(const char *args, int mod, int level) {
@@ -448,9 +606,21 @@ static void factioncolorLine(const char *args, int mod, int level) {
     factionBlock.draft.hasColour = 1;
 }
 
-static int noteFactionPlaneName(const char *plane, int mod) {
+static const char *keepModFilePath(void) {
+    static char **paths;
+    static int count, capacity;
+    const char *now = (const char *)GAME_PTR(RVA_EVENT_FILE);
+    for (int i = 0; i < count; i++)
+        if (!strcmp(paths[i], now)) return paths[i];
+    char *kept = growList((void **)&paths, &capacity, count + 1, sizeof *paths) ? strdup(now) : NULL;
+    if (!kept) return "";
+    return paths[count++] = kept;
+}
+
+static int factionPlaneLine(const char *plane, int mod, const char **file) {
+    *file = NULL;
     if (!plane[0] || mod == FACTION_MOD_SCRIPT) return 0;
-    notePlaneName(plane, spellModName(mod));
+    *file = keepModFilePath();
     return G32(RVA_MOD_LINE);
 }
 
@@ -464,7 +634,8 @@ static void factionhomeLine(const char *args, int mod, int level) {
         return;
     }
     snprintf(factionBlock.draft.home, sizeof factionBlock.draft.home, "%.*s", (int)(sizeof factionBlock.draft.home) - 1, name);
-    factionBlock.draft.hasHome = 1, factionBlock.draft.homeLine = noteFactionPlaneName(factionBlock.draft.home, mod);
+    factionBlock.draft.hasHome = 1, factionBlock.draft.homeLine = factionPlaneLine(factionBlock.draft.home, mod, &factionBlock.draft.lineFiles[FACTION_LINE_HOME]);
+    factionBlock.draft.lineMods[FACTION_LINE_HOME] = mod;
 }
 
 static void factionactiveLine(const char *args, int mod, int level) {
@@ -503,7 +674,7 @@ static int factionOnOffLine(const char *word, const char *args, int mod, int lev
 
 static void factionpopulateLine(const char *args, int mod, int level) {
     int on = factionOnOffLine("factionpopulate", args, mod, level);
-    if (on >= 0) factionBlock.draft.populate = on, factionBlock.draft.hasPopulate = 1;
+    if (on >= 0) factionBlock.draft.populate = on, factionBlock.draft.hasPopulate = 1, factionBlock.populateLine = G32(RVA_MOD_LINE);
 }
 
 static void factionwanderLine(const char *args, int mod, int level) {
@@ -551,6 +722,11 @@ static void factionstatueLine(const char *args, int mod, int level) {
     if (on >= 0) factionBlock.draft.statue = on, factionBlock.draft.hasStatue = 1;
 }
 
+static void openFactionTail(int kind, int set, const char *args) {
+    factionTail.kind = kind, factionTail.set = set, factionTail.line = G32(RVA_MOD_LINE), factionTail.news[0] = 0;
+    snprintf(factionTail.text, sizeof factionTail.text, "%.63s", args);
+}
+
 static void factionspawnsiteLine(const char *args, int mod, int level) {
     if (!factionBlockTakes("factionspawnsite", mod, level)) return;
     int site = factionWordChoice(args, FACTION_SITE_WORDS, 3);
@@ -566,12 +742,21 @@ static void factionspawnsiteLine(const char *args, int mod, int level) {
         }
     }
     if (site < 0) {
+        factionTail.kind = FACTION_TAIL_REFUSED;
         refuseFactionLine("factionspawnsite", mod, "bad_value", "faction=%s text=%.40s", factionBlock.draft.name, args);
         return;
     }
+    if (site == FACTION_SITE_MONUMENT) {
+        const Faction *d = &factionBlock.draft;
+        factionTail.before = (FactionSite){d->hasSpawnSite, d->spawnSite, d->spawnPlaneLine, d->lineMods[FACTION_LINE_SPAWN_SITE],
+                                           d->planeOwnLines[FACTION_LINE_SPAWN_SITE], d->lineFiles[FACTION_LINE_SPAWN_SITE], ""};
+        memcpy(factionTail.before.plane, d->spawnPlane, sizeof factionTail.before.plane);
+        openFactionTail(FACTION_TAIL_SITE, 1, args);
+    }
     factionBlock.draft.spawnSite = site, factionBlock.draft.hasSpawnSite = 1;
     snprintf(factionBlock.draft.spawnPlane, sizeof factionBlock.draft.spawnPlane, "%s", plane);
-    factionBlock.draft.spawnPlaneLine = noteFactionPlaneName(factionBlock.draft.spawnPlane, mod);
+    factionBlock.draft.spawnPlaneLine = factionPlaneLine(factionBlock.draft.spawnPlane, mod, &factionBlock.draft.lineFiles[FACTION_LINE_SPAWN_SITE]);
+    factionBlock.draft.lineMods[FACTION_LINE_SPAWN_SITE] = mod, factionBlock.draft.planeOwnLines[FACTION_LINE_SPAWN_SITE] = 0;
 }
 
 static void factionfuelLine(const char *args, int mod, int level) {
@@ -584,7 +769,7 @@ static void factionfuelLine(const char *args, int mod, int level) {
         return;
     }
     snprintf(factionBlock.draft.fuel, sizeof factionBlock.draft.fuel, "%.*s", (int)(sizeof factionBlock.draft.fuel) - 1, name);
-    factionBlock.draft.hasFuel = 1;
+    factionBlock.draft.hasFuel = 1, factionBlock.draft.lineMods[FACTION_LINE_FUEL] = mod;
 }
 
 static void factionspawnLine(const char *args, int mod, int level) {
@@ -614,6 +799,7 @@ static void factionspawnLine(const char *args, int mod, int level) {
     }
     if (!f->hasSpawns) f->spawnCount = 0, f->hasSpawns = 1;
     spawn.min = (int)min, spawn.use = (int)use, spawn.chance = (int)chance, spawn.line = mod == FACTION_MOD_SCRIPT ? 0 : G32(RVA_MOD_LINE);
+    spawn.mod = mod;
     f->spawns[f->spawnCount++] = spawn;
 }
 
@@ -634,7 +820,7 @@ static int factionNameOrNone(const char *word, const char *args, int mod, char *
 static void factionmonumentLine(const char *args, int mod, int level) {
     if (!factionBlockTakes("factionmonument", mod, level)) return;
     if (factionNameOrNone("factionmonument", args, mod, factionBlock.draft.monument, sizeof factionBlock.draft.monument) >= 0)
-        factionBlock.draft.hasMonument = 1;
+        factionBlock.draft.hasMonument = 1, factionBlock.draft.lineMods[FACTION_LINE_MONUMENT] = mod;
 }
 
 static void factionmonumentruleLine(const char *args, int mod, int level) {
@@ -673,13 +859,13 @@ static void factionplaneshiftLine(const char *args, int mod, int level) {
         return;
     }
     snprintf(f->shiftMonster, sizeof f->shiftMonster, "%.*s", (int)(sizeof f->shiftMonster) - 1, name);
-    f->shiftPercent = (int)percent, f->shiftEach = (int)each, f->hasShift = 1;
+    f->shiftPercent = (int)percent, f->shiftEach = (int)each, f->hasShift = 1, f->lineMods[FACTION_LINE_SHIFT] = mod;
 }
 
 static void factionloyaltyLine(const char *args, int mod, int level) {
     if (!factionBlockTakes("factionloyalty", mod, level)) return;
     if (factionNameOrNone("factionloyalty", args, mod, factionBlock.draft.loyaltyMonster, sizeof factionBlock.draft.loyaltyMonster) >= 0)
-        factionBlock.draft.hasLoyalty = 1;
+        factionBlock.draft.hasLoyalty = 1, factionBlock.draft.lineMods[FACTION_LINE_LOYALTY] = mod;
 }
 
 static void factiongatherLine(const char *args, int mod, int level) {
@@ -717,11 +903,13 @@ static void factiongatewayLine(const char *args, int mod, int level) {
         else if (newsLen > 0 && (!factionNewsFormatOk(news) || strstr(news, "%s"))) reason = "bad_news";
     }
     if (reason) {
+        factionTail.kind = FACTION_TAIL_REFUSED;
         refuseFactionLine("factiongateway", mod, reason, "faction=%s text=%.60s", f->name, args);
         return;
     }
     f->gatewayFuel = (int)fuel, f->gatewayRuin = (int)ruin, f->gatewayGate = (int)gate, f->gatewayExit = (int)exitTerrain, f->hasGateway = 1;
     snprintf(f->gatewayNews, sizeof f->gatewayNews, "%s", news);
+    openFactionTail(FACTION_TAIL_GATEWAY, 1, args);
 }
 
 static void factionavoidLine(const char *args, int mod, int level) {
@@ -779,11 +967,13 @@ static void factionunitsLine(const char *args, int mod, int level) {
                        : !growFactionList((void **)&f->units, &f->unitRoom, f->unitCount, sizeof *f->units) ? "out_of_memory"
                        : NULL;
     if (reason) {
+        factionTail.kind = FACTION_TAIL_REFUSED;
         refuseFactionLine("factionunits", mod, reason, "faction=%s text=%.60s", f->name, args);
         return;
     }
-    u.count = (int)count, u.chance = (int)chance, u.line = noteFactionPlaneName(u.plane, mod);
+    u.count = (int)count, u.chance = (int)chance, u.line = factionPlaneLine(u.plane, mod, &u.file), u.mod = mod;
     f->units[f->unitCount++] = u;
+    openFactionTail(FACTION_TAIL_UNITS, 1, args);
 }
 
 static void factionpopulateterrainLine(const char *args, int mod, int level) {
@@ -797,16 +987,135 @@ static void factionpopulateterrainLine(const char *args, int mod, int level) {
                        : f->takeCount >= FACTION_TAKES_MAX ? "too_many_terrains"
                        : NULL;
     if (reason) {
+        factionTail.kind = FACTION_TAIL_REFUSED;
         refuseFactionLine("factionpopulateterrain", mod, reason, "faction=%s text=%.60s", f->name, args);
         return;
     }
-    t.line = noteFactionPlaneName(t.plane, mod);
+    t.line = factionPlaneLine(t.plane, mod, &t.file), t.mod = mod;
     f->takes[f->takeCount++] = t;
+    openFactionTail(FACTION_TAIL_TAKE, 1, args);
 }
 
 static void factionhorrorsLine(const char *args, int mod, int level) {
     int on = factionOnOffLine("factionhorrors", args, mod, level);
     if (on >= 0) factionBlock.draft.horrors = on, factionBlock.draft.hasHorrors = 1;
+}
+
+static void setFactionTailEvent(const char *plane, int planeOwnLine, int mod) {
+    Faction *f = &factionBlock.draft;
+    int caravan = factionTail.kind == FACTION_TAIL_CARAVAN, at = caravan ? FACTION_LINE_CARAVAN : FACTION_LINE_EVENT;
+    char *to = caravan ? f->caravanPlane : f->eventPlane;
+    snprintf(to, PLANE_NAME_SIZE, "%.*s", PLANE_NAME_SIZE - 1, plane);
+    int line = factionPlaneLine(to, mod, &f->lineFiles[at]);
+    f->lineMods[at] = mod, f->planeOwnLines[at] = planeOwnLine;
+    if (caravan) {
+        f->caravanTurn = factionTail.turn, f->caravanChance = factionTail.chance, f->caravanTerrain = factionTail.terrain, f->hasCaravan = 1;
+        f->caravanPlaneLine = line;
+        snprintf(f->caravanGroup, sizeof f->caravanGroup, "%.*s", (int)(sizeof f->caravanGroup) - 1, factionTail.name);
+        snprintf(f->caravanNews, sizeof f->caravanNews, "%.*s", (int)(sizeof f->caravanNews) - 1, factionTail.news);
+    } else {
+        f->eventTurn = factionTail.turn, f->eventChance = factionTail.chance, f->eventTerrain = factionTail.terrain, f->hasEvent = 1;
+        f->eventPlaneLine = line;
+        snprintf(f->eventUnfinished, sizeof f->eventUnfinished, "%.*s", (int)(sizeof f->eventUnfinished) - 1, factionTail.name);
+        snprintf(f->eventNews, sizeof f->eventNews, "%.*s", (int)(sizeof f->eventNews) - 1, factionTail.news);
+    }
+    factionTail.set = 1;
+}
+
+static const char *readFactionEvent(int kind, const char *args, int chanceMax, char *plane, size_t planeSize) {
+    const char *p = args;
+    long long turn, chance, terrain;
+    char name[FACTION_GROUP_SIZE + 2] = "", news[FACTION_NEWS_SIZE + 2] = "";
+    int caravan = kind == FACTION_TAIL_CARAVAN, len;
+    plane[0] = 0;
+    if (!readSpellNumber(&p, &turn) || !readSpellNumber(&p, &chance) || turn < 0 || turn > 100000 || chance < 1 || chance > chanceMax) return "bad_number";
+    skipSpaces(&p);
+    int oldForm = *p != '-' && (*p < '0' || *p > '9');
+    if (oldForm && ((len = readSpellQuoted(&p, plane, planeSize)) <= 0 || len >= PLANE_NAME_SIZE)) return "bad_plane";
+    if (!readSpellNumber(&p, &terrain) || terrain < TERRAIN_MATCH_CODE_MIN || terrain > 1999) return "bad_terrain";
+    skipSpaces(&p);
+    if (caravan) {
+        if (*p == '"' && ((len = readSpellQuoted(&p, name, sizeof name)) < 0 || len >= FACTION_GROUP_SIZE)) return "bad_group";
+    } else if ((len = readSpellQuoted(&p, name, MONSTER_NAME_SIZE + 2)) <= 0 || len >= MONSTER_NAME_SIZE) return "bad_monster";
+    skipSpaces(&p);
+    if (*p == '"' && !oldForm) return "use_factionnews";
+    if (*p == '"' && ((len = readSpellQuoted(&p, news, sizeof news)) <= 0 || len >= FACTION_NEWS_SIZE || !factionNewsFormatOk(news))) return "bad_news";
+    if (!oldForm && !isLineEnd(p)) return "bad_value";
+    openFactionTail(kind, 0, args);
+    factionTail.turn = (int)turn, factionTail.chance = (int)chance, factionTail.terrain = (int)terrain;
+    memcpy(factionTail.name, name, sizeof factionTail.name);
+    memcpy(factionTail.news, news, sizeof factionTail.news);
+    return NULL;
+}
+
+static void closeFactionTail(void) {
+    if (!factionTail.set && (factionTail.kind == FACTION_TAIL_EVENT || factionTail.kind == FACTION_TAIL_CARAVAN))
+        refuseC5mLine(factionTail.kind == FACTION_TAIL_EVENT ? "factionmonumentevent" : "factioncaravan", spellModName(factionBlock.mod), "no_factionplane",
+                      "line=%d faction=%s text=%.60s", factionTail.line, factionBlock.draft.name, factionTail.text);
+    factionTail.kind = FACTION_TAIL_NONE;
+}
+
+static void factionplaneLine(const char *args, int mod, int level) {
+    if (!factionBlockTakes("factionplane", mod, level)) return;
+    if (factionTail.kind == FACTION_TAIL_REFUSED) return;
+    Faction *f = &factionBlock.draft;
+    const char *p = args;
+    char plane[PLANE_NAME_SIZE + 2] = "";
+    int kind = factionTail.kind, len = readSpellQuoted(&p, plane, sizeof plane);
+    const char *reason = kind == FACTION_TAIL_NONE || kind == FACTION_TAIL_GATEWAY ? "line_takes_no_plane"
+                       : len <= 0                                                  ? "no_name"
+                       : len >= PLANE_NAME_SIZE                                    ? "name_too_long"
+                       : !isLineEnd(p)                                             ? "bad_value"
+                       : NULL;
+    if (reason) {
+        refuseFactionLine("factionplane", mod, reason, "faction=%s text=%.60s", f->name, args);
+        if (kind == FACTION_TAIL_UNITS) f->unitCount--;
+        else if (kind == FACTION_TAIL_TAKE) f->takeCount--;
+        else if (kind == FACTION_TAIL_SITE) {
+            const FactionSite *b = &factionTail.before;
+            f->hasSpawnSite = b->hasSite, f->spawnSite = b->site, f->spawnPlaneLine = b->planeLine;
+            f->lineMods[FACTION_LINE_SPAWN_SITE] = b->mod, f->planeOwnLines[FACTION_LINE_SPAWN_SITE] = b->planeOwnLine;
+            f->lineFiles[FACTION_LINE_SPAWN_SITE] = b->file;
+            memcpy(f->spawnPlane, b->plane, sizeof f->spawnPlane);
+        }
+        if (kind != FACTION_TAIL_NONE && kind != FACTION_TAIL_GATEWAY) factionTail.kind = FACTION_TAIL_REFUSED;
+        return;
+    }
+    if (kind == FACTION_TAIL_UNITS) {
+        FactionUnits *u = &f->units[f->unitCount - 1];
+        snprintf(u->plane, sizeof u->plane, "%.*s", (int)(sizeof u->plane) - 1, plane);
+        u->line = factionPlaneLine(u->plane, mod, &u->file), u->planeOwnLine = 1;
+    } else if (kind == FACTION_TAIL_TAKE) {
+        FactionTake *t = &f->takes[f->takeCount - 1];
+        snprintf(t->plane, sizeof t->plane, "%.*s", (int)(sizeof t->plane) - 1, plane);
+        t->line = factionPlaneLine(t->plane, mod, &t->file), t->planeOwnLine = 1;
+    } else if (kind == FACTION_TAIL_SITE) {
+        snprintf(f->spawnPlane, sizeof f->spawnPlane, "%.*s", (int)(sizeof f->spawnPlane) - 1, plane);
+        f->spawnPlaneLine = factionPlaneLine(f->spawnPlane, mod, &f->lineFiles[FACTION_LINE_SPAWN_SITE]);
+        f->planeOwnLines[FACTION_LINE_SPAWN_SITE] = 1;
+    } else setFactionTailEvent(plane, 1, mod);
+}
+
+static void factionnewsLine(const char *args, int mod, int level) {
+    if (!factionBlockTakes("factionnews", mod, level)) return;
+    if (factionTail.kind == FACTION_TAIL_REFUSED) return;
+    Faction *f = &factionBlock.draft;
+    const char *p = args;
+    char news[FACTION_NEWS_SIZE + 2] = "";
+    int kind = factionTail.kind, len = readSpellQuoted(&p, news, sizeof news);
+    const char *reason = kind != FACTION_TAIL_GATEWAY && kind != FACTION_TAIL_EVENT && kind != FACTION_TAIL_CARAVAN ? "line_takes_no_news"
+                       : len <= 0 || len >= FACTION_NEWS_SIZE || !factionNewsFormatOk(news)                         ? "bad_news"
+                       : kind == FACTION_TAIL_GATEWAY && strstr(news, "%s")                                         ? "bad_news"
+                       : !isLineEnd(p)                                                                              ? "bad_value"
+                       : NULL;
+    if (reason) {
+        refuseFactionLine("factionnews", mod, reason, "faction=%s text=%.60s", f->name, args);
+        return;
+    }
+    memcpy(factionTail.news, news, sizeof factionTail.news);
+    if (kind == FACTION_TAIL_GATEWAY) snprintf(f->gatewayNews, sizeof f->gatewayNews, "%.*s", (int)(sizeof f->gatewayNews) - 1, news);
+    else if (factionTail.set && kind == FACTION_TAIL_EVENT) snprintf(f->eventNews, sizeof f->eventNews, "%.*s", (int)(sizeof f->eventNews) - 1, news);
+    else if (factionTail.set) snprintf(f->caravanNews, sizeof f->caravanNews, "%.*s", (int)(sizeof f->caravanNews) - 1, news);
 }
 
 static void factioncaravanLine(const char *args, int mod, int level) {
@@ -817,30 +1126,14 @@ static void factioncaravanLine(const char *args, int mod, int level) {
         f->caravanTurn = -1, f->hasCaravan = 1;
         return;
     }
-    const char *p = args;
-    long long turn, chance, terrain;
-    char plane[PLANE_NAME_SIZE + 2], group[FACTION_GROUP_SIZE + 2] = "", news[FACTION_NEWS_SIZE + 2] = "";
-    int planeLen = 0, groupLen = 0, newsLen = 0;
-    const char *reason = NULL;
-    if (!readSpellNumber(&p, &turn) || !readSpellNumber(&p, &chance) || turn < 0 || turn > 100000 || chance < 1 || chance > 350) reason = "bad_number";
-    else if ((planeLen = readSpellQuoted(&p, plane, sizeof plane)) <= 0 || planeLen >= PLANE_NAME_SIZE) reason = "bad_plane";
-    else if (!readSpellNumber(&p, &terrain) || terrain < TERRAIN_MATCH_CODE_MIN || terrain > 1999) reason = "bad_terrain";
-    else {
-        while (*p == ' ' || *p == '\t') p++;
-        if (*p == '"' && ((groupLen = readSpellQuoted(&p, group, sizeof group)) < 0 || groupLen >= FACTION_GROUP_SIZE)) reason = "bad_group";
-        while (!reason && (*p == ' ' || *p == '\t')) p++;
-        if (!reason && *p == '"' && ((newsLen = readSpellQuoted(&p, news, sizeof news)) <= 0 || newsLen >= FACTION_NEWS_SIZE)) reason = "bad_news";
-        else if (!reason && newsLen > 0 && !factionNewsFormatOk(news)) reason = "bad_news";
-    }
+    char plane[PLANE_NAME_SIZE + 2];
+    const char *reason = readFactionEvent(FACTION_TAIL_CARAVAN, args, 350, plane, sizeof plane);
     if (reason) {
+        factionTail.kind = FACTION_TAIL_REFUSED;
         refuseFactionLine("factioncaravan", mod, reason, "faction=%s text=%.60s", f->name, args);
         return;
     }
-    f->caravanTurn = (int)turn, f->caravanChance = (int)chance, f->caravanTerrain = (int)terrain, f->hasCaravan = 1;
-    snprintf(f->caravanPlane, sizeof f->caravanPlane, "%.*s", (int)(sizeof f->caravanPlane) - 1, plane);
-    f->caravanPlaneLine = noteFactionPlaneName(f->caravanPlane, mod);
-    snprintf(f->caravanGroup, sizeof f->caravanGroup, "%s", group);
-    snprintf(f->caravanNews, sizeof f->caravanNews, "%s", news);
+    if (plane[0]) setFactionTailEvent(plane, 0, mod);
 }
 
 static void factionmonumenteventLine(const char *args, int mod, int level) {
@@ -851,29 +1144,14 @@ static void factionmonumenteventLine(const char *args, int mod, int level) {
         f->eventTurn = -1, f->hasEvent = 1;
         return;
     }
-    const char *p = args;
-    long long turn, chance, terrain;
-    char plane[PLANE_NAME_SIZE + 2], unfinished[MONSTER_NAME_SIZE + 2], news[FACTION_NEWS_SIZE + 2] = "";
-    const char *reason = NULL;
-    int planeLen = 0, unfinishedLen = 0, newsLen = 0;
-    if (!readSpellNumber(&p, &turn) || !readSpellNumber(&p, &chance) || turn < 0 || turn > 100000 || chance < 1 || chance > 1000) reason = "bad_number";
-    else if ((planeLen = readSpellQuoted(&p, plane, sizeof plane)) <= 0 || planeLen >= PLANE_NAME_SIZE) reason = "bad_plane";
-    else if (!readSpellNumber(&p, &terrain) || terrain < TERRAIN_MATCH_CODE_MIN || terrain > 1999) reason = "bad_terrain";
-    else if ((unfinishedLen = readSpellQuoted(&p, unfinished, sizeof unfinished)) <= 0 || unfinishedLen >= MONSTER_NAME_SIZE) reason = "bad_monster";
-    else {
-        while (*p == ' ' || *p == '\t') p++;
-        if (*p == '"' && ((newsLen = readSpellQuoted(&p, news, sizeof news)) <= 0 || newsLen >= FACTION_NEWS_SIZE)) reason = "bad_news";
-        else if (newsLen > 0 && !factionNewsFormatOk(news)) reason = "bad_news";
-    }
+    char plane[PLANE_NAME_SIZE + 2];
+    const char *reason = readFactionEvent(FACTION_TAIL_EVENT, args, 1000, plane, sizeof plane);
     if (reason) {
+        factionTail.kind = FACTION_TAIL_REFUSED;
         refuseFactionLine("factionmonumentevent", mod, reason, "faction=%s text=%.60s", f->name, args);
         return;
     }
-    f->eventTurn = (int)turn, f->eventChance = (int)chance, f->eventTerrain = (int)terrain, f->hasEvent = 1;
-    snprintf(f->eventPlane, sizeof f->eventPlane, "%.*s", (int)(sizeof f->eventPlane) - 1, plane);
-    f->eventPlaneLine = noteFactionPlaneName(f->eventPlane, mod);
-    snprintf(f->eventUnfinished, sizeof f->eventUnfinished, "%.*s", (int)(sizeof f->eventUnfinished) - 1, unfinished);
-    snprintf(f->eventNews, sizeof f->eventNews, "%s", news);
+    if (plane[0]) setFactionTailEvent(plane, 0, mod);
 }
 
 // ---- coe5.addFaction -----------------------------------------------------------------------------
@@ -1070,6 +1348,7 @@ static int addFactionKeysKnown(lua_State *L, char *bad, size_t size) {
 }
 
 static void settleFactionMonsterNames(Faction *f);
+static void refuseUnknownSpawns(const Faction *f);
 
 static int lAddFaction(lua_State *L) {
     luaL_checktype(L, 1, LUA_TTABLE);
@@ -1091,6 +1370,7 @@ static int lAddFaction(lua_State *L) {
     finishFactionBlock();
     freeFactionLists(&factionBlock.draft);
     memset(&factionBlock, 0, sizeof factionBlock);
+    factionTail.kind = FACTION_TAIL_NONE;
     factionBlock.open = 1, factionBlock.mod = FACTION_MOD_SCRIPT, factionBlock.draft.like = FACTION_LIKE_DEFAULT;
     snprintf(factionBlock.draft.name, sizeof factionBlock.draft.name, "%s", name);
     addFactionMod = mod ? mod : "?";
@@ -1123,14 +1403,17 @@ static int lAddFaction(lua_State *L) {
     int refused = factionBlock.refused;
     factionBlock.open = 0, addFactionMod = NULL;
     if (!refused) {
-        reason = declareFaction(mod ? mod : "?", &factionBlock.draft);
+        reason = declareFaction(mod ? mod : "?", 0, &factionBlock.draft);
         if (reason) refuseLuaCall(mod, "coe5.addFaction", reason, "field=name name=%.40s", name);
         else {
             Faction *added = findFaction(name);
             lua_Debug caller;
             added->fromPass = FACTION_FROM_SCRIPT;
+            memcpy(added->scriptColour, added->colour, sizeof added->scriptColour);
+            added->scriptHasColour = added->hasColour;
             added->scriptLine = lua_getstack(L, 1, &caller) && lua_getinfo(L, "l", &caller) ? caller.currentline : 0;
             settleFactionMonsterNames(added);
+            refuseUnknownSpawns(added);
         }
     }
     lua_pushboolean(L, !refused && !reason);
@@ -1140,7 +1423,16 @@ static int lAddFaction(lua_State *L) {
 // ---- The line hook and the passes -----------------------------------------------------------------
 static const char *factionWordLineHook(const char *line, size_t len, int mod, int level) {
     if (level != 2 || !factionBlock.open) return line;
-    if (factionBlock.mod != mod || factionBlock.fileId != modFileNow() || !isFactionBlockWord(line, len)) finishFactionBlock();
+    if (factionBlock.mod != mod || factionBlock.fileId != modFileNow()) {
+        finishFactionBlock();
+        return line;
+    }
+    if (isEndLine(line, len)) {
+        finishFactionBlock();
+        return NULL;
+    }
+    if (!isFactionBlockWord(line, len)) finishFactionBlock();
+    else if (!spellWordIs(line, len, "factionplane") && !spellWordIs(line, len, "factionnews")) closeFactionTail();
     return line;
 }
 
@@ -1150,22 +1442,39 @@ static void factionWordsBeforePass(int level) {
     finishFactionBlock();
     for (int i = 0; i < factionCount; i++)
         if (factions[i].fromPass != FACTION_FROM_SCRIPT) factions[i].fromPass = FACTION_EARLIER_PASS;
+        else {
+            memcpy(factions[i].colour, factions[i].scriptColour, sizeof factions[i].colour);
+            factions[i].hasColour = factions[i].scriptHasColour;
+        }
     placeSavedFactions();
 }
 
-static void settleFactionMonsterName(const Faction *f, const char *word, char *name, size_t size) {
+static const char *factionLineMod(const Faction *f, int mod) { return mod == FACTION_MOD_SCRIPT ? f->mod : spellModName(mod); }
+
+static void settleFactionMonsterName(const Faction *f, const char *word, int line, char *name, size_t size) {
     if (!name[0]) return;
     int monster = monsterByName(name);
-    if (monster < 0) refuseC5mLine(word, f->mod, "unknown_monster", "faction=%s monster=%s", f->name, name);
+    if (monster < 0) refuseC5mLine(word, factionLineMod(f, f->lineMods[line]), "unknown_monster", "faction=%s monster=%s", f->name, name);
     else snprintf(name, size, "%.*s", (int)size - 1, (const char *)monsterRecord(monster));
 }
 
 static void settleFactionMonsterNames(Faction *f) {
-    if (f->hasFuel) settleFactionMonsterName(f, "factionfuel", f->fuel, sizeof f->fuel);
-    if (f->hasMonument) settleFactionMonsterName(f, "factionmonument", f->monument, sizeof f->monument);
-    if (f->hasShift) settleFactionMonsterName(f, "factionplaneshift", f->shiftMonster, sizeof f->shiftMonster);
-    if (f->hasLoyalty) settleFactionMonsterName(f, "factionloyalty", f->loyaltyMonster, sizeof f->loyaltyMonster);
+    if (f->hasFuel) settleFactionMonsterName(f, "factionfuel", FACTION_LINE_FUEL, f->fuel, sizeof f->fuel);
+    if (f->hasMonument) settleFactionMonsterName(f, "factionmonument", FACTION_LINE_MONUMENT, f->monument, sizeof f->monument);
+    if (f->hasShift) settleFactionMonsterName(f, "factionplaneshift", FACTION_LINE_SHIFT, f->shiftMonster, sizeof f->shiftMonster);
+    if (f->hasLoyalty) settleFactionMonsterName(f, "factionloyalty", FACTION_LINE_LOYALTY, f->loyaltyMonster, sizeof f->loyaltyMonster);
+    if (f->hasCaravan && f->caravanTurn >= 0 && f->caravanGroup[0])
+        refuseUnknownSummons("factioncaravan", factionLineMod(f, f->lineMods[FACTION_LINE_CARAVAN]), "faction", f->name, f->caravanGroup);
+    if (f->hasEvent && f->eventTurn >= 0)
+        refuseUnknownSummons("factionmonumentevent", factionLineMod(f, f->lineMods[FACTION_LINE_EVENT]), "faction", f->name, f->eventUnfinished);
 }
+
+static void refuseUnknownSpawns(const Faction *f) {
+    for (int i = 0; f->hasSpawns && i < f->spawnCount; i++)
+        refuseUnknownSummons("factionspawn", factionLineMod(f, f->spawns[i].mod), "faction", f->name, f->spawns[i].group);
+}
+
+static void noteFactionPlaneNames(void);
 
 static void factionWordsAfterPass(int level) {
     if (level != 2) return;
@@ -1179,27 +1488,35 @@ static void factionWordsAfterPass(int level) {
         }
         if (kept != i) factions[kept] = factions[i];
         settleFactionMonsterNames(&factions[kept]);
+        refuseUnknownSpawns(&factions[kept]);
         kept++;
     }
     factionCount = kept;
+    noteFactionPlaneNames();
 }
 
 // ---- Plane names in the faction words ------------------------------------------------------------
-typedef void (*FactionPlaneNameFn)(const Faction *f, const char *word, const char *field, const char *plane, int line);
+static const char *factionPlaneWord(int ownLine, const char *word) { return ownLine ? "factionplane" : word; }
+
+typedef void (*FactionPlaneNameFn)(const Faction *f, const char *word, const char *field, const char *plane, int line, int mod, const char *file);
 static void eachFactionPlaneName(const Faction *f, FactionPlaneNameFn fn) {
-    if (f->hasHome) fn(f, "factionhome", "home", f->home, f->homeLine);
-    if (f->hasSpawnSite && f->spawnSite == FACTION_SITE_MONUMENT) fn(f, "factionspawnsite", "spawnPlane", f->spawnPlane, f->spawnPlaneLine);
-    if (f->hasEvent && f->eventTurn >= 0) fn(f, "factionmonumentevent", "monumentEvent", f->eventPlane, f->eventPlaneLine);
-    if (f->hasCaravan && f->caravanTurn >= 0) fn(f, "factioncaravan", "caravan", f->caravanPlane, f->caravanPlaneLine);
-    for (int i = 0; i < f->unitCount; i++) fn(f, "factionunits", "units", f->units[i].plane, f->units[i].line);
-    for (int i = 0; i < f->takeCount; i++) fn(f, "factionpopulateterrain", "populateTerrain", f->takes[i].plane, f->takes[i].line);
+    if (f->hasHome) fn(f, "factionhome", "home", f->home, f->homeLine, f->lineMods[FACTION_LINE_HOME], f->lineFiles[FACTION_LINE_HOME]);
+    if (f->hasSpawnSite && f->spawnSite == FACTION_SITE_MONUMENT)
+        fn(f, factionPlaneWord(f->planeOwnLines[FACTION_LINE_SPAWN_SITE], "factionspawnsite"), "spawnPlane", f->spawnPlane, f->spawnPlaneLine, f->lineMods[FACTION_LINE_SPAWN_SITE], f->lineFiles[FACTION_LINE_SPAWN_SITE]);
+    if (f->hasEvent && f->eventTurn >= 0)
+        fn(f, factionPlaneWord(f->planeOwnLines[FACTION_LINE_EVENT], "factionmonumentevent"), "monumentEvent", f->eventPlane, f->eventPlaneLine, f->lineMods[FACTION_LINE_EVENT], f->lineFiles[FACTION_LINE_EVENT]);
+    if (f->hasCaravan && f->caravanTurn >= 0)
+        fn(f, factionPlaneWord(f->planeOwnLines[FACTION_LINE_CARAVAN], "factioncaravan"), "caravan", f->caravanPlane, f->caravanPlaneLine, f->lineMods[FACTION_LINE_CARAVAN], f->lineFiles[FACTION_LINE_CARAVAN]);
+    for (int i = 0; i < f->unitCount; i++) fn(f, factionPlaneWord(f->units[i].planeOwnLine, "factionunits"), "units", f->units[i].plane, f->units[i].line, f->units[i].mod, f->units[i].file);
+    for (int i = 0; i < f->takeCount; i++) fn(f, factionPlaneWord(f->takes[i].planeOwnLine, "factionpopulateterrain"), "populateTerrain", f->takes[i].plane, f->takes[i].line, f->takes[i].mod, f->takes[i].file);
 }
 
-static void refuseUnknownFactionPlane(const Faction *f, const char *word, const char *field, const char *plane, int line) {
+static void refuseUnknownFactionPlane(const Faction *f, const char *word, const char *field, const char *plane, int line, int mod, const char *file) {
+    (void)file;
     if (!plane[0] || !isPlaneNameMissing(plane)) return;
     if (f->fromPass == FACTION_FROM_SCRIPT)
         refuseLuaCall(f->mod, "coe5.addFaction", "unknown_plane", "field=%s faction=%s plane=%s line=%d", field, f->name, plane, f->scriptLine);
-    else refuseC5mLine(word, f->mod, "unknown_plane", "line=%d faction=%s plane=%s", line, f->name, plane);
+    else refuseC5mLine(word, factionLineMod(f, mod), "unknown_plane", "line=%d faction=%s plane=%s", line, f->name, plane);
 }
 
 static void refuseUnknownFactionPlanes(void) {
@@ -1212,8 +1529,18 @@ static void refuseFactionPlanesAfterScripts(int level) {
     refuseUnknownFactionPlanes();
 }
 
-static void noteScriptFactionPlaneName(const Faction *f, const char *word, const char *field, const char *plane, int line) {
-    (void)word, (void)field, (void)line;
+static void noteFactionPlaneName(const Faction *f, const char *word, const char *field, const char *plane, int line, int mod, const char *file) {
+    (void)word, (void)field;
+    if (plane[0]) notePlaneNameAt(plane, factionLineMod(f, mod), file ? file : "", line, 0);
+}
+
+static void noteFactionPlaneNames(void) {
+    for (int i = 0; i < factionCount; i++)
+        if (factions[i].fromPass != FACTION_FROM_SCRIPT) eachFactionPlaneName(&factions[i], noteFactionPlaneName);
+}
+
+static void noteScriptFactionPlaneName(const Faction *f, const char *word, const char *field, const char *plane, int line, int mod, const char *at) {
+    (void)word, (void)field, (void)line, (void)mod, (void)at;
     char file[MAX_PATH];
     scriptPathOfMod(f->mod, file, sizeof file);
     if (plane[0]) notePlaneNameAt(plane, f->mod, file, f->scriptLine, 1);
@@ -1225,7 +1552,9 @@ static void noteScriptFactionPlaneNames(void) {
 }
 
 static void factionWordsInit(void) {
-    int words = apiAddModCommand("newfaction", newfactionLine) + apiAddModCommand("factionlike", factionlikeLine) +
+    int words = apiAddModCommand("newfaction", newfactionLine) + apiAddModCommand("selectfaction", selectfactionLine) +
+                apiAddModCommand("clearfaction", clearfactionLine) + apiAddModCommand("factionname", factionnameLine) +
+                apiAddModCommand("factionlike", factionlikeLine) +
                 apiAddModCommand("factioncolor", factioncolorLine) + apiAddModCommand("factionhome", factionhomeLine) +
                 apiAddModCommand("factionactive", factionactiveLine) + apiAddModCommand("factionpopulate", factionpopulateLine) +
                 apiAddModCommand("factionwander", factionwanderLine) + apiAddModCommand("factionwandergate", factionwandergateLine) +
@@ -1239,6 +1568,7 @@ static void factionWordsInit(void) {
                 apiAddModCommand("factiongather", factiongatherLine) + apiAddModCommand("factiongateway", factiongatewayLine) +
                 apiAddModCommand("factioncaravan", factioncaravanLine) + apiAddModCommand("factionhorrors", factionhorrorsLine) +
                 apiAddModCommand("factionavoid", factionavoidLine) + apiAddModCommand("factionunits", factionunitsLine) +
-                apiAddModCommand("factionpopulateterrain", factionpopulateterrainLine);
-    writeResultLog(words == 27, "faction_words_installed", "words=%d of 27", words);
+                apiAddModCommand("factionpopulateterrain", factionpopulateterrainLine) +
+                apiAddModCommand("factionplane", factionplaneLine) + apiAddModCommand("factionnews", factionnewsLine);
+    writeResultLog(words == 32, "faction_words_installed", "words=%d of 32", words);
 }

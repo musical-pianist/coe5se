@@ -14,12 +14,16 @@ static void banishCause(int *weapon, int *attacker);
 typedef void (*ReformPlaceFn)(int unit, int plane, int *x, int *y, int *monster, int *owner, int apply);
 static ReformPlaceFn gameReformPlace;
 static int reformingUnit = -1;
+static int isSoulContractHeld(int unit);
+static void holdReformMonster(int unit, int *monster);
 static void immortalReformAsGame(int unit, int plane, int apply, int *x, int *y, int *monster, int *owner) {
     *x = *y = *monster = *owner = -1;
+    if (isSoulContractHeld(unit)) return;
     int outer = reformingUnit;
     reformingUnit = apply ? unit : -1;
     gameReformPlace(unit, plane, x, y, monster, owner, apply);
     reformingUnit = outer;
+    holdReformMonster(unit, monster);
 }
 
 static unsigned long long unitResistancesHook(int unit) {

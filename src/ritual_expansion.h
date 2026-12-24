@@ -908,6 +908,7 @@ static void protectOldRitualTable(unsigned char *oldTable) {
         sigaction(SIGBUS, &action, &previousBus);
     }
     writeLog("ritual_old_table_protected", "ok=%d from=%p to=%p error=%d", !error, (void *)oldTableStart, (void *)oldTableEnd, error);
+    openRitualRoomMac(oldTableEnd);
 }
 
 static void adjustSaveCastCountRead(void);

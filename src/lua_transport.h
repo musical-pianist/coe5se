@@ -182,7 +182,7 @@ static void transportWordsInit(void) {
 static void refuseTransportWord(TransportWords *w, int i, const char *reason, const char *monsterName) {
     const TransportWordLine *at = &w->at[i];
     w->has &= ~(1 << i);
-    refuseC5mLine(TRANSPORT_WORD_NAMES[i], at->mod, reason, "line=%d monster=%.60s", at->line, monsterName);
+    refuseC5mLine(TRANSPORT_WORD_NAMES[i], at->mod, reason, "line=%d monster=%.60s cause=%s", at->line, monsterName, strcmp(reason, "too_many") ? "-" : CAUSE_ALL_MODS);
     if (!strcmp(reason, "unknown_terrain")) addPlaneProblem(0, at->mod, at->file, at->line, "No terrain called '%.60s'", w->terrain);
     else if (!strcmp(reason, "unknown_heart")) addPlaneProblem(0, at->mod, at->file, at->line, "No monster called '%.60s'", w->heart);
     else if (!strcmp(reason, "file_not_found") || !strcmp(reason, "file_wrong_case"))
@@ -319,7 +319,7 @@ static const char *luaTransportText(lua_State *L, const char *field, int numberT
     if (lua_type(L, -1) == LUA_TSTRING) {
         size_t len;
         const char *s = lua_tolstring(L, -1, &len);
-        if (!len || len >= size || strlen(s) != len) reason = "bad_text";
+        if (!textDraws(s, len) || len >= size || strlen(s) != len) reason = "bad_text";
         else snprintf(out, size, "%s", s);
     } else if (numberToo && lua_isinteger(L, -1)) {
         snprintf(out, size, "%lld", (long long)lua_tointeger(L, -1));

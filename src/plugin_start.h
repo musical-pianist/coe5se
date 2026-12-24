@@ -244,7 +244,7 @@ static const char *pluginRefusalFor(void *caller) {
 }
 
 // ---- Stack frame locals (frameVariable) --------------------------------------------------------
-static const CallSite NEW_WORLD_FRAME_SITES[] = {SITE_NEW_WORLD_MAP_SCREEN, SITE_NEW_WORLD_INIT_PARTICIPANTS,
+static const CallSite NEW_WORLD_FRAME_SITES[] = {SITE_MAP_SETTINGS_SCREEN, SITE_NEW_WORLD_INIT_PARTICIPANTS,
                                                  SITE_NEW_WORLD_CREATING_WORLD, SITE_PARTICIPANTS_WAIT,
                                                  SITE_PARTICIPANTS_BUTTON_ROW};
 static const CallSite MESSAGE_BOX_FRAME_SITES[] = {SITE_MESSAGE_BOX_WAIT};

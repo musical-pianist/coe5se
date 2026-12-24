@@ -110,6 +110,13 @@ static void endContentOriginLine(void *token) {
     free(t);
 }
 
+static void writeContentItemMark(int item, size_t at, const void *mark, size_t size) {
+    unsigned char *record = tableAddress(TABLE_ITEM) + (size_t)item * ITEM_SIZE;
+    int noted = contentItems && item < contentItemCount && !memcmp(contentItems[item].expected, record, ITEM_SIZE);
+    memcpy(record + at, mark, size);
+    if (noted) memcpy(contentItems[item].expected + at, mark, size);
+}
+
 static void resetContentOriginPaths(void) {
     memset(contentPaths, 0, sizeof contentPaths);
     for (int p = 0; p < spellPathCount(); p++)
@@ -135,6 +142,16 @@ static void noteContentOriginSpell(int spell, int mod, int created) {
     if (created) o->creator = mod + 1;
     o->writer = mod + 1;
     o->expected = *spellSlot(spell);
+}
+
+static void putContentOriginSpellBack(int spell, int creator, int writer) {
+    if (!contentSpells || spell < 0 || spell >= contentSpellCount) return;
+    contentSpells[spell] = (ContentSpellOrigin){.expected = *spellSlot(spell), .creator = creator, .writer = writer};
+}
+
+static void noteContentOriginSpellShipped(int spell) {
+    if (!contentSpells || spell < 0 || spell >= contentSpellCount) return;
+    contentSpells[spell] = (ContentSpellOrigin){.expected = *spellSlot(spell)};
 }
 
 static int readContentOrigin(const char *kind, int id, int *creator, int *writer) {

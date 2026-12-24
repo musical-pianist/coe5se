@@ -1,17 +1,25 @@
 // @platform-split top_bar_income: Windows only; Mac's top bar income calls weren't looked up
 
-typedef struct { unsigned rva; int resource; } TopBarIncomeCall;
-static const TopBarIncomeCall TOP_BAR_INCOME_CALLS[] = {
-    {0x09c9f1, 0}, {0x09cad0, 1}, {0x09ce18, 3}, {0x09cef5, 2}, {0x09cfc9, 6},
-    {0x09d09d, 12}, {0x09d171, 4}, {0x09d260, 5}, {0x09d34a, 13},
-};
-#define TOP_BAR_INCOME_CALL_COUNT ((int)(sizeof TOP_BAR_INCOME_CALLS / sizeof TOP_BAR_INCOME_CALLS[0]))
+static const int TOP_BAR_INCOME_RESOURCES[] = {0, 1, 3, 2, 6, 12, 4, 5, 13};
+#define TOP_BAR_INCOME_CALL_COUNT ((int)(sizeof TOP_BAR_INCOME_RESOURCES / sizeof TOP_BAR_INCOME_RESOURCES[0]))
 #define CALL_SIZE 5
 
-static UNUSED int topBarIncomeResource(uintptr_t returnTo, uintptr_t base) {
-    for (int i = 0; i < TOP_BAR_INCOME_CALL_COUNT; i++)
-        if (returnTo == base + TOP_BAR_INCOME_CALLS[i].rva + CALL_SIZE) return TOP_BAR_INCOME_CALLS[i].resource;
+static UNUSED int siteCallCount(const unsigned *calls) {
+    int count = 0;
+    while (count < MAX_SITE_CALLS && calls[count]) count++;
+    return count;
+}
+
+static UNUSED int topBarIncomeResourceIn(const unsigned *calls, uintptr_t returnTo, uintptr_t base) {
+    int count = siteCallCount(calls);
+    if (count != TOP_BAR_INCOME_CALL_COUNT) return -1;
+    for (int i = 0; i < count; i++)
+        if (returnTo == base + calls[i] + CALL_SIZE) return TOP_BAR_INCOME_RESOURCES[i];
     return -1;
+}
+
+static UNUSED int topBarIncomeResource(uintptr_t returnTo, uintptr_t base) {
+    return topBarIncomeResourceIn(SITES[SITE_TOP_BAR_INCOME_DRAW].rvas, returnTo, base);
 }
 
 static UNUSED int topBarIncomeAsGame(int player, int resource, int income) {
@@ -43,13 +51,19 @@ static u64 drawTopBarIncome(int id, float x, float y, float size, const char *fo
 static int installTopBarIncomeDraws(void) {
     static int done;
     if (done) return done > 0;
+    int calls = siteCallCount(SITES[SITE_TOP_BAR_INCOME_DRAW].rvas);
+    if (calls != TOP_BAR_INCOME_CALL_COUNT) {
+        done = -1;
+        writeLog("top_bar_income_installed", "bar=0 draws=0 calls=%d expected=%d", calls, TOP_BAR_INCOME_CALL_COUNT);
+        return 0;
+    }
     char owner[64];
     moduleFileName((void *)drawTopBarIncome, owner, sizeof owner);
     const WrapPlace outermost = {.priority = WRAP_PRIORITY_DEFAULT, .layer = WRAP_LAYER_OUTERMOST};
     int bar = insertWrap(SITE_TOP_BAR, (void *)noteTopBarPlayer, (void **)&nextTopBar, outermost, owner, NULL);
     int draws = bar && insertWrap(SITE_TOP_BAR_INCOME_DRAW, (void *)drawTopBarIncome, (void **)&nextTopBarIncomeDraw, outermost, owner, NULL);
     done = bar && draws ? 1 : -1;
-    writeLog("top_bar_income_installed", "bar=%d draws=%d calls=%d", bar, draws, TOP_BAR_INCOME_CALL_COUNT);
+    writeLog("top_bar_income_installed", "bar=%d draws=%d calls=%d", bar, draws, calls);
     return done > 0;
 }
 #endif

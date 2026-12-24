@@ -71,7 +71,7 @@ int fanpatchHookCreate(void *target, void *detour, void **original);
 static int installFactionSightHooks(void);
 #define FACTION_SIGHT_HOOK_COUNT 8
 static int installFactionStubs(void);
-#define FACTION_STUB_COUNT 18
+#define FACTION_STUB_COUNT 21
 static int installFactionSlotHooks(void);
 #define FACTION_SLOT_HOOK_COUNT 3
 static int installFactionMovers(void);

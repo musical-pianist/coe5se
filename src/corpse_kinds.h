@@ -107,6 +107,7 @@ enum { CORPSE_RULE_PUT, CORPSE_RULE_RAISE_DEAD, CORPSE_RULE_RAISE_ANIMALS, CORPS
 typedef struct {
     int ritual, type, occurrence, mask, custom, line;
     int cap, commander, deadsAbove, animalsAbove, putsAbove, kindless, standIn;
+    int into;
     CorpseAmount amount;
     char mod[64], monster[MONSTER_NAME_SIZE];
 } CorpseRule;
@@ -177,6 +178,7 @@ static int takeCorpses(short *corpses, int mask, int n) {
 typedef struct {
     char name[CUSTOM_CORPSE_NAME_SIZE];
     int base;
+    int passBase;
     int declared;
     char mod[64];
 } CustomCorpseKind;
@@ -214,6 +216,44 @@ static int findCustomCorpseKind(const char *name) {
     for (int i = 0; i < customCorpseKindCount; i++)
         if (!strcasecmp(customCorpseKinds[i].name, name)) return i;
     return -1;
+}
+
+// ---- Groups of custom kinds: newcorpsetype "<name>", then addcorpsetype lines ---------------------
+typedef struct {
+    char name[CUSTOM_CORPSE_NAME_SIZE];
+    int mod;
+    int count;
+    unsigned char kinds[CUSTOM_CORPSE_KINDS_MAX];
+} CorpseGroup;
+_Static_assert(CUSTOM_CORPSE_KINDS_MAX <= 256, "a CorpseGroup keeps each kind in a byte");
+
+static CorpseGroup *corpseGroups;
+static int corpseGroupCount, corpseGroupCapacity;
+
+static const CorpseGroup *corpseGroupOf(int custom) {
+    int g = custom - CUSTOM_CORPSE_KINDS_MAX;
+    return g >= 0 && g < corpseGroupCount ? &corpseGroups[g] : NULL;
+}
+
+static int findCorpseGroup(const char *name) {
+    for (int g = 0; g < corpseGroupCount; g++)
+        if (!strcasecmp(corpseGroups[g].name, name)) return CUSTOM_CORPSE_KINDS_MAX + g;
+    return -1;
+}
+
+static int corpseCustomHolds(int custom, int k) {
+    const CorpseGroup *group = corpseGroupOf(custom);
+    for (int i = 0; group && i < group->count; i++)
+        if (group->kinds[i] == k) return 1;
+    return custom == k;
+}
+
+static int isCorpseGroupWithin(int custom, int outer) {
+    const CorpseGroup *group = corpseGroupOf(custom);
+    if (!group || !corpseGroupOf(outer)) return 0;
+    for (int i = 0; i < group->count; i++)
+        if (!corpseCustomHolds(outer, group->kinds[i])) return 0;
+    return 1;
 }
 
 static int addCustomCorpseKind(const char *name, int base) {
@@ -334,14 +374,33 @@ static int takeCustomCorpses(short *corpses, int k, int n) {
     return take;
 }
 
+static int customCorpsesOf(int square, int custom) {
+    const CorpseGroup *group = corpseGroupOf(custom);
+    if (!group) return customCorpseCount(square, custom);
+    int count = 0;
+    for (int i = 0; i < group->count; i++) count += customCorpseCount(square, group->kinds[i]);
+    return count;
+}
+
+static int takeCustomCorpsesOf(short *corpses, int custom, int n) {
+    const CorpseGroup *group = corpseGroupOf(custom);
+    if (!group) return takeCustomCorpses(corpses, custom, n);
+    int taken = 0;
+    for (int before = -1; taken < n && before != taken;) {
+        before = taken;
+        for (int i = 0; i < group->count && taken < n; i++) taken += takeCustomCorpses(corpses, group->kinds[i], 1);
+    }
+    return taken;
+}
+
 static int countSelectedCorpses(const short *corpses, int mask, int custom) {
     fitCustomCorpses(corpses);
-    return custom >= 0 ? customCorpseCount(corpseSquareIndex(corpses), custom) : countCorpses(corpses, mask);
+    return custom >= 0 ? customCorpsesOf(corpseSquareIndex(corpses), custom) : countCorpses(corpses, mask);
 }
 
 static int takeSelectedCorpses(short *corpses, int mask, int custom, int n) {
     fitCustomCorpses(corpses);
-    if (custom >= 0) return takeCustomCorpses(corpses, custom, n);
+    if (custom >= 0) return takeCustomCorpsesOf(corpses, custom, n);
     int taken = takeCorpses(corpses, mask, n);
     fitCustomCorpses(corpses);
     return taken;
@@ -372,6 +431,10 @@ static int isCorpseKindWord(const char *name) {
     return 0;
 }
 
+static int isCorpseNameReserved(const char *name) {
+    return isCorpseKindWord(name) || !strcasecmp(name, "none") || !strcasecmp(name, "bypassvanillacorpse");
+}
+
 static char unknownCorpseKindName[CUSTOM_CORPSE_NAME_SIZE];
 
 static int readCorpseKind(const char **p, int *mask, int *custom) {
@@ -382,7 +445,8 @@ static int readCorpseKind(const char **p, int *mask, int *custom) {
     if (!end || !n || n >= CUSTOM_CORPSE_NAME_SIZE) return 0;
     memcpy(unknownCorpseKindName, *p + 1, n), unknownCorpseKindName[n] = '\0';
     int k = findCustomCorpseKind(unknownCorpseKindName);
-    if (!customCorpseKindDeclared(k)) return -1;
+    if (!customCorpseKindDeclared(k)) k = findCorpseGroup(unknownCorpseKindName);
+    if (k < 0) return -1;
     *mask = 0, *custom = k, *p = end + 1;
     return 1;
 }
@@ -452,35 +516,36 @@ static int currentCorpseRitual(const char *word, int mod) {
     return -1;
 }
 
-static int readRaiseKinds(const char *word, const char *args, const char *p, int mod, int type, int *mask, long long *cap) {
-    int custom = -1, read = readCorpseKind(&p, mask, &custom), hasCap = 0;
+static const char *raiseKindsProblem(const char *p, int type, int *mask, int *custom, long long *cap) {
+    int read = readCorpseKind(&p, mask, custom), hasCap = 0;
     *cap = 0;
-    if (read < 0) {
-        refuseC5mLine(word, spellModName(mod), "unknown_corpse_kind", "line=%d name=%.63s", G32(RVA_MOD_LINE), unknownCorpseKindName);
-        return 0;
-    }
+    if (read < 0) return "unknown_corpse_kind";
     if (read > 0 && (skipSpaces(&p), !isLineEnd(p))) {
         if (readSpellNumber(&p, cap)) hasCap = 1;
         else read = 0;
     }
-    if (!read || (skipSpaces(&p), !isLineEnd(p))) {
-        refuseC5mLine(word, spellModName(mod), "bad_kind", "line=%d text=%.40s", G32(RVA_MOD_LINE), args);
-        return 0;
-    }
-    if (hasCap && (*cap < 1 || *cap > CORPSE_RAISE_CAP_MAX)) {
-        refuseC5mLine(word, spellModName(mod), "bad_value", "line=%d value=%lld min=1 max=%d", G32(RVA_MOD_LINE), *cap, CORPSE_RAISE_CAP_MAX);
-        return 0;
-    }
-    if (custom >= 0) {
-        refuseC5mLine(word, spellModName(mod), "custom_kind", "line=%d name=%.63s", G32(RVA_MOD_LINE), customCorpseKinds[custom].name);
-        return 0;
-    }
-    if (*mask & ~(type == CORPSE_RULE_RAISE_DEAD ? CORPSE_MASK_HUMANOID : CORPSE_MASK_ANIMAL)) {
-        refuseC5mLine(word, spellModName(mod), type == CORPSE_RULE_RAISE_DEAD ? "not_humanoid" : "not_animal", "line=%d text=%.40s",
-                      G32(RVA_MOD_LINE), args);
-        return 0;
-    }
-    return 1;
+    if (!read || (skipSpaces(&p), !isLineEnd(p))) return "bad_kind";
+    if (hasCap && (*cap < 1 || *cap > CORPSE_RAISE_CAP_MAX)) return "bad_value";
+    if (*custom >= 0) return "custom_kind";
+    if (*mask & ~(type == CORPSE_RULE_RAISE_DEAD ? CORPSE_MASK_HUMANOID : CORPSE_MASK_ANIMAL))
+        return type == CORPSE_RULE_RAISE_DEAD ? "not_humanoid" : "not_animal";
+    return NULL;
+}
+
+static int readRaiseKinds(const char *word, const char *args, const char *p, int mod, int type, int *mask, long long *cap) {
+    int custom = -1;
+    const char *reason = raiseKindsProblem(p, type, mask, &custom, cap);
+    if (!reason) return 1;
+    if (!strcmp(reason, "bad_value"))
+        refuseC5mLine(word, spellModName(mod), reason, "line=%d value=%lld min=1 max=%d", G32(RVA_MOD_LINE), *cap, CORPSE_RAISE_CAP_MAX);
+    else
+        refuseC5mLine(word, spellModName(mod), reason, "line=%d text=%.80s", G32(RVA_MOD_LINE), args);
+    return 0;
+}
+
+static int startsAsCorpseKind(const char *p) {
+    int mask = 0;
+    return *p == '"' || readCorpseKinds(&p, &mask);
 }
 
 static const char *corpseWordLineHook(const char *line, size_t len, int mod, int level) {
@@ -497,9 +562,10 @@ static const char *corpseWordLineHook(const char *line, size_t len, int mod, int
     if (type != CORPSE_RULE_PUT) {
         int mask = 0;
         long long cap = 0;
-        const char *kind = p;
-        if (isLineEnd(p) || (*p != '"' && !readCorpseKinds(&kind, &mask))) return line;
-        if (!readRaiseKinds(word, line + len, p, mod, type, &mask, &cap)) return NULL;
+        if (isLineEnd(p)) return line;
+        int custom = -1, whose = startsAsCorpseKind(p) ? COE5SE_FORM : GAMES_OWN_LINE;
+        const char *reason = raiseKindsProblem(p, type, &mask, &custom, &cap);
+        if (reason) return gameReadsLine(line, len, spellModName(mod), whose, READ_AS_WORD, reason);
         int ritual = currentCorpseRitual(word, mod);
         if (ritual < 0) return NULL;
         int id = type == CORPSE_RULE_RAISE_DEAD ? RITUAL_FX_RAISE_DEAD : RITUAL_FX_RAISE_ANIMALS;
@@ -511,33 +577,22 @@ static const char *corpseWordLineHook(const char *line, size_t len, int mod, int
     long long n = 0;
     CorpseAmount amount = {0};
     int amountRead = readCorpseAmount(&p, &amount);
-    if (!amountRead) return line;
-    if (amountRead < 0 || (amount.count && !corpseDiceFit(&amount, 1))) {
-        refuseC5mLine(word, spellModName(mod), "bad_value", "line=%d text=%.40s max=%d", G32(RVA_MOD_LINE), line + len, PUT_CORPSES_SCALED - 1);
-        return NULL;
-    }
+    const char *reason = NULL;
     n = amount.plus;
     skipSpaces(&p);
-    int kindless = isLineEnd(p), kindMask = 0;
-    const char *kind = p;
-    if (!amount.count && (kindless || (*p != '"' && !readCorpseKinds(&kind, &kindMask)))) return line;
-    int mask = kindless ? 1 << CORPSE_KIND_HUMAN : 0, custom = -1, read = kindless ? 1 : readCorpseKind(&p, &mask, &custom);
-    if (read < 0) {
-        refuseC5mLine(word, spellModName(mod), "unknown_corpse_kind", "line=%d name=%.63s", G32(RVA_MOD_LINE), unknownCorpseKindName);
-        return NULL;
+    int kindless = isLineEnd(p), whose = amountRead < 0 || amount.count || (amountRead && startsAsCorpseKind(p)) ? COE5SE_FORM : GAMES_OWN_LINE;
+    if (amountRead > 0 && !amount.count && kindless) return line;
+    int mask = 1 << CORPSE_KIND_HUMAN, custom = -1, read = 1;
+    if (!amountRead) reason = corpseNumberProblem(line + len);
+    else if (amountRead < 0 || (amount.count && !corpseDiceFit(&amount, 1))) reason = "bad_dice";
+    else {
+        if (!kindless) read = readCorpseKind(&p, &mask, &custom);
+        if (read < 0) reason = "unknown_corpse_kind";
+        else if (!read || (skipSpaces(&p), !isLineEnd(p))) reason = "bad_kind";
+        else if (custom < 0 ? onlyCorpseKind(mask) < 0 : corpseGroupOf(custom) != NULL) reason = "not_one_kind";
+        else if (!amount.count && n <= 0) reason = "bad_value";
     }
-    if (!read || (skipSpaces(&p), !isLineEnd(p))) {
-        refuseC5mLine(word, spellModName(mod), "bad_kind", "line=%d text=%.40s", G32(RVA_MOD_LINE), line + len);
-        return NULL;
-    }
-    if (custom < 0 && onlyCorpseKind(mask) < 0) {
-        refuseC5mLine(word, spellModName(mod), "not_one_kind", "line=%d text=%.40s", G32(RVA_MOD_LINE), line + len);
-        return NULL;
-    }
-    if (!amount.count && n <= 0) {
-        refuseC5mLine(word, spellModName(mod), "bad_value", "line=%d value=%lld min=1", G32(RVA_MOD_LINE), n);
-        return NULL;
-    }
+    if (reason) return gameReadsLine(line, len, spellModName(mod), whose, READ_AS_NUMBER, reason);
     int ritual = currentCorpseRitual(word, mod);
     if (ritual < 0) return NULL;
     if (!addCorpseRule(word, mod, type, ritualEffectCount(ritual, RITUAL_FX_PUT_CORPSES), mask, custom, NULL)) return NULL;
@@ -589,7 +644,7 @@ static void corpseTypeLine(const char *word, const char *args, int mod, int leve
     if (len == 1 && p[0] == '0') stored = 0, p += 1;
     else if (len == 4 && !strncmp(p, "none", 4)) stored = CORPSE_KIND_LEAVES_NONE + 1, p += 4;
     else if ((read = readCorpseKind(&p, &mask, &custom)) > 0)
-        stored = custom >= 0 ? CORPSE_STORED_CUSTOM + custom : onlyCorpseKind(mask) >= 0 ? onlyCorpseKind(mask) + 1 : -1;
+        stored = corpseGroupOf(custom) ? -1 : custom >= 0 ? CORPSE_STORED_CUSTOM + custom : onlyCorpseKind(mask) >= 0 ? onlyCorpseKind(mask) + 1 : -1;
     skipSpaces(&p);
     if (read < 0) {
         refuseC5mLine(word, spellModName(mod), "unknown_corpse_kind", "line=%d name=%.63s", G32(RVA_MOD_LINE), unknownCorpseKindName);
@@ -609,11 +664,25 @@ static void corpseTypeLine(const char *word, const char *args, int mod, int leve
 static void corpsekindLine(const char *args, int mod, int level) { corpseTypeLine("corpsekind", args, mod, level); }
 static void corpsetypeLine(const char *args, int mod, int level) { corpseTypeLine("corpsetype", args, mod, level); }
 
+#define RAISE_INTO_WORD "raiseinto"
+
 typedef struct {
     int mask, custom, commander;
     long long cap;
     char name[MONSTER_NAME_SIZE];
 } RaiseCorpsesArgs;
+
+static int readRaisedMonster(const char **p, RaiseCorpsesArgs *out) {
+    if (**p != '"') return 0;
+    const char *end = strchr(*p + 1, '"');
+    size_t prefix = sizeof COMMANDER_SUMMON_PREFIX - 1;
+    out->commander = end && !strncmp(*p + 1, COMMANDER_SUMMON_PREFIX, prefix);
+    const char *start = *p + 1 + (out->commander ? prefix : 0);
+    if (!end || end <= start || (size_t)(end - start) >= sizeof out->name) return 0;
+    memcpy(out->name, start, (size_t)(end - start)), out->name[end - start] = '\0';
+    *p = end + 1;
+    return 1;
+}
 
 static int readRaiseCorpses(const char *word, const char *args, int mod, RaiseCorpsesArgs *out) {
     const char *p = args;
@@ -626,15 +695,7 @@ static int readRaiseCorpses(const char *word, const char *args, int mod, RaiseCo
         return 0;
     }
     skipSpaces(&p);
-    if (ok && *p == '"') {
-        const char *end = strchr(p + 1, '"');
-        size_t prefix = sizeof COMMANDER_SUMMON_PREFIX - 1;
-        out->commander = end && !strncmp(p + 1, COMMANDER_SUMMON_PREFIX, prefix);
-        const char *start = p + 1 + (out->commander ? prefix : 0);
-        size_t n = end ? (size_t)(end - start) : 0;
-        ok = end && end > start && n < sizeof out->name;
-        if (ok) memcpy(out->name, start, n), out->name[n] = '\0', p = end + 1;
-    } else ok = 0;
+    if (ok && *p == '"') ok = readRaisedMonster(&p, out);
     skipSpaces(&p);
     if (ok && !isLineEnd(p)) ok = readSpellNumber(&p, &out->cap) && out->cap >= 1 && out->cap <= CORPSE_RAISE_CAP_MAX;
     skipSpaces(&p);
@@ -645,18 +706,36 @@ static int readRaiseCorpses(const char *word, const char *args, int mod, RaiseCo
     return 1;
 }
 
+static struct {
+    int distant, ritual;
+    RaiseCorpsesArgs args;
+} raiseCorpses;
+
+static int addRaiseCorpsesRule(const char *word, const RaiseCorpsesArgs *a, int mod) {
+    int ritual = currentCorpseRitual(word, mod);
+    if (ritual < 0) return 0;
+    if (!addCorpseRule(word, mod, CORPSE_RULE_RAISE_CORPSES, 0, a->mask, a->custom, a->name)) return 0;
+    CorpseRule *r = &corpseRules[corpseRuleCount - 1];
+    r->cap = (int)a->cap, r->commander = a->commander;
+    r->deadsAbove = ritualEffectCount(ritual, RITUAL_FX_RAISE_DEAD);
+    r->animalsAbove = ritualEffectCount(ritual, RITUAL_FX_RAISE_ANIMALS);
+    r->putsAbove = ritualEffectCount(ritual, RITUAL_FX_PUT_CORPSES);
+    return 1;
+}
+
+static void openRaiseCorpses(const char *word, int distant, const RaiseCorpsesArgs *a, const char *args, int mod) {
+    int ritual = currentCorpseRitual(word, mod);
+    if (ritual < 0) return;
+    raiseCorpses.distant = distant, raiseCorpses.ritual = ritual, raiseCorpses.args = *a;
+    openFirstLine(SECOND_RAISE, -1, word, args, mod);
+}
+
 static void raisecorpsesLine(const char *args, int mod, int level) {
     if (level != 2) return;
     RaiseCorpsesArgs a;
     if (!readRaiseCorpses("raisecorpses", args, mod, &a)) return;
-    int ritual = currentCorpseRitual("raisecorpses", mod);
-    if (ritual < 0) return;
-    if (!addCorpseRule("raisecorpses", mod, CORPSE_RULE_RAISE_CORPSES, 0, a.mask, a.custom, a.name)) return;
-    CorpseRule *r = &corpseRules[corpseRuleCount - 1];
-    r->cap = (int)a.cap, r->commander = a.commander;
-    r->deadsAbove = ritualEffectCount(ritual, RITUAL_FX_RAISE_DEAD);
-    r->animalsAbove = ritualEffectCount(ritual, RITUAL_FX_RAISE_ANIMALS);
-    r->putsAbove = ritualEffectCount(ritual, RITUAL_FX_PUT_CORPSES);
+    if (a.name[0]) addRaiseCorpsesRule("raisecorpses", &a, mod);
+    else openRaiseCorpses("raisecorpses", 0, &a, args, mod);
 }
 
 static CorpseRule *addFarRaiseRule(const char *word, int mod, int type, int mask, int custom, const char *monster) {
@@ -691,12 +770,43 @@ static void farraiseanimalsLine(const char *args, int mod, int level) {
     farRaiseLine("farraiseanimals", CORPSE_RULE_FAR_RAISE_ANIMALS, args, mod, level);
 }
 
+static int addFarRaiseCorpsesRule(const char *word, const RaiseCorpsesArgs *a, int mod) {
+    CorpseRule *r = addFarRaiseRule(word, mod, CORPSE_RULE_FAR_RAISE_CORPSES, a->mask, a->custom, a->name);
+    if (r) r->cap = (int)a->cap, r->commander = a->commander;
+    return r != NULL;
+}
+
 static void farraisecorpsesLine(const char *args, int mod, int level) {
     if (level != 2) return;
     RaiseCorpsesArgs a;
     if (!readRaiseCorpses("farraisecorpses", args, mod, &a)) return;
-    CorpseRule *r = addFarRaiseRule("farraisecorpses", mod, CORPSE_RULE_FAR_RAISE_CORPSES, a.mask, a.custom, a.name);
-    if (r) r->cap = (int)a.cap, r->commander = a.commander;
+    if (a.name[0]) addFarRaiseCorpsesRule("farraisecorpses", &a, mod);
+    else openRaiseCorpses("farraisecorpses", 1, &a, args, mod);
+}
+
+static void raiseintoLine(const char *args, int mod, int level) {
+    if (level != 2) return;
+    const char *p = args;
+    RaiseCorpsesArgs a = {0};
+    const char *reason = !isUnderFirstLine(SECOND_RAISE, mod) || raiseCorpses.ritual != G32(RVA_RITUAL_CURRENT) ? "no_raisecorpses"
+                       : !readRaisedMonster(&p, &a)                                                            ? "no_monster_name"
+                       : !isLineEnd(p)                                                                         ? "text_after_name"
+                       : NULL;
+    if (reason) {
+        refuseC5mLine(RAISE_INTO_WORD, spellModName(mod), reason, "line=%d text=%.60s", G32(RVA_MOD_LINE), args);
+        return;
+    }
+    if (firstLine.index >= 0) {
+        CorpseRule *r = &corpseRules[firstLine.index];
+        memcpy(r->monster, a.name, sizeof r->monster), r->commander = a.commander, r->line = G32(RVA_MOD_LINE);
+    } else {
+        RaiseCorpsesArgs *whole = &raiseCorpses.args;
+        memcpy(whole->name, a.name, sizeof whole->name), whole->commander = a.commander;
+        int added = raiseCorpses.distant ? addFarRaiseCorpsesRule(RAISE_INTO_WORD, whole, mod) : addRaiseCorpsesRule(RAISE_INTO_WORD, whole, mod);
+        if (!added) return;
+        firstLine.index = corpseRuleCount - 1;
+        corpseRules[firstLine.index].into = 1;
+    }
 }
 
 static void needcorpsesLine(const char *args, int mod, int level) {
@@ -759,75 +869,248 @@ static void excludecorpsesLine(const char *args, int mod, int level) {
     addCorpseRule("excludecorpses", mod, CORPSE_RULE_EXCLUDE, 0, 0, custom, NULL);
 }
 
+static int readCorpseGroupType(const char *word, const char *name, const char *p, int mod, unsigned char order[CUSTOM_CORPSE_KINDS_MAX]) {
+    const char *args = p;
+    int mask = 0, custom = -1, read = *p == '"' ? readCorpseKind(&p, &mask, &custom) : 0;
+    if (read > 0 && !isLineEnd(p)) read = 0;
+    if (read <= 0 || custom < 0) {
+        refuseC5mLine(word, spellModName(mod), read < 0 ? "unknown_corpse_kind" : "bad_kind", "line=%d name=%.63s type=%.63s text=%.63s", G32(RVA_MOD_LINE), name,
+                      read < 0 ? unknownCorpseKindName : "-", args);
+        return -1;
+    }
+    const CorpseGroup *group = corpseGroupOf(custom);
+    if (!group) {
+        order[0] = (unsigned char)custom;
+        return 1;
+    }
+    memcpy(order, group->kinds, (size_t)group->count);
+    return group->count;
+}
+
+static void addCorpseGroupTypes(int custom, const unsigned char *order, int count) {
+    CorpseGroup *group = &corpseGroups[custom - CUSTOM_CORPSE_KINDS_MAX];
+    for (int i = 0; i < count; i++)
+        if (!corpseCustomHolds(custom, order[i])) group->kinds[group->count++] = order[i];
+}
+
+static int makeCorpseGroup(const char *name, int mod) {
+    if (!growList((void **)&corpseGroups, &corpseGroupCapacity, corpseGroupCount + 1, sizeof *corpseGroups)) return -1;
+    CorpseGroup *made = &corpseGroups[corpseGroupCount];
+    memset(made, 0, sizeof *made);
+    snprintf(made->name, sizeof made->name, "%s", name);
+    made->mod = mod;
+    return CUSTOM_CORPSE_KINDS_MAX + corpseGroupCount++;
+}
+
+static struct {
+    int open, mod, line;
+    int custom;
+    int selects;
+    int waits;
+    int replaces;
+    unsigned int file;
+    const char *word;
+    char name[CUSTOM_CORPSE_NAME_SIZE];
+} corpseBlock;
+
+static void finishCorpseBlock(void) {
+    if (!corpseBlock.open) return;
+    corpseBlock.open = 0;
+    if (corpseBlock.waits) refuseC5mLine(corpseBlock.word, spellModName(corpseBlock.mod), "no_vanilla_kind", "line=%d name=%.63s text=", corpseBlock.line, corpseBlock.name);
+}
+
+static const char *corpseRecordCause(int custom, int mod) {
+    const CorpseGroup *group = custom >= 0 ? corpseGroupOf(custom) : NULL;
+    const char *by = custom < 0 ? "-" : group ? spellModName(group->mod) : customCorpseKinds[custom].mod;
+    return strcmp(by, spellModName(mod)) ? by : "-";
+}
+
+static void openCorpseBlock(const char *word, const char *name, int custom, int mod, int selects) {
+    memset(&corpseBlock, 0, sizeof corpseBlock);
+    corpseBlock.open = 1, corpseBlock.custom = custom, corpseBlock.mod = mod, corpseBlock.selects = selects;
+    corpseBlock.line = G32(RVA_MOD_LINE), corpseBlock.file = modFileNow(), corpseBlock.word = word;
+    snprintf(corpseBlock.name, sizeof corpseBlock.name, "%s", name);
+}
+
+static void addcorpsetypeLine(const char *args, int mod, int level) {
+    static const char WORD[] = "addcorpsetype";
+    if (level != 2) return;
+    const char *reason = !corpseBlock.open ? "no_corpse_type" : corpseBlock.custom >= 0 && !corpseGroupOf(corpseBlock.custom) ? "not_a_group" : NULL;
+    if (reason) {
+        refuseC5mLine(WORD, spellModName(mod), reason, "line=%d name=%.63s text=%.63s cause=%s", G32(RVA_MOD_LINE), corpseBlock.open ? corpseBlock.name : "-", args,
+                      strcmp(reason, "not_a_group") ? "-" : corpseRecordCause(corpseBlock.custom, mod));
+        return;
+    }
+    corpseBlock.waits = 0;
+    unsigned char order[CUSTOM_CORPSE_KINDS_MAX];
+    int count = readCorpseGroupType(WORD, corpseBlock.name, args, mod, order);
+    if (count < 0) return;
+    if (corpseBlock.custom < 0 && (corpseBlock.custom = makeCorpseGroup(corpseBlock.name, mod)) < 0) {
+        refuseC5mLine(WORD, spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
+        return;
+    }
+    CorpseGroup *group = &corpseGroups[corpseBlock.custom - CUSTOM_CORPSE_KINDS_MAX];
+    if (corpseBlock.replaces) {
+        if (group->mod != mod) writeLog("corpse_type_replaced", "name=%.63s mod=%.63s by=%.63s line=%d", group->name, spellModName(group->mod), spellModName(mod), corpseBlock.line);
+        corpseBlock.replaces = group->count = 0, group->mod = mod;
+    }
+    addCorpseGroupTypes(corpseBlock.custom, order, count);
+}
+
+static int readCorpseTypeName(const char *word, const char **p, int mod, char *name) {
+    const char *args = *p;
+    skipSpaces(p);
+    const char *end = **p == '"' ? strchr(*p + 1, '"') : NULL;
+    size_t n = end ? (size_t)(end - *p - 1) : 0;
+    if (!end || !textDraws(*p + 1, n)) {
+        refuseC5mLine(word, spellModName(mod), "no_name", "line=%d text=%.60s", G32(RVA_MOD_LINE), args);
+        return 0;
+    }
+    if (n >= CUSTOM_CORPSE_NAME_SIZE) {
+        refuseC5mLine(word, spellModName(mod), "name_too_long", "line=%d max=%d", G32(RVA_MOD_LINE), CUSTOM_CORPSE_NAME_SIZE - 1);
+        return 0;
+    }
+    memcpy(name, *p + 1, n), name[n] = '\0', *p = end + 1;
+    skipSpaces(p);
+    return 1;
+}
+
+static int readCorpseTypeBase(const char *word, const char *p, int mod, const char *name, int *base) {
+    int mask = 0;
+    size_t len = strcspn(p, " \t\r\n");
+    *base = -2;
+    if (len == 19 && !strncmp(p, "bypassvanillacorpse", len)) *base = CORPSE_BASE_BYPASS, p += len;
+    else if (len && readCorpseKinds(&p, &mask)) *base = onlyCorpseKind(mask) >= 0 ? onlyCorpseKind(mask) : -3;
+    skipSpaces(&p);
+    if (*base == -3) {
+        refuseC5mLine(word, spellModName(mod), "not_one_kind", "line=%d name=%.63s", G32(RVA_MOD_LINE), name);
+        return 0;
+    }
+    if (*base == -2 || !isLineEnd(p)) {
+        refuseC5mLine(word, spellModName(mod), "no_vanilla_kind", "line=%d name=%.63s text=%.40s", G32(RVA_MOD_LINE), name, p);
+        return 0;
+    }
+    return 1;
+}
+
 static void newCorpseTypeLine(const char *word, const char *args, int mod, int level) {
     if (level != 2) return;
+    finishCorpseBlock();
     const char *p = args;
     char name[CUSTOM_CORPSE_NAME_SIZE] = "";
-    skipSpaces(&p);
-    const char *end = *p == '"' ? strchr(p + 1, '"') : NULL;
-    size_t n = end ? (size_t)(end - p - 1) : 0;
-    if (!end || !n) {
-        refuseC5mLine(word, spellModName(mod), "no_name", "line=%d text=%.60s", G32(RVA_MOD_LINE), args);
+    if (!readCorpseTypeName(word, &p, mod, name)) return;
+    if (isCorpseNameReserved(name) || (isLineEnd(p) && customCorpseKindDeclared(findCustomCorpseKind(name)))) {
+        refuseC5mLine(word, spellModName(mod), "name_taken", "line=%d name=%.63s cause=%s", G32(RVA_MOD_LINE), name,
+                      isCorpseNameReserved(name) ? "-" : corpseRecordCause(findCustomCorpseKind(name), mod));
         return;
     }
-    if (n >= sizeof name) {
-        refuseC5mLine(word, spellModName(mod), "name_too_long", "line=%d max=%d", G32(RVA_MOD_LINE), CUSTOM_CORPSE_NAME_SIZE - 1);
+    if (isLineEnd(p)) {
+        openCorpseBlock(word, name, findCorpseGroup(name), mod, 0);
+        corpseBlock.waits = 1, corpseBlock.replaces = corpseBlock.custom >= 0;
         return;
     }
-    memcpy(name, p + 1, n), name[n] = '\0', p = end + 1;
-    skipSpaces(&p);
-    int mask = 0, base = -2;
-    size_t len = strcspn(p, " \t\r\n");
-    if (len == 19 && !strncmp(p, "bypassvanillacorpse", len)) base = CORPSE_BASE_BYPASS, p += len;
-    else if (len && readCorpseKinds(&p, &mask)) base = onlyCorpseKind(mask) >= 0 ? onlyCorpseKind(mask) : -3;
-    skipSpaces(&p);
-    if (base == -3) {
-        refuseC5mLine(word, spellModName(mod), "not_one_kind", "line=%d name=%.63s", G32(RVA_MOD_LINE), name);
+    if (*p == '"') {
+        refuseC5mLine(word, spellModName(mod), "use_addcorpsetype", "line=%d name=%.63s text=%.63s", G32(RVA_MOD_LINE), name, args);
         return;
     }
-    if (base == -2 || !isLineEnd(p)) {
-        refuseC5mLine(word, spellModName(mod), "no_vanilla_kind", "line=%d name=%.63s text=%.40s", G32(RVA_MOD_LINE), name, p);
-        return;
-    }
-    if (isCorpseKindWord(name) || !strcasecmp(name, "none") || !strcasecmp(name, "bypassvanillacorpse")) {
+    int base;
+    if (!readCorpseTypeBase(word, p, mod, name, &base)) return;
+    const CorpseGroup *group = corpseGroupOf(findCorpseGroup(name));
+    if (group && group->mod == mod) {
         refuseC5mLine(word, spellModName(mod), "name_taken", "line=%d name=%.63s", G32(RVA_MOD_LINE), name);
         return;
     }
+    if (group) writeLog("corpse_group_hidden", "name=%.63s by_mod=%.63s group_mod=%.63s", name, spellModName(mod), spellModName(group->mod));
     int k = findCustomCorpseKind(name);
-    if (customCorpseKindDeclared(k) && customCorpseKinds[k].base != base) {
-        refuseC5mLine(word, spellModName(mod), "other_base", "line=%d name=%.63s first_mod=%.63s", G32(RVA_MOD_LINE), name,
-                      customCorpseKinds[k].mod);
-        return;
-    }
-    if (customCorpseKindDeclared(k)) return;
+    if (customCorpseKindDeclared(k) && strcmp(customCorpseKinds[k].mod, spellModName(mod)))
+        writeLog("corpse_type_replaced", "name=%.63s mod=%.63s by=%.63s line=%d", customCorpseKinds[k].name, customCorpseKinds[k].mod, spellModName(mod), G32(RVA_MOD_LINE));
     if (k < 0 && (k = addCustomCorpseKind(name, base)) < 0) {
         refuseC5mLine(word, spellModName(mod), "too_many_kinds", "line=%d name=%.63s max=%d", G32(RVA_MOD_LINE), name,
                       CUSTOM_CORPSE_KINDS_MAX);
         return;
     }
-    moveCustomCorpseBase(k, base);
+    customCorpseKinds[k].passBase = base;
     customCorpseKinds[k].declared = 1;
     snprintf(customCorpseKinds[k].mod, sizeof customCorpseKinds[k].mod, "%s", spellModName(mod));
+    openCorpseBlock(word, name, k, mod, 0);
 }
 static void newcorpsekindLine(const char *args, int mod, int level) { newCorpseTypeLine("newcorpsekind", args, mod, level); }
 static void newcorpsetypeLine(const char *args, int mod, int level) { newCorpseTypeLine("newcorpsetype", args, mod, level); }
 
+// ---- selectcorpsetype and clearcorpsetype -------------------------------------------------------
+static void selectcorpsetypeLine(const char *args, int mod, int level) {
+    static const char WORD[] = "selectcorpsetype";
+    if (level != 2) return;
+    finishCorpseBlock();
+    const char *p = args;
+    char name[CUSTOM_CORPSE_NAME_SIZE] = "";
+    if (!readCorpseTypeName(WORD, &p, mod, name)) return;
+    if (isCorpseNameReserved(name)) {
+        refuseC5mLine(WORD, spellModName(mod), "vanilla_kind", "line=%d name=%.63s", G32(RVA_MOD_LINE), name);
+        return;
+    }
+    int custom = findCustomCorpseKind(name), base;
+    if (!customCorpseKindDeclared(custom)) custom = findCorpseGroup(name);
+    if (custom < 0) {
+        refuseC5mLine(WORD, spellModName(mod), "unknown_corpse_kind", "line=%d name=%.63s", G32(RVA_MOD_LINE), name);
+        return;
+    }
+    if (!isLineEnd(p) && corpseGroupOf(custom)) {
+        refuseC5mLine(WORD, spellModName(mod), *p == '"' ? "use_addcorpsetype" : "bad_kind", "line=%d name=%.63s text=%.63s cause=%s", G32(RVA_MOD_LINE), name, args,
+                      *p == '"' ? "-" : corpseRecordCause(custom, mod));
+        return;
+    }
+    if (!isLineEnd(p)) {
+        if (!readCorpseTypeBase(WORD, p, mod, name, &base)) return;
+        customCorpseKinds[custom].passBase = base;
+    }
+    openCorpseBlock(WORD, name, custom, mod, 1);
+}
+
+static void clearcorpsetypeLine(const char *args, int mod, int level) {
+    if (level != 2) return;
+    const char *reason = !corpseBlock.open || !corpseBlock.selects ? "no_corpse_type" : !isLineEnd(args) ? "bad_value" : !corpseGroupOf(corpseBlock.custom) ? "not_a_group" : NULL;
+    if (reason) {
+        refuseC5mLine("clearcorpsetype", spellModName(mod), reason, "line=%d name=%.63s text=%.40s cause=%s", G32(RVA_MOD_LINE),
+                      corpseBlock.open ? corpseBlock.name : "-", args, strcmp(reason, "not_a_group") ? "-" : corpseRecordCause(corpseBlock.custom, mod));
+        return;
+    }
+    corpseGroups[corpseBlock.custom - CUSTOM_CORPSE_KINDS_MAX].count = 0;
+}
+
+static int corpseBlockLineHook(const char *line, size_t len, int mod, int level) {
+    if (level != 2 || !corpseBlock.open) return 0;
+    int here = corpseBlock.mod == mod && corpseBlock.file == modFileNow();
+    if (here && (spellWordIs(line, len, "addcorpsetype") || spellWordIs(line, len, "clearcorpsetype"))) return 0;
+    finishCorpseBlock();
+    return here && isEndLine(line, len);
+}
+
 static void corpseWordsBeforePass(int level) {
     if (level != 2) return;
     corpseRuleCount = 0;
+    corpseGroupCount = 0;
+    corpseBlock.open = 0;
     for (int k = 0; k < customCorpseKindCount; k++) customCorpseKinds[k].declared = 0;
     if (monsterCorpseKinds) memset(monsterCorpseKinds, 0, (size_t)monsterCorpseKindCount);
 }
 
-static void corpseWordsAfterPass(int level) {
+static void settleCorpseWords(int level) {
     if (level != 2) return;
+    for (int k = 0; k < customCorpseKindCount; k++)
+        if (customCorpseKinds[k].declared) moveCustomCorpseBase(k, customCorpseKinds[k].passBase);
     for (int i = 0; i < corpseRuleCount; i++) {
         CorpseRule *r = &corpseRules[i];
         int distant = r->type == CORPSE_RULE_FAR_RAISE_CORPSES;
         if ((r->type != CORPSE_RULE_RAISE_CORPSES && !distant) || monsterByName(r->monster) >= 0) continue;
-        refuseC5mLine(distant ? "farraisecorpses" : "raisecorpses", r->mod, "unknown_monster", "line=%d monster=%.48s", r->line, r->monster);
+        refuseC5mLine(r->into ? RAISE_INTO_WORD : distant ? "farraisecorpses" : "raisecorpses", r->mod, "unknown_monster", "line=%d monster=%.48s", r->line, r->monster);
         r->type = CORPSE_RULE_DROPPED;
     }
+}
+
+static void corpseWordsAfterPass(int level) {
+    finishCorpseBlock();
+    settleCorpseWords(level);
 }
 
 // ---- Events: +mincorpses and removecorpses with kinds, and putcorpses --------------------------------
@@ -845,10 +1128,15 @@ static int corpseEventSquare(short *corpses, int mask, int custom, int n, int re
     }
     if (!corpses) return 0 >= n;
     fitCustomCorpses(corpses);
-    return (custom >= 0 ? customCorpseCount(corpseSquareIndex(corpses), custom) : totalCorpses(corpses, mask)) >= n;
+    return (custom >= 0 ? customCorpsesOf(corpseSquareIndex(corpses), custom) : totalCorpses(corpses, mask)) >= n;
 }
 
-static int corpseEventLine(const char *line, int level) {
+static int leaveCorpseEventLine(const char *line, const char *word, int level, const char *mod, const char *reason) {
+    if (level >= 2) gameReadsLine(line, strlen(word), mod, GAMES_OWN_LINE, READ_AS_EVENT_NUMBER, reason);
+    return 0;
+}
+
+static int corpseEventLine(const char *line, int level, const char *mod) {
     int sign = 0, remove = 0;
     const char *p;
     if ((line[0] == '+' || line[0] == '-') && !strncmp(line + 1, "mincorpses", 10) && (line[11] == ' ' || line[11] == '\t'))
@@ -862,23 +1150,27 @@ static int corpseEventLine(const char *line, int level) {
     skipSpaces(&p);
     int number = remove == 2 ? readCorpseAmount(&p, &amount) > 0 : readSpellNumber(&p, &n);
     if (remove == 2) n = amount.plus;
-    if (!number && remove != 2) return 0;
     skipSpaces(&p);
-    const char *kind = p;
-    int kindMask = 0;
-    if (remove != 2 && (isLineEnd(p) || (*p != '"' && !readCorpseKinds(&kind, &kindMask)))) return 0;
+    int mask = 1 << CORPSE_KIND_HUMAN, custom = -1, read;
+    if (remove != 2) {
+        if (!number) return leaveCorpseEventLine(line, word, level, mod, corpseNumberProblem(p));
+        if (isLineEnd(p)) return 0;
+        read = readCorpseKind(&p, &mask, &custom);
+        if (read < 0 && level != 3) return 1;
+        if (read <= 0 || (skipSpaces(&p), !isLineEnd(p)))
+            return leaveCorpseEventLine(line, word, level, mod, read < 0 ? "unknown_corpse_kind" : "bad_kind");
+    }
     if (level != 3 || G32(RVA_EVENT_STATE) < 1) return 1;
-    int mask = 1 << CORPSE_KIND_HUMAN, custom = -1, read = number && isLineEnd(p) ? 1 : number ? readCorpseKind(&p, &mask, &custom) : 0;
+    if (remove == 2) read = number && isLineEnd(p) ? 1 : number ? readCorpseKind(&p, &mask, &custom) : 0;
     if (remove == 2 && !number) {
         refuseC5mLine(word, "-", "bad_value", "line=%d file=%.200s text=%.60s min=1 max=%d", G32(RVA_MOD_LINE), (const char *)(gameBase + RVA_EVENT_FILE), line, PUT_CORPSES_SCALED - 1);
         return 1;
     }
-    if (read <= 0 || (skipSpaces(&p), !isLineEnd(p))) {
+    if (remove == 2 && (read <= 0 || (skipSpaces(&p), !isLineEnd(p)))) {
         refuseC5mLine(word, "-", read < 0 ? "unknown_corpse_kind" : "bad_kind", "line=%d file=%.200s text=%.60s", G32(RVA_MOD_LINE), (const char *)(gameBase + RVA_EVENT_FILE), line);
-        if (!remove) G32(RVA_EVENT_STATE) = EVENT_FAILED;
         return 1;
     }
-    if (remove == 2 && custom < 0 && onlyCorpseKind(mask) < 0) {
+    if (remove == 2 && (custom < 0 ? onlyCorpseKind(mask) < 0 : corpseGroupOf(custom) != NULL)) {
         refuseC5mLine(word, "-", "not_one_kind", "line=%d file=%.200s text=%.60s", G32(RVA_MOD_LINE), (const char *)(gameBase + RVA_EVENT_FILE), line);
         return 1;
     }
@@ -1042,6 +1334,39 @@ static void (*corpseSendSquare)(int, int, int);
 static uint64_t (*corpseProgressText)(int, const char *, ...);
 static void (*corpsePlaySample)(int, int);
 
+// ---- A raise's failure line ---------------------------------------------------------------------------
+#define CORPSE_LINE_MS 4000
+static unsigned long long terrainDumpNowMs(void);
+enum { CORPSE_LINE_WAITS_UP, CORPSE_LINE_READY, CORPSE_LINE_PRESSED, CORPSE_LINE_CLOSED };
+
+static int gameCorpseLineInput(void) {
+    return (G32(RVA_MOUSE_BUTTONS) & 3) || G8(RVA_KEY_STATE + 0x0d) || G8(RVA_KEY_STATE + 0x1b);
+}
+static int (*corpseLineInput)(void) = gameCorpseLineInput;
+static unsigned long long (*corpseLineClock)(void) = terrainDumpNowMs;
+
+static int corpseLineStep(int state, int down) {
+    if (state == CORPSE_LINE_WAITS_UP) return down ? state : CORPSE_LINE_READY;
+    if (state == CORPSE_LINE_READY) return down ? CORPSE_LINE_PRESSED : state;
+    return down ? state : CORPSE_LINE_CLOSED;
+}
+
+static void showCorpseFailure(const char *text) {
+    text = textToDraw(text);
+    corpsePlaySample(RAISE_FAILED_SAMPLE, 0);
+    if (G8(RVA_SKIP_SETUP_A)) {
+        corpseProgressText(CORPSE_LINE_MS, text);
+        return;
+    }
+    unsigned long long start = corpseLineClock();
+    corpseProgressText(1, text);
+    int state = corpseLineStep(CORPSE_LINE_WAITS_UP, corpseLineInput());
+    while (state != CORPSE_LINE_CLOSED && corpseLineClock() - start < CORPSE_LINE_MS) {
+        corpseProgressText(0, "");
+        state = corpseLineStep(state, corpseLineInput());
+    }
+}
+
 static int unitOwnerIsHuman(int unit) {
     if (unit < 0 || unit >= UNIT_TABLE_MAX) return 0;
     int owner = (short)G16(RVA_UNIT_PLAYER + (size_t)unit * UNIT_SIZE);
@@ -1061,7 +1386,7 @@ static int gameSquareRoot(int n) {
     if (n < 1) return 0;
     int i = 1;
     while (i < 40000 && (long long)i * i <= n) i++;
-    return i < 40000 || (long long)i * i > n ? i - 1 : 40000;
+    return i < 40000 ? i - 1 : 40000;
 }
 
 static void addInsanity(int unit, int amount) {
@@ -1081,16 +1406,19 @@ typedef struct {
     int any;
 } CorpsesAside;
 
-static void setExcludedCorpsesAside(const CorpseCast *cast, short *corpses, CorpsesAside *aside) {
+static void setExcludedCorpsesAside(const CorpseCast *cast, short *corpses, int named, CorpsesAside *aside) {
     memset(aside, 0, sizeof *aside);
-    if (!cast || !cast->human || !corpses) return;
+    if (!cast || !cast->human || !corpses || (named >= 0 && !corpseGroupOf(named))) return;
     fitCustomCorpses(corpses);
     for (int i = 0; i < corpseRuleCount; i++) {
         const CorpseRule *r = &corpseRules[i];
-        if (r->ritual != cast->ritual || r->type != CORPSE_RULE_EXCLUDE || r->custom < 0 || aside->counts[r->custom]) continue;
-        int n = takeCustomCorpses(corpses, r->custom, CORPSE_COUNT_MAX);
-        aside->counts[r->custom] = (short)n;
-        aside->any |= n > 0;
+        if (r->ritual != cast->ritual || r->type != CORPSE_RULE_EXCLUDE || r->custom < 0 || isCorpseGroupWithin(named, r->custom)) continue;
+        for (int k = 0; k < customCorpseKindCount; k++) {
+            if (aside->counts[k] || !corpseCustomHolds(r->custom, k)) continue;
+            int n = takeCustomCorpses(corpses, k, CORPSE_COUNT_MAX);
+            aside->counts[k] = (short)n;
+            aside->any |= n > 0;
+        }
     }
 }
 
@@ -1103,10 +1431,9 @@ static void putExcludedCorpsesBack(short *corpses, const CorpsesAside *aside) {
 
 static int corpsesRaiseSees(const CorpseCast *cast, short *corpses, int mask, int custom) {
     if (!corpses) return 0;
-    if (custom >= 0) return countSelectedCorpses(corpses, mask, custom);
     CorpsesAside excluded;
-    setExcludedCorpsesAside(cast, corpses, &excluded);
-    int n = countSelectedCorpses(corpses, mask, -1);
+    setExcludedCorpsesAside(cast, corpses, custom, &excluded);
+    int n = countSelectedCorpses(corpses, mask, custom);
     putExcludedCorpsesBack(corpses, &excluded);
     return n;
 }
@@ -1144,7 +1471,7 @@ static void raiseCorpsesOn(CorpseCast *cast, const CorpseRule *r, int x, int y, 
     int mask = cast->human ? r->mask : CORPSE_MASK_ALL, custom = cast->human ? r->custom : -1, cap = castRaiseCap(cast, r->cap);
     if (cap < 0) return;
     CorpsesAside excluded;
-    setExcludedCorpsesAside(custom < 0 ? cast : NULL, corpses, &excluded);
+    setExcludedCorpsesAside(cast, corpses, custom, &excluded);
     int n = corpses ? countSelectedCorpses(corpses, mask, custom) : 0;
     if (n < 1) {
         if (corpses) putExcludedCorpsesBack(corpses, &excluded);
@@ -1187,8 +1514,7 @@ static void runWaitingRaiseCorpses(CorpseCast *cast, int type, int prior) {
 
 static void showHeldCorpseFailure(const CorpseCast *cast) {
     if (!cast->heldFailure || cast->raisedAny || !ritualLinesShown()) return;
-    corpsePlaySample(RAISE_FAILED_SAMPLE, 0);
-    corpseProgressText(4000, "Ritual failed due to no suitable corpses found.");
+    showCorpseFailure("Ritual failed due to no suitable corpses found.");
 }
 
 static ExecuteRitualFn nextCorpseExecute;
@@ -1218,7 +1544,7 @@ static int raiseWithKinds(RaiseFn game, int commander, int mask, int cap, const 
     if (!corpses) return game(commander);
     fitCustomCorpses(corpses);
     CorpsesAside excluded;
-    setExcludedCorpsesAside(cast, corpses, &excluded);
+    setExcludedCorpsesAside(cast, corpses, -1, &excluded);
     for (int k = 0; k < SQUARE_CORPSE_KINDS; k++)
         if (!(mask & 1 << k)) aside[k] = corpses[k], corpses[k] = 0;
     if (cap > 0) capCorpses(corpses, mask, cap, aside);
@@ -1316,7 +1642,7 @@ static void farRaiseVanilla(CorpseCast *cast, const CorpseRule *r, int player, i
     if (cap < 0 || !corpses) return;
     fitCustomCorpses(corpses);
     CorpsesAside excluded;
-    setExcludedCorpsesAside(cast, corpses, &excluded);
+    setExcludedCorpsesAside(cast, corpses, -1, &excluded);
     short seen[SQUARE_CORPSE_KINDS] = {0}, aside[SQUARE_CORPSE_KINDS] = {0};
     for (int k = 0; k < SQUARE_CORPSE_KINDS; k++)
         if (mask & 1 << k) seen[k] = corpses[k];
@@ -1328,8 +1654,7 @@ static void farRaiseVanilla(CorpseCast *cast, const CorpseRule *r, int player, i
             return;
         }
         if (!ritualLinesShown()) return;
-        corpsePlaySample(RAISE_FAILED_SAMPLE, 0);
-        corpseProgressText(4000, animals ? "Ritual failed due to no animal corpses found." : "Ritual failed due to no humanoid corpses found.");
+        showCorpseFailure(animals ? "Ritual failed due to no animal corpses found." : "Ritual failed due to no humanoid corpses found.");
         return;
     }
     const RaisePair *pairs = animals ? RAISE_ANIMALS_PAIRS : RAISE_DEAD_PAIRS;
@@ -1473,14 +1798,20 @@ static int corpseRaisesFindNothing(int commander, int ritual) {
     return countSelectedCorpses(corpses, mask, -1) < 1;
 }
 
+static int unificationFindsNothing(int commander, int ritual);
+
+static int ritualWordsFindNothing(int commander, int ritual) {
+    return corpseRaisesFindNothing(commander, ritual) || unificationFindsNothing(commander, ritual);
+}
+
 static int corpseAiPointless(int commander, int ritual) {
     int result = ritualPointlessGame(commander, ritual);
-    return result ? result : corpseRaisesFindNothing(commander, ritual);
+    return result ? result : ritualWordsFindNothing(commander, ritual);
 }
 
 static int corpseCandidatePointless(int commander, int ritual) {
     int result = nextCorpseCandidatePointless(commander, ritual);
-    return result ? result : corpseRaisesFindNothing(commander, ritual);
+    return result ? result : ritualWordsFindNothing(commander, ritual);
 }
 
 static int wrapCorpseCandidatePointless(void) {
@@ -1625,7 +1956,9 @@ static void corpseKindsInit(void) {
                 apiAddModCommand("newcorpsekind", newcorpsekindLine) + apiAddModCommand("needcorpses", needcorpsesLine) +
                 apiAddModCommand("excludecorpses", excludecorpsesLine) + apiAddModCommand("maxraise", maxraiseLine) +
                 apiAddModCommand("farraisedead", farraisedeadLine) + apiAddModCommand("farraiseanimals", farraiseanimalsLine) +
-                apiAddModCommand("farraisecorpses", farraisecorpsesLine);
+                apiAddModCommand("farraisecorpses", farraisecorpsesLine) + apiAddModCommand("selectcorpsetype", selectcorpsetypeLine) +
+                apiAddModCommand("clearcorpsetype", clearcorpsetypeLine) + apiAddModCommand("addcorpsetype", addcorpsetypeLine) +
+                apiAddModCommand("raiseinto", raiseintoLine);
     static const CorpseCall CALLS[] = {
         {RVA_DAMAGE_LEAVE_CORPSE_CALL, RVA_UNIT_LEAVE_CORPSE, (void *)COE5SE_CORPSE_LEAVE_HOOK, "damage_leave_corpse"},
         {RVA_HP_LOSS_LEAVE_CORPSE_CALL, RVA_UNIT_LEAVE_CORPSE, (void *)COE5SE_CORPSE_LEAVE_HOOK, "hp_loss_leave_corpse"},
@@ -1646,7 +1979,7 @@ static void corpseKindsInit(void) {
         canCast = wrapSite(SITE_RITUAL_SCREEN_CAN_CAST, (void *)corpseScreenCanCast, (void **)&nextCorpseCanCast);
         pointless = wrapCorpseCandidatePointless();
     }
-    writeResultLog(words == 11 && calls == count && cast && newWorld && canCast && pointless, "corpse_kinds_installed",
-                   "words=%d of 11 calls=%d of %d cast=%d new_world=%d can_cast=%d pointless=%d", words, calls, count, cast, newWorld, canCast,
+    writeResultLog(words == 15 && calls == count && cast && newWorld && canCast && pointless, "corpse_kinds_installed",
+                   "words=%d of 15 calls=%d of %d cast=%d new_world=%d can_cast=%d pointless=%d", words, calls, count, cast, newWorld, canCast,
                    pointless);
 }

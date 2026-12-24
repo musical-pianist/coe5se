@@ -282,27 +282,36 @@ static void installTreesDumpSwitch(void) {
     writeResultLog(ok, "trees_dump_switch_installed", "ok=%d of 1", ok);
 }
 
+static unsigned char *readGamePictures(const char *name, size_t *size) {
+    char path[MAX_PATH];
+    if (!buildPath(path, sizeof path, __func__, "%s/%s", (const char *)GAME_PTR(RVA_DATA_DIR), name)) return NULL;
+    FILE *in = fopen(path, "rb");
+    unsigned char *data = NULL;
+    long length = -1;
+    if (in && !fseek(in, 0, SEEK_END) && (length = ftell(in)) > 0 && !fseek(in, 0, SEEK_SET) && (data = malloc((size_t)length)) && fread(data, 1, (size_t)length, in) != (size_t)length) length = -1;
+    if (in) fclose(in);
+    if (data && length > 0) return *size = (size_t)length, data;
+    free(data);
+    writeLogError("game_pictures_not_read", "reason=open_failed path=%s", path);
+    return NULL;
+}
+
 static void dumpTreesOnce(void) {
     static int done;
     if (done) return;
     done = 1;
     if (!treesDumpAsked) return;
-    char path[MAX_PATH], folder[MAX_PATH];
-    if (!buildPath(path, sizeof path, __func__, "%s/tree.trs", (const char *)GAME_PTR(RVA_DATA_DIR))) return;
-    FILE *in = fopen(path, "rb");
-    unsigned char *data = NULL;
-    long size = -1;
-    if (in && !fseek(in, 0, SEEK_END) && (size = ftell(in)) > 0 && !fseek(in, 0, SEEK_SET) && (data = malloc((size_t)size)) && fread(data, 1, (size_t)size, in) != (size_t)size) size = -1;
-    if (in) fclose(in);
-    if (!data || size <= 0) {
-        free(data);
-        writeLogError("trees_not_dumped", "reason=no_tree_trs path=%s", path);
+    char folder[MAX_PATH];
+    size_t size = 0;
+    unsigned char *data = readGamePictures("tree.trs", &size);
+    if (!data) {
+        writeLogError("trees_not_dumped", "reason=no_tree_trs");
         return;
     }
     if (buildPath(folder, sizeof folder, __func__, "%s" USER_DIR_SEP TREES_DUMP_FOLDER, userDir())) CreateDirectoryA(folder, NULL);
     if (buildPath(folder, sizeof folder, __func__, "%s" USER_DIR_SEP TREES_DUMP_FOLDER USER_DIR_SEP TREES_STARTER_MOD, userDir())) {
         CreateDirectoryA(folder, NULL);
-        dumpTreesInto(folder, data, (size_t)size);
+        dumpTreesInto(folder, data, size);
     }
     free(data);
 }

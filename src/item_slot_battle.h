@@ -7,7 +7,8 @@ static int gameAiItemValue(int unit, int item) { return GAME_FN(int (*)(int, int
 static int gameAiItemUseRating(int unit, int item) { return GAME_FN(int (*)(int, int), RVA_AI_ITEM_USE_RATING)(unit, item); }
 static void gameUseItem(int unit, int item) { GAME_FN(void (*)(int, int), RVA_ITEM_USE)(unit, item); }
 static int gameCanEquip(int unit, int item, int player) { return GAME_FN(CanEquipItemFn, RVA_CAN_EQUIP_ITEM)(unit, item, player); }
-static int gameRemoveItem(int unit, int item) { return GAME_FN(UnitRemoveItemFn, RVA_UNIT_REMOVE_ITEM)(unit, item); }
+static int gameRemoveItem(int unit, int item) { return ((UnitRemoveItemFn)siteEntry(SITE_UNIT_REMOVE_ITEM, GAME_PTR(RVA_UNIT_REMOVE_ITEM)))(unit, item); }
+static UNUSED void castItemSpell(int unit, int spell) { ((void (*)(int, int, int))siteEntry(SITE_BATTLE_ATTACK, GAME_PTR(RVA_DOATTACK)))(unit, -1, spell); }
 static int gameEnforceItemsNow(int unit) { return GAME_FN(EnforceItemsFn, RVA_ENFORCE_ITEMS)(unit); }
 #ifndef __APPLE__
 static void gameGiveItemTo(int unit, int item) { GAME_FN(GiveItemFn, RVA_GIVE_ITEM)(unit, item, 0, NULL); }
@@ -227,9 +228,9 @@ static int battleItemEffectsHook(int unit) {
             GAME_FN(void (*)(const char *, ...), RVA_TRACE)("itemautoeffect for %s (%d*%s)\n", GAME_FN(const char *(*)(int), RVA_UNIT_SHOWN_NAME)(unit),
                                                             mode, monster);
             ran++;
-            int made = GAME_FN(int (*)(int, int, int, const char *), RVA_BATTLE_SUMMON_STRING)(player, column, row, monster);
+            int made = ((int (*)(int, int, int, const char *))siteEntry(SITE_BATTLE_SUMMON_FROM_ITEM, GAME_PTR(RVA_BATTLE_SUMMON_STRING)))(player, column, row, monster);
             GAME_FN(void (*)(int, int, int, const char *, ...), RVA_BATTLE_LOG)(unit, -1, 1, "%s summons %d units", (const char *)record, made);
-            GAME_FN(void (*)(int, int), RVA_PLAY_SAMPLE)(BATTLE_ITEM_SAMPLE, 0);
+            ((void (*)(int, int))siteEntry(SITE_PLAY_SAMPLE, GAME_PTR(RVA_PLAY_SAMPLE)))(BATTLE_ITEM_SAMPLE, 0);
             GAME_FN(void (*)(int), RVA_BATTLE_SCREEN)(G32(RVA_BATTLE_DELAY));
             if (p >= UNIT_ITEM_SLOTS) writeLog("item_slots_combat_item", "unit=%d position=%d item=%d word=combatsum made=%d", unit, p, item, made);
         }
@@ -244,7 +245,7 @@ static int battleItemEffectsHook(int unit) {
                 continue;
             }
             GAME_FN(void (*)(const char *, ...), RVA_TRACE)("itemautospell spl %s\n", spellSlot(spell)->name);
-            GAME_FN(void (*)(int, int, int), RVA_DOATTACK)(unit, -1, spell);
+            castItemSpell(unit, spell);
             if (p >= UNIT_ITEM_SLOTS) writeLog("item_slots_combat_item", "unit=%d position=%d item=%d word=combatspell spell=%d", unit, p, item, spell);
         }
     }

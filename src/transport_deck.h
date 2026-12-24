@@ -46,7 +46,6 @@ static int transportDeckHooks;
 static void (*deckPlaceForTests)(const char *name, int x, int y, int side, unsigned long long flags, int a, int b);
 static void (*deckRemoveForTests)(int unit);
 static void (*deckMoveForTests)(int unit, int x, int y);
-static int (*deckRankForTests)(int unit);
 static unsigned long long (*deckUnitFlagsForTests)(int unit);
 static int (*deckTokenForTests)(int unit, int *width, int *height);
 
@@ -358,7 +357,7 @@ static void boardTransportDecks(int side) {
     }
     if (!any) return;
     unsigned char *seen = calloc(UNIT_TABLE_MAX, 1);
-    int (*riders)[3] = calloc(UNIT_TABLE_MAX < BATTLE_COLUMNS_MAX * BATTLE_ROWS ? UNIT_TABLE_MAX : BATTLE_COLUMNS_MAX * BATTLE_ROWS, sizeof *riders);
+    int (*riders)[4] = calloc(UNIT_TABLE_MAX < BATTLE_COLUMNS_MAX * BATTLE_ROWS ? UNIT_TABLE_MAX : BATTLE_COLUMNS_MAX * BATTLE_ROWS, sizeof *riders);
     if (!seen || !riders) {
         free(seen), free(riders);
         writeLogError("transport_deck_not_boarded", "reason=out_of_memory side=%d", side);
@@ -379,14 +378,14 @@ static void boardTransportDecks(int side) {
             unsigned long long flags = deckUnitFlagsForTests ? deckUnitFlagsForTests(unit) : GAME_FN(unsigned long long (*)(int), RVA_UNIT_FLAGS)(unit);
             if (sea && (flags & DECK_SWIMS)) continue;
             riders[count][0] = unit, riders[count][1] = x, riders[count][2] = y;
+            riders[count][3] = unitBattleRankThroughSite(unit);
             count++;
         }
     free(seen);
     int boarded = 0;
     for (int rank = 1; rank >= -1; rank--)
         for (int r = 0; r < count; r++) {
-            int unit = riders[r][0];
-            int unitRank = deckRankForTests ? deckRankForTests(unit) : GAME_FN(int (*)(int), RVA_UNIT_BATTLE_RANK)(unit);
+            int unit = riders[r][0], unitRank = riders[r][3];
             if (unitRank != rank && !(rank == -1 && (unitRank < -1 || unitRank > 1))) continue;
             int w, h, x = -1, y = -1;
             deckTokenSize(unit, &w, &h);
@@ -637,8 +636,8 @@ static int installTransportDeckHooks(void) {
     char owner[64];
     moduleFileName((void *)deckSetupSideHook, owner, sizeof owner);
     WrapPlace place = {.layer = WRAP_LAYER_OUTERMOST};
-    int ok = insertWrap(SITE_BATTLE_SETUP_SIDE, (void *)deckSetupSideHook, (void **)&nextDeckSetupSide, place, owner, NULL) +
-             insertWrap(SITE_FIGHT_THE_FIGHT, (void *)deckFightHook, (void **)&nextDeckFight, place, owner, NULL) +
+    int ok = insertWrap(SITE_BATTLE_DEPLOY_SIDE, (void *)deckSetupSideHook, (void **)&nextDeckSetupSide, place, owner, NULL) +
+             insertWrap(SITE_BATTLE_RESOLVE, (void *)deckFightHook, (void **)&nextDeckFight, place, owner, NULL) +
              insertWrap(SITE_BATTLE_REMOVE_TEMP_UNITS, (void *)deckRemoveTempMenHook, (void **)&nextDeckRemoveTempMen, place, owner, NULL) +
              insertWrap(SITE_DAMAGE_UNIT, (void *)deckDamageUnitHook, (void **)&nextDeckDamageUnit, place, owner, NULL) +
              insertWrap(SITE_BATTLE_TURN_EFFECTS, (void *)deckTurnEffectsHook, (void **)&nextDeckTurnEffects, place, owner, NULL) +

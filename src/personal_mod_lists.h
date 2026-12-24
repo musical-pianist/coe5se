@@ -115,8 +115,8 @@ static void participantsRowStripeHook(int stripe, int width) {
         personalModRowText(list, text, sizeof text);
         GAME_FN(void (*)(int, int), RVA_ROW_STRIPE)(stripe, width);
         columnX((float)(int)(GF(RVA_UI_TEXT_SCALE) * PARTICIPANTS_NAME_COLUMN));
-        GAME_FN(void (*)(int, float, float, float, float, FMT_ARGS), RVA_BUTTON_CORE)(0, -1.0f, -1.0f, -1.0f, 0.6f, "%s", text);
-        GAME_FN(unsigned long long (*)(FMT_ARGS), RVA_TOOLTIP)("%s", list);
+        GAME_FN(void (*)(int, float, float, float, float, FMT_ARGS), RVA_BUTTON_CORE)(0, -1.0f, -1.0f, -1.0f, 0.6f, "%s", shownText(text));
+        GAME_FN(unsigned long long (*)(FMT_ARGS), RVA_TOOLTIP)("%s", shownText(list));
         setParticipantRowOpen(0);
         setParticipantRowOpen(1);
     }

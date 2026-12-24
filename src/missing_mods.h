@@ -1,5 +1,6 @@
 #define SAVE_MODC_VERSION      1
-#define SAVE_MODH_VERSION      3
+#define SAVE_MODH_VERSION      4
+#define SAVE_MODH_NO_SETTINGS  3
 #define MOD_ADDED_NO_CONTENT   1
 #define MOD_LINE_MAX           50000
 
@@ -9,7 +10,7 @@
 static const char *const CONTENT_FREE_WORDS[] = {
     "icon", "description", "coeversion", "modversion", "modprio", "requires",
     "needs_script_extender", "needs_coe5se", "needs_glu32.dll_and_CoE5SE_enabled_at_launch", "maxdata", PERSONALMOD_WORD, NOMULTIPLAYER_WORD,
-    "fallbackfont",
+    "fallbackfont", "fontlanguage",
 };
 
 static int isContentFreeWord(const char *word) {
@@ -68,16 +69,85 @@ static int hashContentLine(const char *line, u64 *hash) {
     return 1;
 }
 
+// ---- Settings in the compare --------------------------------------------------------------------
+static void hashText(const char *text, u64 *hash) {
+    for (; *text; text++) *hash = (*hash ^ (unsigned char)*text) * CONTENT_HASH_PRIME;
+    *hash = (*hash ^ '\n') * CONTENT_HASH_PRIME;
+}
+
+static void hashDeclaredSetting(const ModSetting *s, u64 *hash) {
+    char part[96];
+    snprintf(part, sizeof part, "%s %d %d %d %d %d", s->rejected ? "left out" : "setting", s->isKey, s->optionCount, s->defaultValue, s->fixed, s->restart);
+    hashText(part, hash);
+    hashText(s->name, hash);
+    hashText(s->group, hash);
+    hashText(s->page, hash);
+    hashText(s->under ? s->under->name : "", hash);
+}
+
+static void hashSettingSelect(const SettingSelect *q, u64 *hash) {
+    for (int i = 0; i < q->lineCount; i++) {
+        if (q->lines[i].key != INI_KEY_DEFAULT) continue;
+        char part[96];
+        snprintf(part, sizeof part, "select %d %d %d", q->ownAbove, q->lines[i].quoted, q->lines[i].number);
+        hashText(part, hash);
+        hashText(q->name, hash);
+        hashText(q->owner, hash);
+    }
+}
+
+static u64 hashModSettings(int mod) {
+    u64 hash = CONTENT_HASH_START;
+    SettingsLists declared;
+    readSettingsApart(modName(mod), modFolder(mod), &declared);
+    for (int i = 0; i < declared.settingCount; i++)
+        if (declared.settings[i]->declared) hashDeclaredSetting(declared.settings[i], &hash);
+    for (int i = 0; i < declared.selectCount; i++) hashSettingSelect(&declared.selects[i], &hash);
+    freeSettingsLists(&declared);
+    return hash;
+}
+
+// ---- Battle maps in the compare -----------------------------------------------------------------
+static int readSpellQuoted(const char **p, char *out, size_t size);
+static const char *findBattleMapFile(const char *folder, const char *spec, char *path, size_t size);
+
+static int hashFileBytes(const char *path, u64 *hash) {
+    static unsigned char bytes[65536];
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    for (size_t got; (got = fread(bytes, 1, sizeof bytes, f)) > 0;)
+        for (size_t i = 0; i < got; i++) *hash = (*hash ^ bytes[i]) * CONTENT_HASH_PRIME;
+    int ok = !ferror(f);
+    fclose(f);
+    return ok;
+}
+
+static void hashLineMap(int mod, const char *line, u64 *hash) {
+    static const char *const WORDS[] = {"battlemap", "transportmap"};
+    line += strspn(line, " \t\r\n");
+    size_t length = strcspn(line, " \t\"");
+    int named = 0;
+    for (size_t i = 0; i < sizeof WORDS / sizeof WORDS[0]; i++) named |= length == strlen(WORDS[i]) && !strncmp(line, WORDS[i], length);
+    if (!named) return;
+    char spec[MAX_PATH], path[MAX_PATH];
+    const char *at = line + length;
+    int size = readSpellQuoted(&at, spec, sizeof spec);
+    const char *reason = size <= 0 || size >= (int)sizeof spec ? "no_file" : findBattleMapFile(modFolder(mod), spec, path, sizeof path);
+    if (!reason && !hashFileBytes(path, hash)) reason = "not_read";
+    hashText(reason ? reason : "map", hash);
+}
+
 typedef struct {
     int settingsOpen, contentFree, longLine, personal, noMultiplayer, hasScript;
     LanguageScan language;
-    u64 hash;
+    u64 hash, mapHash;
 } ModFileScan;
 
 static void scanModLine(const char *line, ModFileScan *scan, int mayDeclare) {
     char word[64];
     int crLed = firstModWord(line, word, sizeof word);
-    if (word[0] && scanLanguageLine(word, strstr(line, word) + strlen(word), mayDeclare, &scan->language)) {
+    int setting = word[0] && scan->language.open && scan->language.included && includedSettingLine(word, &scan->language.settingsOpen);
+    if (setting || (word[0] && scanLanguageLine(word, strstr(line, word) + strlen(word), mayDeclare, &scan->language))) {
         scan->settingsOpen = 0;
         if (crLed || !isUnhashedWord(word)) hashContentLine(line, &scan->hash);
         return;
@@ -99,6 +169,10 @@ static void scanModLine(const char *line, ModFileScan *scan, int mayDeclare) {
         return;
     }
     if (scan->settingsOpen && isSettingBlockWord(word)) return;
+    if (scan->settingsOpen && !strcmp(word, END_WORD)) {
+        scan->settingsOpen = 0;
+        return;
+    }
     scan->settingsOpen = 0;
     if (!isContentFreeWord(word)) scan->contentFree = 0;
     if (!isUnhashedWord(word)) hashContentLine(line, &scan->hash);
@@ -112,8 +186,10 @@ static int scanModFile(int mod, const char *path, ModFileScan *scan, int kind) {
     if (!f) return 0;
     static char line[MOD_LINE_MAX + 2];
     int outerLanguage = scan->language.open, outerReached = scan->language.openReached, outerShut = scan->language.pickShut;
+    int outerIncluded = scan->language.included;
     int c5mLines = kind == SCAN_INCLUDED && includeFileIsC5m(path);
     scan->language.open = kind == SCAN_INCLUDED && outerLanguage;
+    scan->language.included = scan->language.open, scan->language.settingsOpen = 0;
     if (scan->language.open && !outerReached) scan->language.pickShut = 1;
     long at = ftell(f);
     while (fgets(line, sizeof line, f)) {
@@ -128,6 +204,7 @@ static int scanModFile(int mod, const char *path, ModFileScan *scan, int kind) {
         } else {
             const char *own = kind == SCAN_C5M ? sidecarLineText(line) : NULL, *text = own ? own : line;
             if (c5mLines && sidecarLineText(line)) text = sidecarLineText(line);
+            if (hasLostPicture(mod, text)) hashContentLine("spr1 without its picture", &scan->hash);
             char file[INCLUDE_FILE_MAX + 2], included[MAX_PATH];
             if ((own || kind == SCAN_SIDECAR) && readIncludeLine(text, file, sizeof file) > 0) {
                 hashContentLine(text, &scan->hash);
@@ -136,11 +213,13 @@ static int scanModFile(int mod, const char *path, ModFileScan *scan, int kind) {
                 continue;
             }
             scanModLine(text, scan, own || kind != SCAN_C5M);
+            hashLineMap(mod, text, &scan->mapHash);
         }
     }
     fclose(f);
     scan->longLine = 0;
     scan->language.open = outerLanguage, scan->language.openReached = outerReached, scan->language.pickShut = outerShut;
+    scan->language.included = outerIncluded, scan->language.settingsOpen = 0;
     return 1;
 }
 
@@ -162,7 +241,7 @@ static int countsAsContentFree(int contentFree, int hasScript, int kindDeclared)
 }
 
 static int scanMod(int mod, ModFileScan *scan) {
-    *scan = (ModFileScan){.contentFree = 1, .hash = CONTENT_HASH_START};
+    *scan = (ModFileScan){.contentFree = 1, .hash = CONTENT_HASH_START, .mapHash = CONTENT_HASH_START};
     char path[MAX_PATH];
     if (!buildPath(path, sizeof path, __func__, "%s" PATH_SEP "%s" MOD_FILE_SUFFIX, modFolder(mod), modName(mod)) || !scanModFile(mod, path, scan, SCAN_C5M)) {
         scan->contentFree = 0;
@@ -294,7 +373,7 @@ static u64 hashModScripts(int mod) { return hashScriptsUnder(modFolder(mod)); }
 
 static u64 hashModScriptsIfRun(int mod, int noMultiplayer) { return noMultiplayer ? CONTENT_HASH_START : hashModScripts(mod); }
 
-typedef struct { char name[MOD_NAME_MAX]; int contentFree, hashed, personal, noMultiplayer, hasScript; u64 hash, scriptHash; } ModContentNote;
+typedef struct { char name[MOD_NAME_MAX]; int contentFree, hashed, personal, noMultiplayer, hasScript; u64 hash, scriptHash, settingsHash, mapHash; } ModContentNote;
 static ModContentNote *modContentNotes;
 static int modContentNoteCount, modContentNoteCapacity;
 
@@ -330,6 +409,8 @@ static void noteModContent(int mod) {
     note->noMultiplayer = scan.noMultiplayer;
     note->hasScript = scan.hasScript;
     note->hash = scan.hash;
+    note->settingsHash = hashModSettings(mod);
+    note->mapHash = scan.mapHash;
     note->scriptHash = hashModScriptsIfRun(mod, scan.noMultiplayer);
     if (scan.personal && scan.noMultiplayer) refuseC5mLine(PERSONALMOD_WORD, modName(mod), "personalmod_with_nomultiplayer", "counts_as=nomultiplayer");
     else if (scan.personal && !scan.contentFree) refuseC5mLine(PERSONALMOD_WORD, modName(mod), "personalmod_with_content", "counts_as=content");
@@ -340,6 +421,11 @@ static int fileLeavesModOut(int m) {
     if (!modEnabled(m)) return 1;
     const ModContentNote *note = findModContentNote(modName(m));
     return note && note->noMultiplayer && isNetworkGame();
+}
+
+static void saveBufferHash(SaveBuffer *b, u64 hash) {
+    saveBufferInt(b, (int)(hash & 0xffffffffu));
+    saveBufferInt(b, (int)(hash >> 32));
 }
 
 static void addModHashChunk(SaveList *list) {
@@ -355,10 +441,10 @@ static void addModHashChunk(SaveList *list) {
         const ModContentNote *note = !fileLeavesModOut(m) ? findModContentNote(modName(m)) : NULL;
         if (!note || !note->hashed) continue;
         saveBufferString(&b, modName(m));
-        saveBufferInt(&b, (int)(note->hash & 0xffffffffu));
-        saveBufferInt(&b, (int)(note->hash >> 32));
-        saveBufferInt(&b, (int)(note->scriptHash & 0xffffffffu));
-        saveBufferInt(&b, (int)(note->scriptHash >> 32));
+        saveBufferHash(&b, note->hash);
+        saveBufferHash(&b, note->scriptHash);
+        saveBufferHash(&b, note->settingsHash);
+        saveBufferHash(&b, note->mapHash);
     }
     saveBufferInt(&b, (int)b.size + 8);
     saveBufferInt(&b, SAVE_TAG_MODH);
@@ -424,17 +510,23 @@ static int readFileInt(FILE *f, int *value) {
     return 1;
 }
 
-typedef struct { char name[SAVE_STRING_MAX + 1]; u64 hash, scriptHash; } SavedModHash;
+typedef struct { char name[SAVE_STRING_MAX + 1]; u64 hash, scriptHash, settingsHash, mapHash; } SavedModHash;
 typedef struct {
     const char *result;
     SavedModHash *mods;
     int count;
+    int settingsHashed;
 } SavedModHashes;
-static SavedModHashes savedModHashes = {"none", NULL, 0};
+static SavedModHashes savedModHashes = {"none", NULL, 0, 0};
 
 static void freeSavedModHashes(SavedModHashes *saved) {
     free(saved->mods);
-    *saved = (SavedModHashes){"none", NULL, 0};
+    *saved = (SavedModHashes){"none", NULL, 0, 0};
+}
+
+static u64 saveCursorHash(SaveCursor *c) {
+    unsigned low = (unsigned)saveCursorInt(c), high = (unsigned)saveCursorInt(c);
+    return (u64)high << 32 | low;
 }
 
 static const char *readModHashPayload(const unsigned char *payload, int size, SavedModHashes *saved) {
@@ -443,20 +535,23 @@ static const char *readModHashPayload(const unsigned char *payload, int size, Sa
     int version = saveCursorInt(&c), count = saveCursorInt(&c);
     if (c.failed) return "bad";
     if (version < 1) return "bad";
-    if (version != SAVE_MODH_VERSION) return version > SAVE_MODH_VERSION ? "newer_version" : "older_version";
+    if (version != SAVE_MODH_VERSION && version != SAVE_MODH_NO_SETTINGS) return version > SAVE_MODH_VERSION ? "newer_version" : "older_version";
     if (count < 0 || count > SAVE_MODS_MAX) return "bad";
     saved->mods = calloc((size_t)count + 1, sizeof *saved->mods);
     if (!saved->mods) return "bad";
     for (int i = 0; i < count; i++) {
         saveCursorString(&c, saved->mods[i].name, sizeof saved->mods[i].name);
-        unsigned low = (unsigned)saveCursorInt(&c), high = (unsigned)saveCursorInt(&c);
-        unsigned scriptLow = (unsigned)saveCursorInt(&c), scriptHigh = (unsigned)saveCursorInt(&c);
-        saved->mods[i].hash = (u64)high << 32 | low;
-        saved->mods[i].scriptHash = (u64)scriptHigh << 32 | scriptLow;
+        saved->mods[i].hash = saveCursorHash(&c);
+        saved->mods[i].scriptHash = saveCursorHash(&c);
+        if (version >= SAVE_MODH_VERSION) {
+            saved->mods[i].settingsHash = saveCursorHash(&c);
+            saved->mods[i].mapHash = saveCursorHash(&c);
+        }
         if (c.failed) return "bad";
     }
     if (c.at != c.end) return "bad";
     saved->count = count;
+    saved->settingsHashed = version >= SAVE_MODH_VERSION;
     return "found";
 }
 

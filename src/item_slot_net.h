@@ -6,6 +6,14 @@
 static int putUnitAfflictionEntries(int unit);
 static void getUnitAfflictionEntry(int unit, int index, unsigned half);
 static void clearUnitAfflictionsForRecord(int unit);
+#define TAUGHT_NET_FIRST_INDEX  (AFFLICTION_NET_LAST_INDEX + 1)
+#define UNIT_NET_LAST_INDEX     (TAUGHT_NET_FIRST_INDEX + 2)
+_Static_assert(UNIT_NET_LAST_INDEX < 0x7f, "an entry's index is one byte in the packet");
+static int putUnitTaughtPathEntries(int unit);
+static void getUnitTaughtPathEntry(int unit, int index, unsigned half);
+#define KNOWN_NET_MARK  0x52
+#define KNOWN_NET_LAST  0x800000
+#define IS_KNOWN_NET_INDEX(index) ((unsigned)(index) >> 24 == KNOWN_NET_MARK)
 
 // ---- The record's entries, both builds ------------------------------------------------------------------------
 static void gameNetPutByte(int byte) { GAME_FN(void (*)(int), RVA_NET_PUT_BYTE)(byte); }
@@ -47,9 +55,38 @@ static void getUnitExtraItem(int unit, int position) {
     writeLog("item_slots_net_read", "unit=%d items=%s", unit, held);
 }
 
-static void readUnitAfflictionEntry(int unit, int index) {
+static void readUnitStoreEntry(int unit, int index) {
     unsigned low = (unsigned)itemNetGetByte() & 0xff, high = (unsigned)itemNetGetByte() & 0xff;
-    getUnitAfflictionEntry(unit, index, low | high << 8);
+    if (index < TAUGHT_NET_FIRST_INDEX) getUnitAfflictionEntry(unit, index, low | high << 8);
+    else getUnitTaughtPathEntry(unit, index, low | high << 8);
+}
+
+static int putUnitRitualEntries(int unit) {
+    int commander = knownRitualsWide ? unitCommanderIndex(unit) : -1;
+    if (commander < 0) return 0;
+    int n = knownRitualCount(commander);
+    if (n <= COMMANDER_KNOWN_RITUALS_MAX) return 0;
+    for (int i = COMMANDER_KNOWN_RITUALS_MAX; i < n; i++) {
+        unsigned index = (unsigned)KNOWN_NET_MARK << 24 | (i == n - 1 ? KNOWN_NET_LAST : 0) | (unsigned)(i - COMMANDER_KNOWN_RITUALS_MAX) << 16 |
+                         (unsigned)(unsigned short)*knownRitualEntry(commander, i);
+        itemNetPutByte(0x80);
+        for (int shift = 0; shift < 32; shift += 8) itemNetPutByte((int)(index >> shift & 0xff));
+    }
+    writeLog("known_rituals_net_sent", "unit=%d commander=%d known=%d", unit, commander, n);
+    return n - COMMANDER_KNOWN_RITUALS_MAX;
+}
+
+static void getUnitRitualEntry(int unit, int index) {
+    int commander = knownRitualsWide && unit >= 0 ? unitCommanderIndex(unit) : -1;
+    int i = COMMANDER_KNOWN_RITUALS_MAX + (index >> 16 & 0x7f), ritual = (short)(index & 0xffff);
+    if (commander < 0) return;
+    if (i >= KNOWN_RITUALS_WIDE || ritual <= 0 || knownRitualCount(commander) != i) {
+        writeLogWarning("known_rituals_net_dropped", "reason=out_of_order unit=%d commander=%d place=%d ritual=%d", unit, commander, i, ritual);
+        return;
+    }
+    *knownRitualEntry(commander, i) = (short)ritual;
+    if (i + 1 < KNOWN_RITUALS_WIDE) *knownRitualEntry(commander, i + 1) = 0;
+    if (index & KNOWN_NET_LAST) writeLog("known_rituals_net_read", "unit=%d commander=%d known=%d", unit, commander, i + 1);
 }
 
 static __attribute__((unused)) int netItemsUnit(const void *items) {
@@ -74,7 +111,7 @@ static void netPutUnitRecordHook(int unit) {
 }
 
 static void netPutItemsEndHook(int failed, const char *text, long long cap) {
-    if (netPutUnit >= 0) putUnitExtraItems(netPutUnit), putUnitAfflictionEntries(netPutUnit);
+    if (netPutUnit >= 0) putUnitExtraItems(netPutUnit), putUnitAfflictionEntries(netPutUnit), putUnitTaughtPathEntries(netPutUnit), putUnitRitualEntries(netPutUnit);
     GAME_FN(void (*)(int, const char *, ...), RVA_FATAL_IF)(failed, text, cap);
 }
 
@@ -83,12 +120,14 @@ static NetGetUnitItemsFn gameNetGetUnitItems;
 static void netGetUnitItemsHook(short *items) {
     clearUnitExtraItems(netItemsUnit(items));
     clearUnitAfflictionsForRecord(netItemsUnit(items));
+    clearUnitTaughtPaths(netItemsUnit(items));
     gameNetGetUnitItems(items);
 }
 
 static void netGetExtraItemHook(const short *items, int position) {
-    if (position < ITEM_POSITION_MAX) getUnitExtraItem(netItemsUnit(items), position);
-    else readUnitAfflictionEntry(netItemsUnit(items), position);
+    if (IS_KNOWN_NET_INDEX(position)) getUnitRitualEntry(netItemsUnit(items), position);
+    else if (position < ITEM_POSITION_MAX) getUnitExtraItem(netItemsUnit(items), position);
+    else readUnitStoreEntry(netItemsUnit(items), position);
 }
 
 #define ITEM_NET_MOVED       3
@@ -107,7 +146,7 @@ static int installItemNetIndexStub(void) {
     void *handler = (void *)netGetExtraItemHook;
     memcpy(page + ITEM_CARD_STUB_SIZE, &handler, 8);
     RUNTIME_FUNCTION *function = (RUNTIME_FUNCTION *)(page + ITEM_NET_FUNCTIONS);
-    size_t n = buildItemNetIndexStub(page, page, page + ITEM_CARD_STUB_SIZE, at, ITEM_NET_MOVED, AFFLICTION_NET_LAST_INDEX,
+    size_t n = buildItemNetIndexStub(page, page, page + ITEM_CARD_STUB_SIZE, at, ITEM_NET_MOVED, UNIT_NET_LAST_INDEX, KNOWN_NET_MARK,
                                      GAME_PTR(RVA_NET_GET_UNIT_ITEMS_STORE), GAME_PTR(RVA_NET_GET_UNIT_ITEMS_BAD),
                                      GAME_PTR(RVA_NET_GET_UNIT_ITEMS_NEXT));
     if (!n || !copyItemStatUnwind(at, page + ITEM_NET_UNWIND)) {
@@ -158,20 +197,25 @@ static void itemNetPutEndMac(StepContext *ctx, const StepHook *hook) {
     int unit = (int)*(const long long *)(uintptr_t)(ctx->sp + NET_PUT_FRAME_UNIT);
     putUnitExtraItems(unit);
     putUnitAfflictionEntries(unit);
+    putUnitTaughtPathEntries(unit);
+    putUnitRitualEntries(unit);
 }
 
 static void itemNetGetClearMac(StepContext *ctx, const StepHook *hook) {
     (void)hook;
     clearUnitExtraItems((int)(unsigned)ctx->x[25]);
     clearUnitAfflictionsForRecord((int)(unsigned)ctx->x[25]);
+    clearUnitTaughtPaths((int)(unsigned)ctx->x[25]);
 }
 
 static void itemNetGetBadMac(StepContext *ctx, const StepHook *hook) {
     (void)hook;
     int position = (int)(unsigned)ctx->x[21];
-    if (position < UNIT_ITEM_SLOTS || position > AFFLICTION_NET_LAST_INDEX) return;
-    if (position < ITEM_POSITION_MAX) getUnitExtraItem((int)(unsigned)ctx->x[25], position);
-    else readUnitAfflictionEntry((int)(unsigned)ctx->x[25], position);
+    int ritual = IS_KNOWN_NET_INDEX(position);
+    if (!ritual && (position < UNIT_ITEM_SLOTS || position > UNIT_NET_LAST_INDEX)) return;
+    if (ritual) getUnitRitualEntry((int)(unsigned)ctx->x[25], position);
+    else if (position < ITEM_POSITION_MAX) getUnitExtraItem((int)(unsigned)ctx->x[25], position);
+    else readUnitStoreEntry((int)(unsigned)ctx->x[25], position);
     ctx->pc = itemNetNextHook.resume;
 }
 

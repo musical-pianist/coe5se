@@ -218,8 +218,14 @@ static int unitGrowthDue(int unit) {
     return GROWTH_BY_TIME;
 }
 
+static int unitGrowthLands(int unit) {
+    if (growth.targetCount && growthChanceTotal(unitMonsterNumber(unit)) > 0) return 1;
+    return unitStepLands(unit, GROWTH_OFFS_ABILITY, growthAbilityTotal(unit, GROWTH_OFFS_ABILITY, 0, NULL, 0, NULL));
+}
+
 static int growthTimeAnswer(int unit, int game) {
     growth.dueUnit = growth.pickedUnit = -1;
+    if ((game > 0 || (growth.needCount && monsterGrowsByDeeds(unitMonsterNumber(unit)))) && !unitGrowthLands(unit)) return 0;
     if (!growth.needCount) return game;
     if (game <= 0) freeEmptyGrowthCount(unit);
     int by = unitGrowthDue(unit);

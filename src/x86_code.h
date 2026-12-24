@@ -397,17 +397,17 @@ static UNUSED size_t buildItemReadStub(unsigned char *code, const unsigned char 
 
 // ---- Item positions in a unit record's packet (item_slot_net.h) ------------------------------------------------
 static UNUSED size_t buildItemNetIndexStub(unsigned char *code, const unsigned char *stub, const void *slot, const unsigned char *moved,
-                                           int movedSize, int last, const unsigned char *store, const unsigned char *bad,
+                                           int movedSize, int last, int mark, const unsigned char *store, const unsigned char *bad,
                                            const unsigned char *next) {
-    static const unsigned char JBE[] = {0x0f, 0x86}, JA[] = {0x0f, 0x87}, JMP[] = {0xe9};
+    static const unsigned char JBE[] = {0x0f, 0x86}, JNE[] = {0x0f, 0x85}, JMP[] = {0xe9};
     static const unsigned char ARGS[] = {0x48, 0x89, 0xf9, 0x89, 0xda};
-    const unsigned char compare[] = {0x83, 0xfb, (unsigned char)last};
+    const unsigned char compare[] = {0x83, 0xfb, (unsigned char)last, 0x76, 0x0d, 0x89, 0xd8, 0xc1, 0xe8, 0x18, 0x3c, (unsigned char)mark};
     ItemCardEmit e = itemCardStart(code, stub, movedSize);
-    if (!e.ok || last < 0 || last > 0x7f) return 0;
+    if (!e.ok || last < 0 || last > 0x7f || mark < 0 || mark > 0xff) return 0;
     itemCardBytes(&e, moved, movedSize);
     itemCardRel32(&e, JBE, 2, store);
     itemCardBytes(&e, compare, sizeof compare);
-    itemCardRel32(&e, JA, 2, bad);
+    itemCardRel32(&e, JNE, 2, bad);
     itemCardBytes(&e, ARGS, sizeof ARGS);
     itemCardCall(&e, slot);
     itemCardRel32(&e, JMP, 1, next);

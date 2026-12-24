@@ -4,11 +4,13 @@
 #include "ritual_effect_names.h"
 
 #define WEAPON_TRAIT_WORD_SIZE 32
+#define WEAPON_EFFECT_TEXT_SIZE 1024
 
 enum { WEAPON_TRAIT_FLAG, WEAPON_TRAIT_MOVE, WEAPON_TRAIT_ABILITY, WEAPON_TRAIT_TAG, WEAPON_TRAIT_STATE };
 enum { WEAPON_STATE_FULL_HP };
 enum { WEAPON_RULE_ONLY, WEAPON_RULE_NOT, WEAPON_RULE_DOUBLE, WEAPON_RULE_FROM, WEAPON_RULE_COUNT };
-static const char *const WEAPON_RULE_WORDS[WEAPON_RULE_COUNT] = {"onlyaffects", "doesntaffect", "doubledmgvs", "chainfrom"};
+static const char *const WEAPON_RULE_WORDS[WEAPON_RULE_COUNT] = {"onlyaffects", "doesntaffect", "doubledmgvs", "chainreq"};
+#define CHAINREQ_FIRST_WORD "chainfrom"
 static const char *const WEAPON_RULE_TEXT[WEAPON_RULE_COUNT] = {"(only affects %s)", "(doesn't affect %s)", "(double damage vs %s)",
                                                                  "(chain only from %s)"};
 
@@ -29,6 +31,8 @@ static unsigned long long (*weaponTraitUnitFlags)(int unit);
 static unsigned long long (*weaponTraitUnitMoves)(int unit);
 static int (*weaponTraitUnitAbility)(int unit, int ability);
 static int (*weaponTraitUnitMaxHp)(int unit);
+typedef int (*TargetUsefulFn)(int unit, unsigned long long type, int weapon, unsigned long long value, int target);
+static TargetUsefulFn weaponTraitTargetUseful;
 static void (*weaponTraitBattleLog)(int attacker, int target, const char *text);
 
 static int findWeaponTrait(const char *word, int *kind, unsigned long long *value) {
@@ -114,9 +118,20 @@ static unsigned long long fullValueOf(unsigned long long full, int value) {
     return (int)full == value ? full : (unsigned long long)(unsigned)value;
 }
 
+#define AFFLICTION_CHECK_BIT (1ULL << 55)
+
+static int afflictionHitTakes(int weapon, int target);
+static void giveAfflictionHit(int attacker, int target, int weapon);
+static int afflictionHitHeld(int weapon, int target);
+static int afflictionHitUseless(int weapon, int target);
+static int weaponGivesAffliction(int weapon);
+static int weaponHitHooksIn;
+static const char *afflictionEffectText(int weapon, const char *shown, char *out, size_t size);
+
 static int weaponHitDamageAsGame(int attacker, int target, int weapon, int damage, int value, int dmgtype) {
     (void)dmgtype;
     if (damage < 1) return damage;
+    if (!afflictionHitTakes(weapon, target)) return 0;
     if (immunityStopsHit(target, weapon, fullValueOf(weaponHitFullValue, value))) return 0;
     const char *word = NULL;
     int verdict = weaponTraitVerdict(weapon, target, &word);
@@ -133,8 +148,10 @@ static int weaponHitDamageAsGame(int attacker, int target, int weapon, int damag
 static int weaponTraitDamage(int attacker, int target, int weapon, int damage, unsigned long long value) {
     typedef int (*HitFn)(int, int, int, int, int, int);
     weaponHitFullValue = value;
-    return ((HitFn)siteEntry(SITE_WEAPON_HIT, (void *)weaponHitDamageAsGame))(attacker, target, weapon, damage, (int)value,
-                                                                              weaponDamageType(weapon));
+    int result = ((HitFn)siteEntry(SITE_WEAPON_HIT, (void *)weaponHitDamageAsGame))(attacker, target, weapon, damage, (int)value,
+                                                                                    weaponDamageType(weapon));
+    if (result > 0) giveAfflictionHit(attacker, target, weapon);
+    return result;
 }
 
 static void clearWeaponTraitRules(int weapon) {
@@ -181,9 +198,9 @@ static void weaponTagLine(const char *word, int rule, int weapon, const char *p,
         refuseC5mLine(word, spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
 }
 
-static void weaponTraitLine(int rule, const char *args, int mod, int level) {
+static void weaponTraitLine(const char *word, int rule, const char *args, int mod, int level) {
     if (level != 2) return;
-    const char *word = WEAPON_RULE_WORDS[rule], *p = args;
+    const char *p = args;
     char trait[WEAPON_TRAIT_WORD_SIZE];
     int len = readWord(&p, trait, sizeof trait), weapon = G32(RVA_WEAPON_CURRENT), kind;
     unsigned long long value;
@@ -200,22 +217,29 @@ static void weaponTraitLine(int rule, const char *args, int mod, int level) {
 }
 
 static void onlyaffectsLine(const char *args, int mod, int level) {
-    weaponTraitLine(WEAPON_RULE_ONLY, args, mod, level);
+    weaponTraitLine("onlyaffects", WEAPON_RULE_ONLY, args, mod, level);
 }
 static void doesntaffectLine(const char *args, int mod, int level) {
-    weaponTraitLine(WEAPON_RULE_NOT, args, mod, level);
+    weaponTraitLine("doesntaffect", WEAPON_RULE_NOT, args, mod, level);
 }
 static void doubledmgvsLine(const char *args, int mod, int level) {
-    weaponTraitLine(WEAPON_RULE_DOUBLE, args, mod, level);
+    weaponTraitLine("doubledmgvs", WEAPON_RULE_DOUBLE, args, mod, level);
+}
+static void chainreqLine(const char *args, int mod, int level) {
+    weaponTraitLine("chainreq", WEAPON_RULE_FROM, args, mod, level);
 }
 static void chainfromLine(const char *args, int mod, int level) {
-    weaponTraitLine(WEAPON_RULE_FROM, args, mod, level);
+    weaponTraitLine(CHAINREQ_FIRST_WORD, WEAPON_RULE_FROM, args, mod, level);
 }
 
 static int weaponTraitLineHook(const char *line, size_t len, int level) {
     if (level != 2 || len != sizeof "clearwspec" - 1 || strncmp(line, "clearwspec", len)) return 0;
-    clearWeaponTraitRules(G32(RVA_WEAPON_CURRENT));
-    clearChainWords(G32(RVA_WEAPON_CURRENT));
+    int weapon = G32(RVA_WEAPON_CURRENT);
+    clearWeaponTraitRules(weapon);
+    clearChainWords(weapon);
+    clearMinRange(weapon);
+    clearBeamWidth(weapon);
+    clearLookColors(weapon);
     return 0;
 }
 
@@ -242,7 +266,9 @@ static void gameBattleLog(int attacker, int target, const char *text) {
     GAME_FN(void (*)(int, int, int, const char *, ...), RVA_BATTLE_LOG)(attacker, target, 2, text);
 }
 
-typedef int (*TargetUsefulFn)(int unit, unsigned long long type, int weapon, unsigned long long value, int target);
+static int gameTargetUseful(int unit, unsigned long long type, int weapon, unsigned long long value, int target) {
+    return GAME_FN(TargetUsefulFn, RVA_BATTLE_TARGET_USEFUL)(unit, type, weapon, value, target);
+}
 typedef void (*AddAfflictionFn)(int unit, unsigned long long bits);
 
 static void woundAfflictionHook(int unit, unsigned long long bits) {
@@ -252,12 +278,20 @@ static void woundAfflictionHook(int unit, unsigned long long bits) {
 }
 typedef void (*WeaponTextFn)(int weapon, unsigned long long dmg, int chained);
 
+static int targetSearchFound = -1;
+
 static int targetCheckAsGame(int unit, int type, int weapon, int value, int target) {
     unsigned long long full = fullValueOf(targetCheckFullValue, value);
-    int result = GAME_FN(TargetUsefulFn, RVA_BATTLE_TARGET_USEFUL)(unit, (unsigned long long)type, weapon, full, target);
-    if (result == 1 && target >= 0 && (immunityStopsHit(target, weapon, full) || weaponTraitVerdict(weapon, target, NULL) == 0))
-        return BATTLE_TARGET_NOT_AFFECTED;
-    return result;
+    int gives = weaponGivesAffliction(weapon), outerFound = targetSearchFound;
+    targetSearchFound = -1;
+    int result = weaponTraitTargetUseful(unit, (unsigned long long)type, weapon, gives ? full | AFFLICTION_CHECK_BIT : full, target);
+    int aimed = target >= 0 ? target : targetSearchFound;
+    targetSearchFound = outerFound;
+    if (result != 1) return result;
+    if (aimed >= 0 && (immunityStopsHit(aimed, weapon, full) || weaponTraitVerdict(weapon, aimed, NULL) == 0)) return BATTLE_TARGET_NOT_AFFECTED;
+    if (!gives || aimed < 0) return result;
+    if (afflictionHitHeld(weapon, aimed)) return weaponTraitTargetUseful(unit, (unsigned long long)type, weapon, full, aimed);
+    return afflictionHitUseless(weapon, aimed) ? BATTLE_TARGET_NOT_AFFECTED : result;
 }
 
 static void pushBanishCause(int weapon, int attacker), popBanishCause(void);
@@ -271,8 +305,24 @@ static int targetUsefulHook(int unit, unsigned long long type, int weapon, unsig
     return result;
 }
 
+static int weaponTextDrawn = -1;
+
+static void weaponEffectTextHook(int id, const char *format, ...) {
+    typedef void (*Fn)(int, const char *, ...);
+    va_list args;
+    va_start(args, format);
+    const char *shown = va_arg(args, const char *);
+    va_end(args);
+    char text[WEAPON_EFFECT_TEXT_SIZE];
+    const char *effect = afflictionEffectText(weaponTextDrawn, shown, text, sizeof text);
+    if (effect == shown) GAME_FN(Fn, RVA_TEXT_BUTTON)(id, format, shown);
+    else CALL_WITH_TEXT_LOOKED_UP(GAME_FN(Fn, RVA_TEXT_BUTTON)(id, format, effect));
+}
+
 static void weaponTextHook(int weapon, unsigned long long dmg, int chained) {
+    weaponTextDrawn = weapon;
     GAME_FN(WeaponTextFn, RVA_WEAPON_TEXT)(weapon, dmg, chained);
+    weaponTextDrawn = -1;
     minRangeTextLine(weapon);
     beamWidthTextLine(weapon);
     chainTextLine(weapon);
@@ -375,7 +425,8 @@ static int pointWeaponTraitCalls(unsigned char *page) {
                         "spell_useful_target", NULL) +
            redirectCall(RVA_BATTLE_WOUND_ADD_CALL, RVA_ADD_AFFLICTION, stubs + 0x80, (void *)woundAfflictionHook, "battle_wound", NULL) +
            redirectCall(RVA_WEAPON_HIT_AFFLICT_ADD_CALL, RVA_ADD_AFFLICTION, stubs + 0xa0, (void *)woundAfflictionHook, "hit_affliction",
-                        NULL);
+                        NULL) +
+           redirectCall(RVA_WEAPON_TEXT_EFFECT_CALL, RVA_TEXT_BUTTON, stubs + 0xc0, (void *)weaponEffectTextHook, "weapon_text_effect", NULL);
 }
 
 static int installWeaponTraitHooks(int *hit) {
@@ -498,7 +549,8 @@ static int installWeaponTraitHooks(int *hit) {
            pointWeaponTraitBranch(RVA_SPELL_USEFUL_TARGET_CALL, RVA_BATTLE_TARGET_USEFUL, (void *)targetUsefulHook,
                                   "spell_useful_target") +
            pointWeaponTraitBranch(RVA_BATTLE_WOUND_ADD_CALL, RVA_ADD_AFFLICTION, (void *)woundAfflictionHook, "battle_wound") +
-           pointWeaponTraitBranch(RVA_WEAPON_HIT_AFFLICT_ADD_CALL, RVA_ADD_AFFLICTION, (void *)woundAfflictionHook, "hit_affliction");
+           pointWeaponTraitBranch(RVA_WEAPON_HIT_AFFLICT_ADD_CALL, RVA_ADD_AFFLICTION, (void *)woundAfflictionHook, "hit_affliction") +
+           pointWeaponTraitBranch(RVA_WEAPON_TEXT_EFFECT_CALL, RVA_TEXT_BUTTON, (void *)weaponEffectTextHook, "weapon_text_effect");
 }
 #endif
 
@@ -508,10 +560,13 @@ static void weaponTraitsInit(void) {
     weaponTraitUnitAbility = gameUnitAbility;
     weaponTraitUnitMaxHp = gameTraitUnitMaxHp;
     weaponTraitBattleLog = gameBattleLog;
+    weaponTraitTargetUseful = gameTargetUseful;
     int words = apiAddModCommand("onlyaffects", onlyaffectsLine) + apiAddModCommand("doesntaffect", doesntaffectLine) +
-                apiAddModCommand("doubledmgvs", doubledmgvsLine) + apiAddModCommand("chainfrom", chainfromLine) + monsterTagsInit();
+                apiAddModCommand("doubledmgvs", doubledmgvsLine) + apiAddModCommand("chainreq", chainreqLine) +
+                apiAddModCommand("chainfrom", chainfromLine) + monsterTagsInit();
     int hit = 0, calls = 0;
     if (checkGameFunction("weapon_hit_check", "part=prologue ") && checkGameFunction("weapon_hit_check", "part=multiply "))
         calls = installWeaponTraitHooks(&hit);
-    writeResultLog(words == 9 && hit && calls == 6, "weapon_trait_words_installed", "words=%d of 9 hit=%d calls=%d of 6", words, hit, calls);
+    weaponHitHooksIn = hit && calls == 7;
+    writeResultLog(words == 10 && hit && calls == 7, "weapon_trait_words_installed", "words=%d of 10 hit=%d calls=%d of 7", words, hit, calls);
 }

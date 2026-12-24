@@ -1,4 +1,5 @@
 #pragma once
+#include "official_event_lines.h"
 
 #define OFFICIAL_MOD_CHECK_SWITCH     "--textonly"
 #define OFFICIAL_MOD_CHECK_END_TEXT   "--textonly can only be used for servers."
@@ -18,7 +19,9 @@
     "Mods with a Mod Error\nare disabled while in the multiplayer lobby"
 #define OFFICIAL_BOX_FAILED_HEAD OFFICIAL_BOX_QUESTION ":\n\n"
 #define OFFICIAL_BOX_CLEAN OFFICIAL_BOX_QUESTION "."
-#define OFFICIAL_BOX_NOT_READ    "Mod check failed:\n%s\n\nStill blocked.\nMod list unchanged."
+#define OFFICIAL_BOX_NOT_READ    "Mod check failed:\n%s\n\nStill blocked.\n%s"
+#define OFFICIAL_BOX_LIST_SAME   "Mod list unchanged."
+#define OFFICIAL_BOX_LIST_LATER  "Mod list restored at the next launch."
 
 typedef enum {
     OFFICIAL_MOD_CHECK_CLEAN,
@@ -118,6 +121,13 @@ static __attribute__((unused)) void officialModCheckBegin(OfficialModCheck *modC
     modCheck->drop = drop;
 }
 
+static __attribute__((unused)) int officialTakeModOff(OfficialModCheck *modCheck, const OfficialModCheckResult *result) {
+    if (!officialListAdd(modCheck->drop, result->mod)) return 0;
+    if (modCheck->failureCount < OFFICIAL_BOX_ROWS) modCheck->failures[modCheck->failureCount] = *result;
+    modCheck->failureCount++;
+    return 1;
+}
+
 static __attribute__((unused)) OfficialModCheckNext officialModCheckStep(OfficialModCheck *modCheck, const OfficialModCheckResult *result) {
     modCheck->runs++;
     if (result->kind == OFFICIAL_MOD_CHECK_CLEAN) return OFFICIAL_NEXT_READY;
@@ -133,13 +143,59 @@ static __attribute__((unused)) OfficialModCheckNext officialModCheckStep(Officia
         modCheck->reason = "named_mod_already_off";
         return OFFICIAL_NEXT_GIVE_UP;
     }
-    if (!officialListAdd(modCheck->drop, result->mod)) {
+    if (!officialTakeModOff(modCheck, result)) {
         modCheck->reason = "list_full";
         return OFFICIAL_NEXT_GIVE_UP;
     }
-    if (modCheck->failureCount < OFFICIAL_BOX_ROWS) modCheck->failures[modCheck->failureCount] = *result;
-    modCheck->failureCount++;
     return OFFICIAL_NEXT_RUN_AGAIN;
+}
+
+static __attribute__((unused)) void officialListReadFiles(const char *text, size_t len, const OfficialModCheck *modCheck, OfficialModFiles *files) {
+    static const char LEVEL[] = " (level 2)";
+    size_t mark = strlen(OFFICIAL_MOD_CHECK_PARSE_TEXT), levelSize = strlen(LEVEL);
+    char mod[OFFICIAL_MOD_NAME];
+    files->count = 0;
+    for (const char *line = text, *end = text + len; line < end;) {
+        const char *stop = memchr(line, '\n', (size_t)(end - line)), *next = stop ? stop + 1 : end;
+        size_t size = (size_t)((stop ? stop : end) - line);
+        if (size && line[size - 1] == '\r') size--;
+        if (size > mark + levelSize && !memcmp(line, OFFICIAL_MOD_CHECK_PARSE_TEXT, mark) && !memcmp(line + size - levelSize, LEVEL, levelSize)) {
+            const char *path = line + mark;
+            size_t pathSize = size - mark - levelSize;
+            if (pathSize < MAX_PATH && files->count < OFFICIAL_MOD_FILES && officialModFromPath(path, pathSize, mod, sizeof mod) &&
+                officialListHas(modCheck->enabled, mod) && !officialListHas(modCheck->drop, mod))
+                snprintf(files->paths[files->count++], MAX_PATH, "%.*s", (int)pathSize, path);
+        }
+        line = next;
+    }
+}
+
+static __attribute__((unused)) int officialTakeOffEventErrors(OfficialModCheck *modCheck, const char *output, size_t len,
+                                                              int (*gameHasText)(void *context, const char *text), void *context) {
+    static OfficialModFiles files;
+    static OfficialEventRules rules;
+    static OfficialModCheckResult result;
+    OfficialEventError error;
+    int off = 0, unread = 0;
+    officialListReadFiles(output, len, modCheck, &files);
+    rules.files = &files;
+    rules.gameHasText = gameHasText;
+    rules.context = context;
+    officialLearnEvents(&rules);
+    for (int i = 0; i < files.count; i++) {
+        int found = officialReadEvents(files.paths[i], &rules, &error);
+        if (found < 0) unread++;
+        if (found <= 0) continue;
+        memset(&result, 0, sizeof result);
+        result.kind = OFFICIAL_MOD_CHECK_MOD_ERROR;
+        officialModFromPath(files.paths[i], strlen(files.paths[i]), result.mod, sizeof result.mod);
+        result.line = error.line;
+        snprintf(result.message, sizeof result.message, "%s", error.message);
+        writeLog("official_mod_check_event_line", "mod=%s line=%d message=%.120s", result.mod, result.line, result.message);
+        off += officialTakeModOff(modCheck, &result);
+    }
+    writeLog("official_mod_check_events", "mods=%d unread=%d off=%d", files.count, unread, off);
+    return off;
 }
 
 static __attribute__((unused)) void officialWrapBoxText(const char *text, int width, char *out, size_t size) {
@@ -191,15 +247,17 @@ static __attribute__((unused)) const char *officialNotReadWords(const char *reas
         {"named_mod_already_off", "Mod Error with the mod disabled."},
         {"coe5se_turned_on", "CoE5SE enabled during the mod check."},
         {"start_failed", "CoE5 didn't start."},
+        {"coe5se_off", "CoE5SE disabled in the mod list."},
+        {"session_waiting", "Mod list not yet restored."},
     };
     for (size_t i = 0; i < sizeof WORDS / sizeof WORDS[0]; i++)
         if (!strcmp(WORDS[i].reason, reason)) return WORDS[i].words;
     return "Mod list could not be changed.";
 }
 
-static __attribute__((unused)) void officialNotReadText(const char *reason, char *out, size_t size) {
+static __attribute__((unused)) void officialNotReadText(const char *reason, int listBack, char *out, size_t size) {
     char words[OFFICIAL_BOX_MAX];
-    snprintf(words, sizeof words, OFFICIAL_BOX_NOT_READ, officialNotReadWords(reason));
+    snprintf(words, sizeof words, OFFICIAL_BOX_NOT_READ, officialNotReadWords(reason), listBack ? OFFICIAL_BOX_LIST_SAME : OFFICIAL_BOX_LIST_LATER);
     officialWrapBoxText(words, OFFICIAL_BOX_WIDTH, out, size);
 }
 
@@ -231,6 +289,15 @@ static __attribute__((unused)) int officialModCheckArgs(int count, char *const *
     return n;
 }
 
+static __attribute__((unused)) int officialHasText(const char *data, size_t len, const char *text) {
+    size_t size = strlen(text);
+    if (!size || len < size) return 0;
+    const char *last = data + len - size;
+    for (const char *at = data; at <= last && (at = memchr(at, text[0], (size_t)(last - at) + 1)); at++)
+        if (!memcmp(at, text, size)) return 1;
+    return 0;
+}
+
 static __attribute__((unused)) int officialFileHasTexts(const char *path, const char *const *texts, int count) {
     enum { PIECE = 1024 * 1024, OVERLAP = 256 };
     unsigned found = 0, all = (1u << count) - 1;
@@ -244,7 +311,7 @@ static __attribute__((unused)) int officialFileHasTexts(const char *path, const 
     while (found != all && (n = fread(piece + kept, 1, PIECE, f)) > 0) {
         size_t size = kept + n;
         for (int i = 0; i < count; i++)
-            if (!(found & (1u << i)) && officialLastText(piece, size, texts[i])) found |= 1u << i;
+            if (!(found & (1u << i)) && officialHasText(piece, size, texts[i])) found |= 1u << i;
         kept = size < OVERLAP ? size : OVERLAP;
         memmove(piece, piece + size - kept, kept);
     }
@@ -271,24 +338,39 @@ static __attribute__((unused)) int officialLogShowsStubPassed(const char *text, 
     return 0;
 }
 
-static __attribute__((unused)) const char *officialStripForChild(const char *config, const char *backup, const char *session, const char *done,
-                                                                 const char *doneText, const OfficialModList *enabled, const OfficialModList *drop) {
-    if (!writeAutoEnableFile(done, doneText)) return "done_write_failed";
-    return officialSessionStrip(config, backup, session, enabled, drop);
-}
-
 static __attribute__((unused)) int officialInsertLibraryValue(const char *current, const char *library, char *out, size_t size) {
-    if (!library[0] || strchr(library, ':')) return 0;
-    int written = current && current[0] ? snprintf(out, size, "%s:%s", current, library) : snprintf(out, size, "%s", library);
-    return written > 0 && (size_t)written < size;
+    static const char STUB[] = "coe5se.dylib";
+    int stubs = 0;
+    size_t used = 0;
+    if (!size || (library && (!library[0] || strchr(library, ':')))) return 0;
+    out[0] = '\0';
+    for (const char *entry = current ? current : ""; *entry;) {
+        size_t len = strcspn(entry, ":"), name = len;
+        while (name && entry[name - 1] != '/') name--;
+        if (len - name == sizeof STUB - 1 && !memcmp(entry + name, STUB, sizeof STUB - 1)) {
+            stubs++;
+        } else if (len) {
+            int more = snprintf(out + used, size - used, "%s%.*s", used ? ":" : "", (int)len, entry);
+            if (more < 0 || (size_t)more >= size - used) return 0;
+            used += (size_t)more;
+        }
+        entry += len + (entry[len] == ':');
+    }
+    if (!stubs) return 0;
+    if (!library) return 1;
+    int more = snprintf(out + used, size - used, "%s%s", used ? ":" : "", library);
+    return more > 0 && (size_t)more < size - used;
 }
 
 typedef struct {
     void *context;
     int (*hasModCheckTexts)(void *context);
+    int (*gameHasText)(void *context, const char *text);
     int (*startModCheck)(void *context);
     int (*startLobby)(void *context);
+    int (*holdDone)(void *context, const char *done);
     void (*waitForStub)(void *context);
+    void (*releaseDone)(void *context);
     int (*waitModCheck)(void *context);
     void (*waitLobby)(void *context);
     size_t (*readOutput)(void *context, char *out, size_t size);
@@ -302,15 +384,41 @@ typedef struct {
 } OfficialWatchPaths;
 
 static __attribute__((unused)) int officialConfigHasCoe5se(const char *path) {
+    static OfficialModList list;
+    return officialReadConfigList(path, &list) && officialListHas(&list, COE5SE_MOD);
+}
+
+static __attribute__((unused)) const char *officialCoe5seOnReason(const char *path) {
     static unsigned char data[CONFIG_MAX];
     static OfficialModList list;
     size_t len;
-    return !officialReadFile(path, data, sizeof data, &len) && officialConfigList(data, len, &list) && officialListHas(&list, COE5SE_MOD);
+    const char *reason = officialReadFile(path, data, sizeof data, &len);
+    if (reason) return strcmp(reason, "config_missing") ? reason : NULL;
+    return officialConfigList(data, len, &list) && officialListHas(&list, COE5SE_MOD) ? "coe5se_turned_on" : NULL;
 }
 
-static __attribute__((unused)) void officialWatchPutListBack(const OfficialWatchPaths *paths, const OfficialModList *enabled, const char *at) {
-    const char *reason = officialSessionRestore(paths->config, paths->session, paths->done, paths->doneText, enabled);
-    writeLog("official_mods_restored", "ok=%d at=%s mods=%d reason=%s", reason == NULL, at, enabled->count, reason ? reason : "-");
+static __attribute__((unused)) int officialForgetOldDone(const char *oldDone, const char *oldConfig) {
+    return !autoEnableFileExists(oldDone) || (officialConfigHasCoe5se(oldConfig) && !remove(oldDone));
+}
+
+static __attribute__((unused)) const char *officialStripForChild(const OfficialWatchOps *ops, const OfficialWatchPaths *paths, const char *backup,
+                                                                 const OfficialModList *enabled, const OfficialModList *drop) {
+    if (!ops->holdDone(ops->context, paths->done)) return "done_write_failed";
+    const char *reason = officialSessionStrip(paths->config, backup, paths->session, enabled, drop);
+    if (reason && backup) {
+        ops->releaseDone(ops->context);
+        if (strcmp(reason, "coe5se_off") && strcmp(reason, "session_waiting")) writeAutoEnableFile(paths->done, paths->doneText);
+    }
+    return reason;
+}
+
+static __attribute__((unused)) int officialWatchPutListBack(const OfficialWatchOps *ops, const OfficialWatchPaths *paths, const OfficialModList *enabled,
+                                                             const char *at) {
+    ops->releaseDone(ops->context);
+    const char *reason = officialSessionRestore(paths->config, paths->backup, paths->session, paths->done, paths->doneText, enabled);
+    if (reason) writeLogError("official_mods_restored", "ok=0 at=%s mods=%d reason=%s", at, enabled->count, reason);
+    else writeLog("official_mods_restored", "ok=1 at=%s mods=%d reason=-", at, enabled->count);
+    return !reason;
 }
 
 static __attribute__((unused)) int officialModCheckRun(const OfficialWatchOps *ops, const OfficialWatchPaths *paths) {
@@ -320,8 +428,9 @@ static __attribute__((unused)) int officialModCheckRun(const OfficialWatchOps *o
     static char box[OFFICIAL_BOX_MAX], words[OFFICIAL_BOX_MAX];
     static OfficialModCheckResult result;
     size_t configSize;
-    const char *why = officialReadFile(paths->config, data, sizeof data, &configSize);
+    const char *why = officialSessionWaits(paths->session) ? "session_waiting" : officialReadFile(paths->config, data, sizeof data, &configSize);
     if (!why && !officialConfigList(data, configSize, &enabled)) why = "config_unreadable";
+    if (!why && !officialListHas(&enabled, COE5SE_MOD)) why = "coe5se_off";
     drop.count = 0;
     officialListAdd(&drop, COE5SE_MOD);
     officialModCheckBegin(&modCheck, &enabled, &drop);
@@ -330,54 +439,54 @@ static __attribute__((unused)) int officialModCheckRun(const OfficialWatchOps *o
     const char *noLobby = getenv("COE5SE_OFFICIAL_NO_LOBBY");
     writeLog("official_mod_check_started", "enabled=%d no_lobby=%d reason=%s", enabled.count, noLobby && noLobby[0], why ? why : "-");
     const char *backup = paths->backup;
-    int changed = 0;
+    int changed = 0, listBack = 1;
     while (!why) {
-        why = officialStripForChild(paths->config, backup, paths->session, paths->done, paths->doneText, &enabled, &drop);
+        why = officialStripForChild(ops, paths, backup, &enabled, &drop);
         backup = NULL;
-        changed = 1;
         if (why) break;
+        changed = 1;
         if (!ops->startModCheck(ops->context)) {
             why = "start_failed";
             break;
         }
         ops->waitForStub(ops->context);
-        remove(paths->done);
+        ops->releaseDone(ops->context);
         int ended = ops->waitModCheck(ops->context);
         size_t len = ended ? ops->readOutput(ops->context, output, OFFICIAL_MOD_CHECK_OUTPUT_MAX) : 0;
         output[len] = '\0';
         officialModCheckRead(output, len, &result);
-        if (!ended || officialConfigHasCoe5se(paths->config)) {
+        const char *coe5seOn = ended ? officialCoe5seOnReason(paths->config) : NULL;
+        if (!ended || coe5seOn) {
             memset(&result, 0, sizeof result);
             result.kind = OFFICIAL_MOD_CHECK_NO_VERDICT;
-            result.reason = ended ? "coe5se_turned_on" : "time_limit";
+            result.reason = ended ? coe5seOn : "time_limit";
         }
         writeLog("official_mod_check_run", "run=%d result=%d mod=%s line=%d reason=%s message=%.120s", modCheck.runs + 1, result.kind, result.mod, result.line,
                  result.reason ? result.reason : "-", result.message);
         OfficialModCheckNext next = officialModCheckStep(&modCheck, &result);
-        if (next == OFFICIAL_NEXT_READY) break;
+        if (next == OFFICIAL_NEXT_READY && !officialTakeOffEventErrors(&modCheck, output, len, ops->gameHasText, ops->context)) break;
         if (next == OFFICIAL_NEXT_GIVE_UP) why = modCheck.reason;
     }
     free(output);
-    int go = !why;
-    if (why) {
-        writeLogWarning("official_mod_check_no_verdict", "reason=%s runs=%d", why, modCheck.runs);
-        officialNotReadText(why, words, sizeof words);
-    } else {
-        writeLog("official_mod_check_clean", "runs=%d off=%d", modCheck.runs, modCheck.failureCount);
-    }
-    if (changed) officialWatchPutListBack(paths, &enabled, "mod_check");
-    if (why) {
+    if (why) writeLogWarning("official_mod_check_no_verdict", "reason=%s runs=%d", why, modCheck.runs);
+    else writeLog("official_mod_check_clean", "runs=%d off=%d", modCheck.runs, modCheck.failureCount);
+    if (changed) listBack = officialWatchPutListBack(ops, paths, &enabled, "mod_check");
+    else if (why && !strcmp(why, "session_waiting")) listBack = 0;
+    if (why || !listBack) {
+        officialNotReadText(why ? why : "restore_failed", listBack, words, sizeof words);
         ops->tell(ops->context, words);
         return 0;
     }
     if (modCheck.failureCount) officialFailedModsText(&modCheck, box, sizeof box);
     else snprintf(box, sizeof box, "%s", OFFICIAL_BOX_CLEAN);
-    go = ops->ask(ops->context, box);
+    int go = ops->ask(ops->context, box);
     writeLog("official_mod_check_answer", "restart=%d", go);
     if (!go) return 0;
-    if (!officialWriteSession(paths->session, "pending", &enabled, &drop)) {
-        writeLogError("official_session_written", "ok=0 reason=session_write_failed");
-        officialNotReadText("session_write_failed", words, sizeof words);
+    int waits = officialSessionWaits(paths->session);
+    if (waits || !officialWriteSession(paths->session, "pending", &enabled, &drop)) {
+        why = waits ? "session_waiting" : "session_write_failed";
+        writeLogError("official_session_written", "ok=0 reason=%s", why);
+        officialNotReadText(why, !waits, words, sizeof words);
         ops->tell(ops->context, words);
         return 0;
     }
@@ -387,23 +496,24 @@ static __attribute__((unused)) int officialModCheckRun(const OfficialWatchOps *o
 static __attribute__((unused)) void officialLobbyRun(const OfficialWatchOps *ops, const OfficialWatchPaths *paths) {
     static OfficialModList enabled, drop;
     char state[32];
-    if (!officialReadSession(paths->session, state, sizeof state, &enabled, &drop) || strcmp(state, "pending")) {
-        writeLogError("official_watch", "ok=0 reason=no_pending_session");
+    const char *why = officialLoadSession(paths->session, state, sizeof state, &enabled, &drop);
+    if (why || strcmp(state, "pending")) {
+        writeLogError("official_watch", "ok=0 reason=%s", why ? why : "no_pending_session");
         ops->startNormalGame(ops->context);
         return;
     }
     writeLog("official_watch", "ok=1 enabled=%d off=%d", enabled.count, drop.count);
-    const char *why = officialStripForChild(paths->config, paths->backup, paths->session, paths->done, paths->doneText, &enabled, &drop);
+    why = officialStripForChild(ops, paths, paths->backup, &enabled, &drop);
     if (why || !ops->startLobby(ops->context)) {
         writeLogError("official_lobby_started", "ok=0 reason=%s", why ? why : "start_failed");
-        officialWatchPutListBack(paths, &enabled, "watcher");
+        if (!why) officialWatchPutListBack(ops, paths, &enabled, "watcher");
         ops->startNormalGame(ops->context);
         return;
     }
     writeLog("official_lobby_started", "ok=1 off=%d", drop.count);
     ops->waitForStub(ops->context);
-    remove(paths->done);
+    ops->releaseDone(ops->context);
     ops->waitLobby(ops->context);
     writeLog("official_lobby_ended", "at=watcher");
-    officialWatchPutListBack(paths, &enabled, "watcher");
+    officialWatchPutListBack(ops, paths, &enabled, "watcher");
 }

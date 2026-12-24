@@ -32,6 +32,7 @@ typedef struct {
     int ref, site;
     int priority;
     int noNextLogged;
+    int endedLogged;
     void *next, *entry;
 } LuaWrap;
 typedef struct { LuaScript *s; int refBefore, refAfter; } LuaObserver;
@@ -64,6 +65,7 @@ typedef struct LuaFrame {
     lua_Integer serial;
     int changesFrom, changesTo, argsChanged, changesAtEntry;
     int inNext;
+    int waitsRefused;
 } LuaFrame;
 static LuaFrame *luaFrames;
 static lua_Integer luaFrameSerial;
@@ -97,7 +99,7 @@ static const LuaSite luaSites[] = {
     {"MAIN_MENU_WAIT",                SITE_MAIN_MENU_WAIT,                K_CALL,    "i:ii"},
     {"MAIN_MENU_PLAY_GAME",           SITE_MAIN_MENU_PLAY_GAME,           K_CALL,    "i:i"},
     {"PLAY_GAME_NEW_WORLD",           SITE_PLAY_GAME_NEW_WORLD,           K_CALL,    "i:i"},
-    {"NEW_WORLD_MAP_SCREEN",          SITE_NEW_WORLD_MAP_SCREEN,          K_CALL,    "i:"},
+    {"MAP_SETTINGS_SCREEN",          SITE_MAP_SETTINGS_SCREEN,          K_CALL,    "i:"},
     {"NEW_WORLD_INIT_PARTICIPANTS",   SITE_NEW_WORLD_INIT_PARTICIPANTS,   K_CALL,    "v:i"},
     {"NEW_WORLD_CREATING_WORLD",      SITE_NEW_WORLD_CREATING_WORLD,      K_ID_TEXT, "v:is"},
     {"MAP_SETTINGS_WAIT",             SITE_MAP_SETTINGS_WAIT,             K_CALL,    "i:ii"},
@@ -118,13 +120,13 @@ static const LuaSite luaSites[] = {
     {"FILE_BROWSER_HOVERED",          SITE_FILE_BROWSER_HOVERED,          K_CALL,    "i:"},
     {"MOD_BANNER_DRAW",               SITE_MOD_BANNER_DRAW,               K_BANNER,  NULL},
     {"GAME_OVER_WAIT",                SITE_GAME_OVER_WAIT,                K_CALL,    "i:ii"},
-    {"ARMY_WAIT",                     SITE_ARMY_WAIT,                     K_CALL,    "i:ii"},
+    {"TRANSFER_TROOPS_WAIT",                     SITE_TRANSFER_TROOPS_WAIT,                     K_CALL,    "i:ii"},
     {"BATTLE_WAIT",                   SITE_BATTLE_WAIT,                   K_CALL,    "i:ii"},
     {"MAP_EDITOR_WAIT",               SITE_MAP_EDITOR_WAIT,               K_CALL,    "i:ii"},
     {"BATTLE_EDITOR_WAIT",            SITE_BATTLE_EDITOR_WAIT,            K_CALL,    "i:ii"},
     {"RECRUIT_WAIT",                  SITE_RECRUIT_WAIT,                  K_CALL,    "i:ii"},
     {"VIEW_ARMY_WAIT",                SITE_VIEW_ARMY_WAIT,                K_CALL,    "i:ii"},
-    {"UNIT_LIST_WAIT",                SITE_UNIT_LIST_WAIT,                K_CALL,    "i:ii"},
+    {"BATTLE_UNIT_LIST_WAIT",                SITE_BATTLE_UNIT_LIST_WAIT,                K_CALL,    "i:ii"},
     {"KEYBOARD_SHORTCUTS_WAIT",       SITE_KEYBOARD_SHORTCUTS_WAIT,       K_CALL,    "i:ii"},
     {"TOOLTIP_LINE_DRAW",             SITE_TOOLTIP_LINE_DRAW,             K_TOOLTIP_LINE, NULL},
     {"AI_EXPLORE",                    SITE_AI_EXPLORE,                    K_TARGET_SQUARE, "i:ii"},
@@ -135,13 +137,13 @@ static const LuaSite luaSites[] = {
     {"AI_RITUAL_CANDIDATE",           SITE_AI_RITUAL_CANDIDATE,           K_VETO,    "i:ii"},
     {"AI_RECRUIT",                    SITE_AI_RECRUIT,                    K_CALL,    "v:i"},
     {"AI_GATHER_TROOPS",              SITE_AI_GATHER_TROOPS,              K_CALL,    "v:i"},
-    {"AI_PICK_UP_LONER",              SITE_AI_PICK_UP_LONER,              K_CALL,    "i:ii"},
+    {"AI_PICK_UP_LONE_COMMANDER",              SITE_AI_PICK_UP_LONE_COMMANDER,              K_CALL,    "i:ii"},
     {"AI_SPLIT_ARMY",                 SITE_AI_SPLIT_ARMY,                 K_CALL,    "v:ii"},
     {"AI_MOVE_BATTLE_STRENGTH",                SITE_AI_MOVE_BATTLE_STRENGTH,                K_CALL,    "i:i"},
-    {"AI_DANGEROUS_STEP",             SITE_AI_DANGEROUS_STEP,             K_CALL,    "i:iii"},
+    {"AI_TERRAIN_HAZARD_STEP",             SITE_AI_TERRAIN_HAZARD_STEP,             K_CALL,    "i:iii"},
     {"AI_MAKE_GUARDS",                SITE_AI_MAKE_GUARDS,                K_CALL,    "v:iiii"},
     {"AI_RITUAL_TARGET",              SITE_AI_RITUAL_TARGET,              K_TARGET_SQUARE, "i:ii"},
-    {"DECORATE_SQUARE",               SITE_DECORATE_SQUARE,               K_CALL,    "v:ii"},
+    {"GEN_DECORATE_SQUARE",               SITE_GEN_DECORATE_SQUARE,               K_CALL,    "v:ii"},
     {"CEREMONY_PERFORM",              SITE_CEREMONY_PERFORM,              K_CALL,    "v:iii"},
     {"CEREMONY_COSTS",                SITE_CEREMONY_COSTS,                K_CALL,    "v:i"},
     {"SEAL_BREAK",                    SITE_SEAL_BREAK,                    K_SEAL_BREAK, "v:iii"},
@@ -155,7 +157,7 @@ static const LuaSite luaSites[] = {
     {"UNIT_ARMOR",                    SITE_UNIT_ARMOR,                    K_CALL,    "i:i"},
     {"UNIT_RETURNS",                  SITE_UNIT_RETURNS,                  K_CALL,    "i:i"},
     {"AI_COUNT_CITADELS",             SITE_AI_COUNT_CITADELS,             K_CALL,    "i:i"},
-    {"MOVE_INDEPENDENT_ARMY",         SITE_MOVE_INDEPENDENT_ARMY,         K_CALL,    "v:iii"},
+    {"MOVE_INDEPENDENT_OR_STUPID_ARMY",         SITE_MOVE_INDEPENDENT_OR_STUPID_ARMY,         K_CALL,    "v:iii"},
     {"SQUARE_CITADEL",                SITE_SQUARE_CITADEL,                K_TEST,    "i:iii"},
     {"SQUARE_FORT_PARTS",             SITE_SQUARE_FORT_PARTS,             K_CALL,    "i:ii"},
     {"SQUARE_WATERLIKE",              SITE_SQUARE_WATERLIKE,              K_TEST,    "i:ii"},
@@ -181,31 +183,31 @@ static const LuaSite luaSites[] = {
     {"DO_ALL_FIGHTS",                 SITE_DO_ALL_FIGHTS,                 K_OBSERVE, "v:"},
     {"MOVE_ALL_INDEPENDENTS",         SITE_MOVE_ALL_INDEPENDENTS,         K_OBSERVE, "v:i"},
     {"CONQUER_SQUARE",                SITE_CONQUER_SQUARE,                K_OBSERVE, "x:iii"},
-    {"FIGHT_THE_FIGHT",               SITE_FIGHT_THE_FIGHT,               K_OBSERVE, "i:ii"},
+    {"BATTLE_RESOLVE",               SITE_BATTLE_RESOLVE,               K_OBSERVE, "i:ii"},
     {"BATTLE_ROUND",                  SITE_BATTLE_ROUND,                  K_OBSERVE, "x:"},
     {"DAMAGE_UNIT",                   SITE_DAMAGE_UNIT,                   K_OBSERVE, "x:ii"},
     {"BATTLE_ATTACK",                      SITE_BATTLE_ATTACK,                      K_CALL,    "x:iii"},
     {"BATTLE_SPELL_PICK",             SITE_BATTLE_SPELL_PICK,             K_CALL,    "i:ii"},
     {"WEAPON_HIT",                    SITE_WEAPON_HIT,                    K_CALL,    "i:iiiiii"},
     {"BATTLE_TARGET_CHECK",           SITE_BATTLE_TARGET_CHECK,           K_CALL,    "i:iiiii"},
-    {"BATTLE_TARGET_SQUARE",          SITE_BATTLE_TARGET_SQUARE,          K_BATTLE_SQUARE, "i:iiiii"},
+    {"BATTLE_TARGET_CELL",          SITE_BATTLE_TARGET_CELL,          K_BATTLE_SQUARE, "i:iiiii"},
     {"EXECUTE_RITUAL",                SITE_EXECUTE_RITUAL,                K_OBSERVE, "i:iiiiii"},
     {"NEW_UNIT",                      SITE_NEW_UNIT,                      K_OBSERVE, "i:iiiii"},
     {"REMOVE_UNIT",                   SITE_REMOVE_UNIT,                   K_OBSERVE, "x:i"},
-    {"TURN_UNIT_UPKEEP",              SITE_TURN_UNIT_UPKEEP,              K_OBSERVE, "x:i"},
+    {"PLAYER_TURN_UNIT_UPKEEP",              SITE_PLAYER_TURN_UNIT_UPKEEP,              K_OBSERVE, "x:i"},
     {"SQUARE_UPKEEP",                 SITE_SQUARE_UPKEEP,                 K_OBSERVE, "x:iiii"},
     {"RECRUIT_BUY",                   SITE_RECRUIT_BUY,                   K_OBSERVE, "i:iiii"},
     {"PROMOTE_UNIT",                  SITE_PROMOTE_UNIT,                  K_OBSERVE, "x:iiii"},
     {"MASTERY_TRANSFORM",             SITE_MASTERY_TRANSFORM,             K_OBSERVE, "x:i"},
-    {"BATTLE_SETUP",                  SITE_BATTLE_SETUP,                  K_OBSERVE, "x:iii"},
-    {"BATTLE_SETUP_SIDE",             SITE_BATTLE_SETUP_SIDE,             K_OBSERVE, "x:iiiii"},
-    {"BATTLE_SETUP_AMBUSH",           SITE_BATTLE_SETUP_AMBUSH,           K_OBSERVE, "x:iiiii"},
+    {"BATTLE_BUILD_FIELD",                  SITE_BATTLE_BUILD_FIELD,                  K_OBSERVE, "x:iii"},
+    {"BATTLE_DEPLOY_SIDE",             SITE_BATTLE_DEPLOY_SIDE,             K_OBSERVE, "x:iiiii"},
+    {"BATTLE_DEPLOY_AMBUSH_SIDE",           SITE_BATTLE_DEPLOY_AMBUSH_SIDE,           K_OBSERVE, "x:iiiii"},
     {"BATTLE_ADVANCE_UNIT",           SITE_BATTLE_ADVANCE_UNIT,           K_CALL,    "x:ii"},
-    {"BATTLE_TURN_EFFECTS",           SITE_BATTLE_TURN_EFFECTS,           K_OBSERVE, "x:ii"},
+    {"BATTLE_TURN_EFFECTS",           SITE_BATTLE_TURN_EFFECTS,           K_OBSERVE, "i:ii"},
     {"BATTLE_TRANSFORM",              SITE_BATTLE_TRANSFORM,              K_OBSERVE, "x:iii"},
-    {"FOUND_ITEM",                    SITE_FOUND_ITEM,                    K_OBSERVE, "x:iii"},
+    {"GIVE_ITEM_TO_RANDOM_COMMANDER",                    SITE_GIVE_ITEM_TO_RANDOM_COMMANDER,                    K_OBSERVE, "x:iii"},
     {"REMOVE_DEAD_PLAYERS",           SITE_REMOVE_DEAD_PLAYERS,           K_OBSERVE, "v:"},
-    {"CREATE_CITADEL",                SITE_CREATE_CITADEL,                K_OBSERVE, "x:iii"},
+    {"GEN_PLACE_EXTRA_START_TERRAIN",                SITE_GEN_PLACE_EXTRA_START_TERRAIN,                K_OBSERVE, "x:iiiii"},
     {"INQUISITION_SPAWN",             SITE_INQUISITION_SPAWN,             K_OBSERVE, "x:i"},
     {"ANIMAL_SUMMONING",              SITE_ANIMAL_SUMMONING,              K_OBSERVE, "x:ii"},
     {"ORDER_SLAVE_HUNT",              SITE_ORDER_SLAVE_HUNT,              K_OBSERVE, "x:i"},
@@ -236,7 +238,7 @@ static const LuaSite luaSites[] = {
     {"LONER_STEP",                    SITE_LONER_STEP,                    K_OBSERVE, "v:i"},
     {"BATTLE_REMOVE_TEMP_UNITS",               SITE_BATTLE_REMOVE_TEMP_UNITS,               K_OBSERVE, "v:"},
     {"MOVE_WANDERING_MONSTERS",       SITE_MOVE_WANDERING_MONSTERS,       K_OBSERVE, "x:"},
-    {"MOVE_PLAYER_STUPIDS",           SITE_MOVE_PLAYER_STUPIDS,           K_OBSERVE, "x:"},
+    {"MOVE_STUPID_UNITS",           SITE_MOVE_STUPID_UNITS,           K_OBSERVE, "x:"},
     {"OVERRUN_CHECK",                 SITE_OVERRUN_CHECK,                 K_OBSERVE, "i:iii"},
     {"KILL_UNIT",                     SITE_KILL_UNIT,                     K_OBSERVE, "v:i"},
     {"SUBTRACT_UNIT_HP",              SITE_SUBTRACT_UNIT_HP,              K_OBSERVE, "v:ii"},
@@ -247,10 +249,10 @@ static const LuaSite luaSites[] = {
     {"UNIT_REMOVE_ITEM",              SITE_UNIT_REMOVE_ITEM,              K_OBSERVE, "i:ii"},
     {"MEMORIZE_SPELL",                SITE_MEMORIZE_SPELL,                K_OBSERVE, "x:ii"},
     {"LEARN_RANDOM_SPELL",            SITE_LEARN_RANDOM_SPELL,            K_OBSERVE, "i:iii"},
-    {"GET_START_RITUALS",             SITE_GET_START_RITUALS,             K_OBSERVE, "x:i"},
+    {"LEARN_START_RITUALS",             SITE_LEARN_START_RITUALS,             K_OBSERVE, "x:i"},
     {"COMMANDER_LEARN_RITUAL",        SITE_COMMANDER_LEARN_RITUAL,        K_OBSERVE, "x:ii"},
     {"PLAYER_RANDOM_BLESSING",              SITE_PLAYER_RANDOM_BLESSING,              K_OBSERVE, "x:iii"},
-    {"ADD_PLAYER_BLESSING",           SITE_ADD_PLAYER_BLESSING,           K_OBSERVE, "x:iiii"},
+    {"ADD_PLAYER_BLESSING",           SITE_ADD_PLAYER_BLESSING,           K_OBSERVE, "i:iiii"},
     {"REMOVE_ENCHANT",                SITE_REMOVE_ENCHANT,                K_OBSERVE, "i:iiii"},
     {"RITUAL_PAY_COSTS",              SITE_RITUAL_PAY_COSTS,              K_OBSERVE, "x:iiiii"},
     {"RITUAL_FAR_SUMMON_UNITS",       SITE_RITUAL_FAR_SUMMON_UNITS,       K_OBSERVE, "i:isiiii"},
@@ -263,20 +265,20 @@ static const LuaSite luaSites[] = {
     {"TERRAIN_PRESENT_RESCAN",        SITE_TERRAIN_PRESENT_RESCAN,        K_OBSERVE, "v:"},
     {"SHOP_OFFER_MESSAGE",            SITE_SHOP_OFFER_MESSAGE,            K_OBSERVE, "x:i"},
     {"WORLD_FIRE_UPDATE",             SITE_WORLD_FIRE_UPDATE,             K_OBSERVE, "v:"},
-    {"EVENT_VAR_CHANGED",             SITE_EVENT_VAR_CHANGED,             K_OBSERVE, "x:i"},
+    {"RITUAL_WRITE_EVENT_VAR",             SITE_RITUAL_WRITE_EVENT_VAR,             K_OBSERVE, "x:i"},
     {"CONSCRIPTION",                  SITE_CONSCRIPTION,                  K_OBSERVE, "v:i"},
     {"GAME_STATISTICS",               SITE_GAME_STATISTICS,               K_OBSERVE, "v:"},
     {"ALTER_TERRAIN",                 SITE_ALTER_TERRAIN,                 K_OBSERVE, "i:iiiiii"},
     {"RUIN_SQUARE",                   SITE_RUIN_SQUARE,                   K_OBSERVE, "v:iii"},
     {"DESTROY_GATEWAY",               SITE_DESTROY_GATEWAY,               K_OBSERVE, "i:iiii"},
     {"DIG_TUNNEL_SQUARE",             SITE_DIG_TUNNEL_SQUARE,             K_OBSERVE, SITE_SIGNATURE("i:iii", "x:iii")},
-    {"MONTH_SQUARE_RESET",            SITE_MONTH_SQUARE_RESET,            K_OBSERVE, "v:"},
+    {"MONTH_CLEAR_SQUARE_RECRUITED_FLAGS",            SITE_MONTH_CLEAR_SQUARE_RECRUITED_FLAGS,            K_OBSERVE, "v:"},
     {"ROLL_CLASS",                    SITE_ROLL_CLASS,                    K_OBSERVE, "x:ii"},
     {"RESET_INCOME_CACHES",           SITE_RESET_INCOME_CACHES,           K_OBSERVE, "v:"},
-    {"TEAM_START_LOCATIONS",          SITE_TEAM_START_LOCATIONS,          K_OBSERVE, "v:"},
-    {"TRIM_TEAM_LOCATIONS",           SITE_TRIM_TEAM_LOCATIONS,           K_OBSERVE, "x:"},
-    {"SWAP_TEAM_LOCATIONS",           SITE_SWAP_TEAM_LOCATIONS,           K_OBSERVE, "x:"},
-    {"CREATE_CITADELS_STEP",          SITE_CREATE_CITADELS_STEP,          K_OBSERVE, "x:"},
+    {"GEN_PICK_TEAM_STARTS",          SITE_GEN_PICK_TEAM_STARTS,          K_OBSERVE, "v:"},
+    {"GEN_SPREAD_TEAM_STARTS",           SITE_GEN_SPREAD_TEAM_STARTS,           K_OBSERVE, "x:"},
+    {"GEN_SWAP_TEAM_STARTS",           SITE_GEN_SWAP_TEAM_STARTS,           K_OBSERVE, "x:"},
+    {"GEN_PICK_RANDOM_START",          SITE_GEN_PICK_RANDOM_START,          K_OBSERVE, "x:ii"},
     {"FIX_PORTALS",                   SITE_FIX_PORTALS,                   K_OBSERVE, SITE_SIGNATURE("i:", "x:")},
     {"VOID_FLUCTUATIONS",             SITE_VOID_FLUCTUATIONS,             K_OBSERVE, "v:"},
     {"PLANESHIFT_COMMANDER",          SITE_PLANESHIFT_COMMANDER,          K_OBSERVE, "x:ii"},
@@ -285,9 +287,9 @@ static const LuaSite luaSites[] = {
     {"ELEMENTAL_ANOMALY_SPAWN",                 SITE_ELEMENTAL_ANOMALY_SPAWN,                 K_OBSERVE, "v:"},
     {"UNIT_SWALLOW",                  SITE_UNIT_SWALLOW,                  K_OBSERVE, "v:ii"},
     {"UNIT_UNSWALLOW",                SITE_UNIT_UNSWALLOW,                K_OBSERVE, "x:i"},
-    {"LIFEFORCE_DRAIN_UNIT",          SITE_LIFEFORCE_DRAIN_UNIT,          K_OBSERVE, "i:iii"},
-    {"UNIT_CATCH_FIRE",               SITE_UNIT_CATCH_FIRE,               K_OBSERVE, "i:ii"},
-    {"UNIT_CRUSH",                    SITE_UNIT_CRUSH,                    K_OBSERVE, "x:i"},
+    {"BATTLE_DRAIN_UNIT_LIFEFORCE",          SITE_BATTLE_DRAIN_UNIT_LIFEFORCE,          K_OBSERVE, "i:iii"},
+    {"BATTLE_CELL_CATCH_FIRE",               SITE_BATTLE_CELL_CATCH_FIRE,               K_OBSERVE, "i:ii"},
+    {"BATTLE_CRUSH",                    SITE_BATTLE_CRUSH,                    K_OBSERVE, "i:i"},
     {"REMOVE_BAD_FOLLOWERS",          SITE_REMOVE_BAD_FOLLOWERS,          K_OBSERVE, "v:"},
     {"OVERPOP_CULL",                  SITE_OVERPOP_CULL,                  K_OBSERVE, SITE_SIGNATURE("i:", "x:")},
     {"MIRROR_CLOAKING",                  SITE_MIRROR_CLOAKING,                  K_OBSERVE, "v:i"},
@@ -296,39 +298,39 @@ static const LuaSite luaSites[] = {
     {"POP_HORRORS",                   SITE_POP_HORRORS,                   K_OBSERVE, "v:i"},
     {"BATTLE_REMOVE_TERRAIN_UNITS",            SITE_BATTLE_REMOVE_TERRAIN_UNITS,            K_OBSERVE, "v:"},
     {"BATTLE_REMOVE_SUNKEN_SHIPS",             SITE_BATTLE_REMOVE_SUNKEN_SHIPS,             K_OBSERVE, "v:ii"},
-    {"CREATE_BOATS",                  SITE_CREATE_BOATS,                  K_OBSERVE, "x:"},
+    {"BATTLE_CREATE_BOATS",                  SITE_BATTLE_CREATE_BOATS,                  K_OBSERVE, "x:"},
     {"BATTLE_TRAPS",                  SITE_BATTLE_TRAPS,                  K_OBSERVE, "x:"},
     {"BATTLE_ENCHANT_TRAPS",          SITE_BATTLE_ENCHANT_TRAPS,          K_OBSERVE, "x:"},
-    {"BATTLE_SUMMON_STRING",          SITE_BATTLE_SUMMON_STRING,          K_OBSERVE, "i:"},
-    {"PAY_SPELL_LIFEFORCE",           SITE_PAY_SPELL_LIFEFORCE,           K_OBSERVE, "i:"},
+    {"BATTLE_SUMMON_FROM_ITEM",          SITE_BATTLE_SUMMON_FROM_ITEM,          K_OBSERVE, "i:"},
+    {"BATTLE_PAY_SPELL_LIFEFORCE",           SITE_BATTLE_PAY_SPELL_LIFEFORCE,           K_OBSERVE, "i:"},
     {"WORLD_NEWS",                    SITE_WORLD_NEWS,                    K_OBSERVE, "v:s"},
     {"SEASON_NEWS",                   SITE_SEASON_NEWS,                   K_OBSERVE, "v:i"},
-    {"CHECK_GAME_WON",                SITE_CHECK_GAME_WON,                K_OBSERVE, "v:"},
+    {"GAME_RESULT_NEWS_AFTER_ELIMINATION",                SITE_GAME_RESULT_NEWS_AFTER_ELIMINATION,                K_OBSERVE, "v:"},
     {"SPY_CAUGHT",                    SITE_SPY_CAUGHT,                    K_OBSERVE, "x:"},
     {"TOGGLE_AUTO_RECRUIT",           SITE_TOGGLE_AUTO_RECRUIT,           K_OBSERVE, "i:iiii"},
     {"UNITS_TURN_TO_HADES",                SITE_UNITS_TURN_TO_HADES,                K_OBSERVE, "i:iisi"},
     {"VOID_SPREAD",            SITE_VOID_SPREAD,            K_OBSERVE, "x:ii"},
     {"RESPAWN_VOID",                  SITE_RESPAWN_VOID,                  K_OBSERVE, "v:"},
     {"BATTLE_SIEGE_UNIT",             SITE_BATTLE_SIEGE_UNIT,             K_OBSERVE, "x:i"},
-    {"GATHER_SHIPS",                  SITE_GATHER_SHIPS,                  K_OBSERVE, "v:"},
-    {"ADVANCE_SHIPS",                 SITE_ADVANCE_SHIPS,                 K_OBSERVE, "v:"},
+    {"BATTLE_SHIPS_CLOSE_FOR_BOARDING",                  SITE_BATTLE_SHIPS_CLOSE_FOR_BOARDING,                  K_OBSERVE, "v:"},
+    {"BATTLE_ADVANCE_SHIPS",                 SITE_BATTLE_ADVANCE_SHIPS,                 K_OBSERVE, "v:"},
     {"MOVE_ENCHANTS",                 SITE_MOVE_ENCHANTS,                 K_OBSERVE, SITE_SIGNATURE("i:iiii", "x:iiii")},
     {"MOVE_GEMS",                     SITE_MOVE_GEMS,                     K_OBSERVE, "v:iiii"},
     {"TAINTED_RITUAL_EFFECT",         SITE_TAINTED_RITUAL_EFFECT,         K_OBSERVE, "v:ii"},
-    {"LOCATION_SWAP",                 SITE_LOCATION_SWAP,                 K_OBSERVE, SITE_SIGNATURE("i:iiii", "x:iiii")},
+    {"SWAP_SQUARE_UNITS",                 SITE_SWAP_SQUARE_UNITS,                 K_OBSERVE, SITE_SIGNATURE("i:iiii", "x:iiii")},
     {"BHUTA_POSSESSION",                SITE_BHUTA_POSSESSION,                K_OBSERVE, SITE_SIGNATURE("i:ii", "x:ii")},
     {"RITUAL_ASK_DIRECTION",         SITE_RITUAL_ASK_DIRECTION,         K_OBSERVE, "i:"},
     {"GET_TITHES",                    SITE_GET_TITHES,                    K_OBSERVE, "v:"},
     {"ELIMINATE_PLAYER",              SITE_ELIMINATE_PLAYER,              K_OBSERVE, "v:i"},
-    {"FIND_START_SQUARE",             SITE_FIND_START_SQUARE,             K_OBSERVE, "x:i"},
+    {"GEN_PICK_WEST_EAST_START",             SITE_GEN_PICK_WEST_EAST_START,             K_OBSERVE, "x:ii"},
     {"TROLL_FOREST_SPAWN",            SITE_TROLL_FOREST_SPAWN,            K_OBSERVE, "v:ii"},
     {"AI_MAKE_DEFENDERS",             SITE_AI_MAKE_DEFENDERS,             K_OBSERVE, "v:i"},
     {"AI_REDISTRIBUTE_ITEMS",         SITE_AI_REDISTRIBUTE_ITEMS,         K_OBSERVE, "v:iii"},
     {"AI_SHIPS",                      SITE_AI_SHIPS,                      K_OBSERVE, "i:i"},
     {"AI_SHIP_DROP_CREW",             SITE_AI_SHIP_DROP_CREW,             K_OBSERVE, "i:i"},
-    {"AI_SHIP_TAKE_BOAT",             SITE_AI_SHIP_TAKE_BOAT,             K_OBSERVE, "i:i"},
+    {"AI_TAKE_SHIP",             SITE_AI_TAKE_SHIP,             K_OBSERVE, "i:i"},
     {"AI_SHIP_TAKE_CREW",             SITE_AI_SHIP_TAKE_CREW,             K_OBSERVE, "i:i"},
-    {"CHECK_FOLLOWER_LINKS",          SITE_CHECK_FOLLOWER_LINKS,          K_OBSERVE, "v:i"},
+    {"RELEASE_INVALID_FOLLOWERS",          SITE_RELEASE_INVALID_FOLLOWERS,          K_OBSERVE, "v:i"},
     {"STEP_BURN_FOREST",              SITE_STEP_BURN_FOREST,              K_OBSERVE, "x:iii"},
     {"ORDER_BURN_FOREST",             SITE_ORDER_BURN_FOREST,             K_OBSERVE, "x:ii"},
     {"ORDER_CHOP_FOREST",             SITE_ORDER_CHOP_FOREST,             K_OBSERVE, "x:ii"},
@@ -336,15 +338,15 @@ static const LuaSite luaSites[] = {
     {"SPEND_ALL_AP_AT",               SITE_SPEND_ALL_AP_AT,               K_OBSERVE, "v:iii"},
     {"SWAP_SQUARES",                  SITE_SWAP_SQUARES,                  K_OBSERVE, SITE_SIGNATURE("i:iiii", "x:iiii")},
     {"TELEPORT_UNIT",                 SITE_TELEPORT_UNIT,                 K_OBSERVE, "v:iii"},
-    {"UNIT_CLEAR_BENEFITS",           SITE_UNIT_CLEAR_BENEFITS,           K_OBSERVE, "x:i"},
+    {"UNIT_CLEAR_COMBAT_EFFECTS",           SITE_UNIT_CLEAR_COMBAT_EFFECTS,           K_OBSERVE, "x:i"},
     {"GAME_MENU",                     SITE_GAME_MENU,                     K_OBSERVE, "v:"},
     {"ARMY_COMMANDS_MENU",            SITE_ARMY_COMMANDS_MENU,            K_OBSERVE, "v:i"},
     {"CEREMONY_SCREEN",               SITE_CEREMONY_SCREEN,               K_OBSERVE, "v:i"},
     {"INCOME_DETAIL_SCREEN",          SITE_INCOME_DETAIL_SCREEN,          K_OBSERVE, "v:ii"},
     {"BATTLE_CREATE_TREES",           SITE_BATTLE_CREATE_TREES,           K_OBSERVE, "v:ii"},
     {"BATTLE_DEPLOY",                 SITE_BATTLE_DEPLOY,                 K_OBSERVE, "v:iii"},
-    {"BATTLE_FIGHT_MOVE",             SITE_BATTLE_FIGHT_MOVE,             K_OBSERVE, "x:iiiii"},
-    {"BATTLE_FLY_MOVE",               SITE_BATTLE_FLY_MOVE,               K_OBSERVE, "x:i"},
+    {"BATTLE_FIGHT_MOVE",             SITE_BATTLE_FIGHT_MOVE,             K_OBSERVE, "i:iiiii"},
+    {"BATTLE_FLY_MOVE",               SITE_BATTLE_FLY_MOVE,               K_OBSERVE, "i:i"},
     {"BATTLE_FLEE",                   SITE_BATTLE_FLEE,                   K_OBSERVE, "x:i"},
     {"BATTLE_FEAR_CHECK",             SITE_BATTLE_FEAR_CHECK,             K_OBSERVE, "x:"},
     {"BATTLE_CLOUD_STEP",             SITE_BATTLE_CLOUD_STEP,             K_OBSERVE, "x:i"},
@@ -352,8 +354,8 @@ static const LuaSite luaSites[] = {
     {"BATTLE_ENSNARE_RELEASE",        SITE_BATTLE_ENSNARE_RELEASE,        K_OBSERVE, "x:i"},
     {"BATTLE_WALL_ENCHANTS",          SITE_BATTLE_WALL_ENCHANTS,          K_OBSERVE, "x:"},
     {"BATTLE_WALL_EFFECTS",           SITE_BATTLE_WALL_EFFECTS,           K_OBSERVE, "x:"},
-    {"BATTLE_START_SETUP",            SITE_BATTLE_START_SETUP,            K_OBSERVE, "x:"},
-    {"BATTLE_TUNNEL_MOVE",            SITE_BATTLE_TUNNEL_MOVE,            K_OBSERVE, "x:i"},
+    {"BATTLE_START_EFFECTS",            SITE_BATTLE_START_EFFECTS,            K_OBSERVE, "x:"},
+    {"BATTLE_TUNNEL_MOVE",            SITE_BATTLE_TUNNEL_MOVE,            K_OBSERVE, "i:i"},
     {"BATTLE_BANISH",                 SITE_BATTLE_BANISH,                 K_OBSERVE, "x:i"},
     {"BATTLE_DEPLOY_UNIT",            SITE_BATTLE_DEPLOY_UNIT,            K_OBSERVE, "x:iii"},
     {"BATTLE_AFTER_FIGHT_UPKEEP",     SITE_BATTLE_AFTER_FIGHT_UPKEEP,     K_OBSERVE, "x:ii"},
@@ -362,24 +364,24 @@ static const LuaSite luaSites[] = {
     {"BATTLE_SUMMON_WEAPON",          SITE_BATTLE_SUMMON_WEAPON,          K_OBSERVE, "x:"},
     {"BATTLE_GATE_SWAP",              SITE_BATTLE_GATE_SWAP,              K_OBSERVE, "x:"},
     {"BATTLE_SPREAD_COLLAPSE",        SITE_BATTLE_SPREAD_COLLAPSE,        K_OBSERVE, "x:"},
-    {"UNIT_CURE_AFFLICTION",          SITE_UNIT_CURE_AFFLICTION,          K_OBSERVE, "x:i"},
+    {"UNIT_CURE_AFFLICTION",          SITE_UNIT_CURE_AFFLICTION,          K_OBSERVE, "i:i"},
     {"UNIT_HP_SHAPE_CHANGE",          SITE_UNIT_HP_SHAPE_CHANGE,          K_OBSERVE, "x:i"},
-    {"BERSERK_END",                   SITE_BERSERK_END,                   K_OBSERVE, "x:i"},
+    {"SET_UNIT_BERSERK",                   SITE_SET_UNIT_BERSERK,                   K_OBSERVE, "x:ii"},
     {"UNIT_RANDOM_AFFLICTION",        SITE_UNIT_RANDOM_AFFLICTION,        K_OBSERVE, "v:i"},
     {"REVEAL_TERRAIN_ON_PLANE",       SITE_REVEAL_TERRAIN_ON_PLANE,       K_OBSERVE, "i:iii"},
     {"NEAR_TERRAIN_SQUARE",           SITE_NEAR_TERRAIN_SQUARE,           K_OBSERVE, "x:iiii"},
     {"PLAY_SAMPLE",                   SITE_PLAY_SAMPLE,                   K_OBSERVE, "x:ii"},
-    {"GROVE_REVERSION",               SITE_GROVE_REVERSION,               K_OBSERVE, "v:ii"},
-    {"PUT_RARE_SQUARE",               SITE_PUT_RARE_SQUARE,               K_OBSERVE, "v:ii"},
+    {"SQUARE_SPAWNS_AND_GROVE_REVERSION",               SITE_SQUARE_SPAWNS_AND_GROVE_REVERSION,               K_OBSERVE, "v:ii"},
+    {"GEN_RARE_SQUARE",               SITE_GEN_RARE_SQUARE,               K_OBSERVE, "v:ii"},
     {"RANDOM_ITEM_PICK",              SITE_RANDOM_ITEM_PICK,              K_OBSERVE, "i:iiiii"},
-    {"CREATE_RANDOM_MAP",             SITE_CREATE_RANDOM_MAP,             K_OBSERVE, "x:"},
-    {"WORLD_PART_TERRAIN",            SITE_WORLD_PART_TERRAIN,            K_OBSERVE, "v:"},
+    {"GEN_RANDOM_MAP",             SITE_GEN_RANDOM_MAP,             K_OBSERVE, "x:"},
+    {"GEN_NORTH_SOUTH_TERRAIN",            SITE_GEN_NORTH_SOUTH_TERRAIN,            K_OBSERVE, "v:"},
     {"GEN_REMOVE_SMALL_ISLANDS",   SITE_GEN_REMOVE_SMALL_ISLANDS,   K_OBSERVE, "v:"},
     {"GEN_RIVER_CROSSINGS",        SITE_GEN_RIVER_CROSSINGS,        K_OBSERVE, SITE_SIGNATURE("i:", "x:")},
     {"GEN_ANCIENT_FOREST",         SITE_GEN_ANCIENT_FOREST,         K_OBSERVE, SITE_SIGNATURE("i:", "x:")},
     {"GEN_CLEAR_AREA",             SITE_GEN_CLEAR_AREA,             K_OBSERVE, "v:ii"},
     {"GEN_ADJUST_TEMPERATURE",     SITE_GEN_ADJUST_TEMPERATURE,     K_OBSERVE, "v:"},
-    {"MARK_RIVER",                    SITE_MARK_RIVER,                    K_OBSERVE, "i:iiiiii"},
+    {"GEN_MARK_RIVER",                    SITE_GEN_MARK_RIVER,                    K_OBSERVE, "i:iiiiii"},
     {"GEN_DIAGONAL_FIX",              SITE_GEN_DIAGONAL_FIX,              K_OBSERVE, SITE_SIGNATURE("i:i", "x:i")},
     {"GEN_UPDATE_MOIST_WALLS",        SITE_GEN_UPDATE_MOIST_WALLS,        K_OBSERVE, "v:i"},
     {"GEN_TERRAIN_BLOB",              SITE_GEN_TERRAIN_BLOB,              K_OBSERVE, "i:iiiiii"},
@@ -397,7 +399,7 @@ static const LuaSite luaSites[] = {
     {"VOID_INSANITY",                 SITE_VOID_INSANITY,                 K_OBSERVE, "x:iii"},
     {"WANDERER_PICK_TARGET",          SITE_WANDERER_PICK_TARGET,          K_OBSERVE, "x:ii"},
     {"WANDERER_PICK_UP",              SITE_WANDERER_PICK_UP,              K_OBSERVE, "i:i"},
-    {"SET_HOLDIT",                    SITE_SET_HOLDIT,                    K_OBSERVE, SITE_SIGNATURE("i:iii", "x:iii")},
+    {"SET_UNITS_TO_HOLD",                    SITE_SET_UNITS_TO_HOLD,                    K_OBSERVE, SITE_SIGNATURE("i:iii", "x:iii")},
     {"LIBRARY_SCREEN",                SITE_LIBRARY_SCREEN,                K_OBSERVE, "x:i"},
     {"CHOP_BURN_SCREEN",              SITE_CHOP_BURN_SCREEN,              K_OBSERVE, "x:"},
     {"SLAVE_HUNT_SCREEN",             SITE_SLAVE_HUNT_SCREEN,             K_OBSERVE, "x:"},
@@ -419,7 +421,7 @@ static const LuaSite luaSites[] = {
     {"SQUARE_SET_OWNER",              SITE_SQUARE_SET_OWNER,              K_OBSERVE, "v:iii"},
     {"TEAMLESS_OWN_TEAM",             SITE_TEAMLESS_OWN_TEAM,             K_OBSERVE, "v:"},
     {"ADD_BENEFIT",                   SITE_ADD_BENEFIT,                   K_OBSERVE, "v:i"},
-    {"SOCIETY_PRESETS",               SITE_SOCIETY_PRESETS,               K_OBSERVE, "v:i"},
+    {"GEN_APPLY_SOCIETY_SETTINGS",               SITE_GEN_APPLY_SOCIETY_SETTINGS,               K_OBSERVE, "v:i"},
     {"MOVE_STEP_AFTER",               SITE_MOVE_STEP_AFTER,               K_OBSERVE, "x:"},
     {"NUMBER_BOX",                    SITE_NUMBER_BOX,                    K_OBSERVE, "i:ss"},
     {"ENCHANTS_DESTROYED_AT",         SITE_ENCHANTS_DESTROYED_AT,         K_OBSERVE, "v:iii"},
@@ -468,7 +470,7 @@ static const LuaSite luaSites[] = {
     {"BANISH_DESTINATION",            SITE_BANISH_DESTINATION,            K_DESTINATION, "i:iii"},
     {"IMMORTAL_REFORM",               SITE_IMMORTAL_REFORM,               K_REFORM,  "v:iii"},
     {"UNIT_HEAL_RATE",                SITE_UNIT_HEAL_RATE,                K_CALL,    "i:i"},
-    {"ATTACK_INIT",                   SITE_ATTACK_INIT,                   K_CALL,    "i:iiii"},
+    {"BATTLE_ATTACK_INITIATIVE",                   SITE_BATTLE_ATTACK_INITIATIVE,                   K_CALL,    "i:iiii"},
     {"RITUAL_COST_PERCENT",           SITE_RITUAL_COST_PERCENT,           K_OBSERVE, "i:ii"},
     {"SQUARE_MOVE_COST",              SITE_SQUARE_MOVE_COST,              K_CALL,    "i:iiii"},
 };
@@ -480,7 +482,7 @@ static int luaSiteGuardsReentry(CallSite site) {
     case SITE_UNIT_BATTLE_STRENGTH: case SITE_SQUARE_BATTLE_STRENGTH: case SITE_COMMANDER_BATTLE_STRENGTH: case SITE_PLAYER_ABILITY:
     case SITE_UNIT_STATE_FLAGS: case SITE_COMMANDER_MOVE_FLAGS: case SITE_UNIT_PATH_LEVEL: case SITE_UNIT_VISIBLE_TO:
     case SITE_RESOURCE_AVAILABLE: case SITE_UNIT_TRAIT_FLAGS: case SITE_UNIT_MOVE_FLAGS:
-    case SITE_UNIT_ARMOR: case SITE_UNIT_RETURNS: case SITE_AI_COUNT_CITADELS: case SITE_MOVE_INDEPENDENT_ARMY:
+    case SITE_UNIT_ARMOR: case SITE_UNIT_RETURNS: case SITE_AI_COUNT_CITADELS: case SITE_MOVE_INDEPENDENT_OR_STUPID_ARMY:
     case SITE_SQUARE_CITADEL: case SITE_SQUARE_FORT_PARTS: case SITE_SQUARE_WATERLIKE: case SITE_SQUARE_OPEN_LAND:
     case SITE_SQUARE_LIBRARY_LEVEL:
     case SITE_RITUAL_CAN_CAST: case SITE_RITUAL_LOCATION_CHECK:
@@ -539,25 +541,25 @@ static const ObservedSiteKinds OBSERVED_SITE_KINDS[] = {
     {SITE_DO_ALL_FIGHTS, "", '-'},
     {SITE_MOVE_ALL_INDEPENDENTS, "p", '-'},
     {SITE_CONQUER_SQUARE, "xyp", '-'},
-    {SITE_FIGHT_THE_FIGHT, "xy", 'w'},
+    {SITE_BATTLE_RESOLVE, "xy", 'w'},
     {SITE_BATTLE_ROUND, "", '-'},
     {SITE_DAMAGE_UNIT, "u-", '-'},
     {SITE_EXECUTE_RITUAL, "urxy--", '-'},
     {SITE_NEW_UNIT, "xypcm", 'u'},
     {SITE_REMOVE_UNIT, "u", '-'},
-    {SITE_TURN_UNIT_UPKEEP, "p", '-'},
+    {SITE_PLAYER_TURN_UNIT_UPKEEP, "p", '-'},
     {SITE_SQUARE_UPKEEP, "pkxy", '-'},
     {SITE_RECRUIT_BUY, "pkxy", '-'},
     {SITE_PROMOTE_UNIT, "pum-", '-'},
     {SITE_MASTERY_TRANSFORM, "u", '-'},
-    {SITE_BATTLE_SETUP, "xyk", '-'},
-    {SITE_BATTLE_SETUP_SIDE, "pxykk", '-'},
-    {SITE_BATTLE_SETUP_AMBUSH, "pxykk", '-'},
+    {SITE_BATTLE_BUILD_FIELD, "xyk", '-'},
+    {SITE_BATTLE_DEPLOY_SIDE, "pxykk", '-'},
+    {SITE_BATTLE_DEPLOY_AMBUSH_SIDE, "pxykk", '-'},
     {SITE_BATTLE_TURN_EFFECTS, "u-", '-'},
     {SITE_BATTLE_TRANSFORM, "umu", '-'},
-    {SITE_FOUND_ITEM, "xyT", '-'},
+    {SITE_GIVE_ITEM_TO_RANDOM_COMMANDER, "xyT", '-'},
     {SITE_REMOVE_DEAD_PLAYERS, "", '-'},
-    {SITE_CREATE_CITADEL, "pxy", '-'},
+    {SITE_GEN_PLACE_EXTRA_START_TERRAIN, "xykpk", '-'},
     {SITE_INQUISITION_SPAWN, "p", '-'},
     {SITE_ANIMAL_SUMMONING, "c-", '-'},
     {SITE_ORDER_SLAVE_HUNT, "c", '-'},
@@ -588,7 +590,7 @@ static const ObservedSiteKinds OBSERVED_SITE_KINDS[] = {
     {SITE_LONER_STEP, "u", '-'},
     {SITE_BATTLE_REMOVE_TEMP_UNITS, "", '-'},
     {SITE_MOVE_WANDERING_MONSTERS, "", '-'},
-    {SITE_MOVE_PLAYER_STUPIDS, "", '-'},
+    {SITE_MOVE_STUPID_UNITS, "", '-'},
     {SITE_OVERRUN_CHECK, "pxy", 'k'},
     {SITE_KILL_UNIT, "u", '-'},
     {SITE_SUBTRACT_UNIT_HP, "u-", '-'},
@@ -599,7 +601,7 @@ static const ObservedSiteKinds OBSERVED_SITE_KINDS[] = {
     {SITE_UNIT_REMOVE_ITEM, "uT", '-'},
     {SITE_MEMORIZE_SPELL, "us", '-'},
     {SITE_LEARN_RANDOM_SPELL, "ukk", 'k'},
-    {SITE_GET_START_RITUALS, "c", '-'},
+    {SITE_LEARN_START_RITUALS, "c", '-'},
     {SITE_COMMANDER_LEARN_RITUAL, "cr", '-'},
     {SITE_PLAYER_RANDOM_BLESSING, "pk-", '-'},
     {SITE_ADD_PLAYER_BLESSING, "pk--", '-'},
@@ -616,20 +618,20 @@ static const ObservedSiteKinds OBSERVED_SITE_KINDS[] = {
     {SITE_TERRAIN_PRESENT_RESCAN, "", '-'},
     {SITE_SHOP_OFFER_MESSAGE, "p", '-'},
     {SITE_WORLD_FIRE_UPDATE, "", '-'},
-    {SITE_EVENT_VAR_CHANGED, "k", '-'},
+    {SITE_RITUAL_WRITE_EVENT_VAR, "k", '-'},
     {SITE_CONSCRIPTION, "p", '-'},
     {SITE_GAME_STATISTICS, "", '-'},
     {SITE_ALTER_TERRAIN, "pxykkk", 'k'},
     {SITE_RUIN_SQUARE, "pxy", '-'},
     {SITE_DESTROY_GATEWAY, "pxy-", 'k'},
     {SITE_DIG_TUNNEL_SQUARE, "pxy", '-'},
-    {SITE_MONTH_SQUARE_RESET, "", '-'},
+    {SITE_MONTH_CLEAR_SQUARE_RECRUITED_FLAGS, "", '-'},
     {SITE_ROLL_CLASS, "p-", '-'},
     {SITE_RESET_INCOME_CACHES, "", '-'},
-    {SITE_TEAM_START_LOCATIONS, "", '-'},
-    {SITE_TRIM_TEAM_LOCATIONS, "", '-'},
-    {SITE_SWAP_TEAM_LOCATIONS, "", '-'},
-    {SITE_CREATE_CITADELS_STEP, "", '-'},
+    {SITE_GEN_PICK_TEAM_STARTS, "", '-'},
+    {SITE_GEN_SPREAD_TEAM_STARTS, "", '-'},
+    {SITE_GEN_SWAP_TEAM_STARTS, "", '-'},
+    {SITE_GEN_PICK_RANDOM_START, "pk", '-'},
     {SITE_FIX_PORTALS, "", 'k'},
     {SITE_VOID_FLUCTUATIONS, "", '-'},
     {SITE_PLANESHIFT_COMMANDER, "cl", '-'},
@@ -638,9 +640,9 @@ static const ObservedSiteKinds OBSERVED_SITE_KINDS[] = {
     {SITE_ELEMENTAL_ANOMALY_SPAWN, "", '-'},
     {SITE_UNIT_SWALLOW, "uu", '-'},
     {SITE_UNIT_UNSWALLOW, "u", '-'},
-    {SITE_LIFEFORCE_DRAIN_UNIT, "ku-", '-'},
-    {SITE_UNIT_CATCH_FIRE, "kk", 'k'},
-    {SITE_UNIT_CRUSH, "u", '-'},
+    {SITE_BATTLE_DRAIN_UNIT_LIFEFORCE, "ku-", '-'},
+    {SITE_BATTLE_CELL_CATCH_FIRE, "kk", 'k'},
+    {SITE_BATTLE_CRUSH, "u", '-'},
     {SITE_REMOVE_BAD_FOLLOWERS, "", '-'},
     {SITE_OVERPOP_CULL, "", 'k'},
     {SITE_MIRROR_CLOAKING, "p", '-'},
@@ -649,39 +651,39 @@ static const ObservedSiteKinds OBSERVED_SITE_KINDS[] = {
     {SITE_POP_HORRORS, "-", '-'},
     {SITE_BATTLE_REMOVE_TERRAIN_UNITS, "", '-'},
     {SITE_BATTLE_REMOVE_SUNKEN_SHIPS, "xy", '-'},
-    {SITE_CREATE_BOATS, "", '-'},
+    {SITE_BATTLE_CREATE_BOATS, "", '-'},
     {SITE_BATTLE_TRAPS, "", '-'},
     {SITE_BATTLE_ENCHANT_TRAPS, "", '-'},
-    {SITE_BATTLE_SUMMON_STRING, "", 'k'},
-    {SITE_PAY_SPELL_LIFEFORCE, "", 'k'},
+    {SITE_BATTLE_SUMMON_FROM_ITEM, "", 'k'},
+    {SITE_BATTLE_PAY_SPELL_LIFEFORCE, "", 'k'},
     {SITE_WORLD_NEWS, "k", '-'},
     {SITE_SEASON_NEWS, "k", '-'},
-    {SITE_CHECK_GAME_WON, "", '-'},
+    {SITE_GAME_RESULT_NEWS_AFTER_ELIMINATION, "", '-'},
     {SITE_SPY_CAUGHT, "", '-'},
     {SITE_TOGGLE_AUTO_RECRUIT, "pxym", 'k'},
     {SITE_UNITS_TURN_TO_HADES, "xy-p", 'k'},
     {SITE_VOID_SPREAD, "xy", '-'},
     {SITE_RESPAWN_VOID, "", '-'},
     {SITE_BATTLE_SIEGE_UNIT, "u", '-'},
-    {SITE_GATHER_SHIPS, "", '-'},
-    {SITE_ADVANCE_SHIPS, "", '-'},
+    {SITE_BATTLE_SHIPS_CLOSE_FOR_BOARDING, "", '-'},
+    {SITE_BATTLE_ADVANCE_SHIPS, "", '-'},
     {SITE_MOVE_ENCHANTS, "xyxy", '-'},
     {SITE_MOVE_GEMS, "xyxy", '-'},
     {SITE_TAINTED_RITUAL_EFFECT, "cr", '-'},
-    {SITE_LOCATION_SWAP, "xyxy", 'k'},
+    {SITE_SWAP_SQUARE_UNITS, "xyxy", 'k'},
     {SITE_BHUTA_POSSESSION, "ck", 'k'},
     {SITE_RITUAL_ASK_DIRECTION, "", 'k'},
     {SITE_GET_TITHES, "", '-'},
     {SITE_ELIMINATE_PLAYER, "p", '-'},
-    {SITE_FIND_START_SQUARE, "p", '-'},
+    {SITE_GEN_PICK_WEST_EAST_START, "pk", '-'},
     {SITE_TROLL_FOREST_SPAWN, "xy", '-'},
     {SITE_AI_MAKE_DEFENDERS, "p", '-'},
     {SITE_AI_REDISTRIBUTE_ITEMS, "pxy", '-'},
     {SITE_AI_SHIPS, "c", 'k'},
     {SITE_AI_SHIP_DROP_CREW, "c", 'k'},
-    {SITE_AI_SHIP_TAKE_BOAT, "c", 'k'},
+    {SITE_AI_TAKE_SHIP, "c", 'k'},
     {SITE_AI_SHIP_TAKE_CREW, "c", 'k'},
-    {SITE_CHECK_FOLLOWER_LINKS, "c", '-'},
+    {SITE_RELEASE_INVALID_FOLLOWERS, "c", '-'},
     {SITE_STEP_BURN_FOREST, "pxy", '-'},
     {SITE_ORDER_BURN_FOREST, "-c", '-'},
     {SITE_ORDER_CHOP_FOREST, "-c", '-'},
@@ -689,7 +691,7 @@ static const ObservedSiteKinds OBSERVED_SITE_KINDS[] = {
     {SITE_SPEND_ALL_AP_AT, "pxy", '-'},
     {SITE_SWAP_SQUARES, "xyxy", 'k'},
     {SITE_TELEPORT_UNIT, "uxy", '-'},
-    {SITE_UNIT_CLEAR_BENEFITS, "u", '-'},
+    {SITE_UNIT_CLEAR_COMBAT_EFFECTS, "u", '-'},
     {SITE_GAME_MENU, "", '-'},
     {SITE_ARMY_COMMANDS_MENU, "c", '-'},
     {SITE_CEREMONY_SCREEN, "c", '-'},
@@ -705,7 +707,7 @@ static const ObservedSiteKinds OBSERVED_SITE_KINDS[] = {
     {SITE_BATTLE_ENSNARE_RELEASE, "u", '-'},
     {SITE_BATTLE_WALL_ENCHANTS, "", '-'},
     {SITE_BATTLE_WALL_EFFECTS, "", '-'},
-    {SITE_BATTLE_START_SETUP, "", '-'},
+    {SITE_BATTLE_START_EFFECTS, "", '-'},
     {SITE_BATTLE_TUNNEL_MOVE, "u", '-'},
     {SITE_BATTLE_BANISH, "u", '-'},
     {SITE_BATTLE_DEPLOY_UNIT, "ukk", '-'},
@@ -717,22 +719,22 @@ static const ObservedSiteKinds OBSERVED_SITE_KINDS[] = {
     {SITE_BATTLE_SPREAD_COLLAPSE, "", '-'},
     {SITE_UNIT_CURE_AFFLICTION, "u", '-'},
     {SITE_UNIT_HP_SHAPE_CHANGE, "u", '-'},
-    {SITE_BERSERK_END, "u", '-'},
+    {SITE_SET_UNIT_BERSERK, "u-", '-'},
     {SITE_UNIT_RANDOM_AFFLICTION, "u", '-'},
     {SITE_REVEAL_TERRAIN_ON_PLANE, "plk", 'k'},
     {SITE_NEAR_TERRAIN_SQUARE, "lkxy", '-'},
     {SITE_PLAY_SAMPLE, "k-", '-'},
-    {SITE_GROVE_REVERSION, "xy", '-'},
-    {SITE_PUT_RARE_SQUARE, "xy", '-'},
+    {SITE_SQUARE_SPAWNS_AND_GROVE_REVERSION, "xy", '-'},
+    {SITE_GEN_RARE_SQUARE, "xy", '-'},
     {SITE_RANDOM_ITEM_PICK, "uk-kk", 'k'},
-    {SITE_CREATE_RANDOM_MAP, "", '-'},
-    {SITE_WORLD_PART_TERRAIN, "", '-'},
+    {SITE_GEN_RANDOM_MAP, "", '-'},
+    {SITE_GEN_NORTH_SOUTH_TERRAIN, "", '-'},
     {SITE_GEN_REMOVE_SMALL_ISLANDS, "", '-'},
     {SITE_GEN_RIVER_CROSSINGS, "", 'k'},
     {SITE_GEN_ANCIENT_FOREST, "", 'k'},
     {SITE_GEN_CLEAR_AREA, "xy", '-'},
     {SITE_GEN_ADJUST_TEMPERATURE, "", '-'},
-    {SITE_MARK_RIVER, "xyxykk", 'k'},
+    {SITE_GEN_MARK_RIVER, "xyxykk", 'k'},
     {SITE_GEN_DIAGONAL_FIX, "l", 'k'},
     {SITE_GEN_UPDATE_MOIST_WALLS, "l", '-'},
     {SITE_GEN_TERRAIN_BLOB, "kxy-kk", 'k'},
@@ -750,7 +752,7 @@ static const ObservedSiteKinds OBSERVED_SITE_KINDS[] = {
     {SITE_VOID_INSANITY, "uxy", '-'},
     {SITE_WANDERER_PICK_TARGET, "ck", '-'},
     {SITE_WANDERER_PICK_UP, "c", 'k'},
-    {SITE_SET_HOLDIT, "pxy", 'k'},
+    {SITE_SET_UNITS_TO_HOLD, "pxy", 'k'},
     {SITE_LIBRARY_SCREEN, "u", '-'},
     {SITE_CHOP_BURN_SCREEN, "", '-'},
     {SITE_SLAVE_HUNT_SCREEN, "", '-'},
@@ -772,7 +774,7 @@ static const ObservedSiteKinds OBSERVED_SITE_KINDS[] = {
     {SITE_SQUARE_SET_OWNER, "xyp", '-'},
     {SITE_TEAMLESS_OWN_TEAM, "", '-'},
     {SITE_ADD_BENEFIT, "u", '-'},
-    {SITE_SOCIETY_PRESETS, "k", '-'},
+    {SITE_GEN_APPLY_SOCIETY_SETTINGS, "k", '-'},
     {SITE_MOVE_STEP_AFTER, "", '-'},
     {SITE_NUMBER_BOX, "--", 'k'},
     {SITE_ENCHANTS_DESTROYED_AT, "pxy", '-'},
@@ -919,13 +921,18 @@ static size_t luaTextSiteSize(CallSite site) {
     }
 }
 
+static const char *luaTextToDraw(lua_State *L, int arg, const char *given) {
+    const char *text = luaL_checkstring(L, arg);
+    const char *drawn = given && !strcmp(text, given) ? text : textToDraw(text);
+    return drawn == text ? text : lua_pushstring(L, drawn);
+}
 static void readNextArgs(lua_State *L, const LuaSite *ls, LuaArgs *a) {
     switch (ls->kind) {
     case K_TEXT:
     case K_ID_TEXT: {
         int at = 1;
         if (ls->kind == K_ID_TEXT) a->a[0] = (u64)(int)luaL_checkinteger(L, at++);
-        const char *text = luaL_checkstring(L, at);
+        const char *text = luaTextToDraw(L, at, a->shown);
         a->changed = strcmp(text, a->shown) ? text : NULL;
         break;
     }
@@ -949,9 +956,12 @@ static void readNextArgs(lua_State *L, const LuaSite *ls, LuaArgs *a) {
         break;
     default: {
         const char *types = siteArgs(ls);
-        for (int n = 0; types[n]; n++) {
-            if (types[n] == 's') a->a[n] = (u64)(uintptr_t)luaL_checkstring(L, n + 1);
-            else if (types[n] == 'z') a->a[n] = lua_isnil(L, n + 1) ? 0 : (u64)(uintptr_t)luaL_checkstring(L, n + 1);
+        int given = lua_gettop(L);
+        for (int n = 0; types[n] && n < given; n++) {
+            const char *kept = ls->kind == K_CALL ? (const char *)(uintptr_t)a->a[n] : NULL;
+            int text = types[n] == 's' || (types[n] == 'z' && !lua_isnil(L, n + 1));
+            if (text) a->a[n] = (u64)(uintptr_t)(ls->kind == K_CALL ? luaTextToDraw(L, n + 1, kept) : luaL_checkstring(L, n + 1));
+            else if (types[n] == 'z') a->a[n] = 0;
             else a->a[n] = (u64)luaL_checkinteger(L, n + 1);
         }
     }
@@ -963,7 +973,7 @@ static int luaSiteIsUnitStat(CallSite site) {
     case SITE_UNIT_STRENGTH_BONUS: case SITE_UNIT_MORALE: case SITE_UNIT_MR: case SITE_UNIT_BATTLE_RANK: case SITE_UNIT_MAX_HP:
     case SITE_UNIT_PATH_BONUS: case SITE_UNIT_BLINDNESS: case SITE_UNIT_INCAPACITATED: case SITE_UNIT_FIRE_RESISTANCE:
     case SITE_BATTLE_ATTACK: case SITE_BATTLE_ADVANCE_UNIT: case SITE_UNIT_BANISHABLE: case SITE_BANISH_DESTINATION:
-    case SITE_UNIT_HEAL_RATE: case SITE_ATTACK_INIT: return 1;
+    case SITE_UNIT_HEAL_RATE: case SITE_BATTLE_ATTACK_INITIATIVE: return 1;
     default: return 0;
     }
 }
@@ -1011,7 +1021,7 @@ static void checkNextArgs(const LuaSite *ls, LuaArgs *a, const LuaArgs *orig, co
         return;
     }
     if (ls->site == SITE_UNIT_ARMOR || ls->site == SITE_UNIT_RETURNS || ls->site == SITE_AI_COUNT_CITADELS ||
-        ls->site == SITE_MOVE_INDEPENDENT_ARMY || luaSiteIsUnitStat(ls->site)) {
+        ls->site == SITE_MOVE_INDEPENDENT_OR_STUPID_ARMY || luaSiteIsUnitStat(ls->site)) {
         typedef struct { const char *name, *reason; } KeptArg;
         static const KeptArg ARMY[3] = {{"player", "player_changed"}, {"x", "square_changed"}, {"y", "square_changed"}},
                              UNIT[3] = {{"unit", "unit_changed"}, {NULL, NULL}, {NULL, NULL}},
@@ -1021,11 +1031,11 @@ static void checkNextArgs(const LuaSite *ls, LuaArgs *a, const LuaArgs *orig, co
                              ADVANCE[3] = {{"unit", "unit_changed"}, {"ambush", "ambush_changed"}, {NULL, NULL}};
         static const KeptArg CAUSE[3] = {{"unit", "unit_changed"}, {"weapon", "weapon_changed"}, {"attacker", "attacker_changed"}};
         static const KeptArg INIT[3] = {{"unit", "unit_changed"}, {"slot", "slot_changed"}, {"weapon", "weapon_changed"}};
-        const KeptArg *kept = ls->site == SITE_MOVE_INDEPENDENT_ARMY ? ARMY : ls->site == SITE_AI_COUNT_CITADELS ? PLAYER
+        const KeptArg *kept = ls->site == SITE_MOVE_INDEPENDENT_OR_STUPID_ARMY ? ARMY : ls->site == SITE_AI_COUNT_CITADELS ? PLAYER
                             : ls->site == SITE_BATTLE_ATTACK ? ATTACK : ls->site == SITE_UNIT_PATH_BONUS ? PATH
                             : ls->site == SITE_BATTLE_ADVANCE_UNIT ? ADVANCE
                             : ls->site == SITE_UNIT_BANISHABLE || ls->site == SITE_BANISH_DESTINATION ? CAUSE
-                            : ls->site == SITE_ATTACK_INIT ? INIT : UNIT;
+                            : ls->site == SITE_BATTLE_ATTACK_INITIATIVE ? INIT : UNIT;
         for (int i = 0; i < 3 && kept[i].name; i++) {
             if ((int)a->a[i] != (int)orig->a[i])
                 refuseLuaCall(mod, ls->name, kept[i].reason, "%s=%d own=%d", kept[i].name, (int)a->a[i], (int)orig->a[i]);
@@ -1033,12 +1043,12 @@ static void checkNextArgs(const LuaSite *ls, LuaArgs *a, const LuaArgs *orig, co
         }
         return;
     }
-    if (ls->site == SITE_AI_DANGEROUS_STEP || ls->site == SITE_AI_MAKE_GUARDS || ls->site == SITE_DECORATE_SQUARE) {
+    if (ls->site == SITE_AI_TERRAIN_HAZARD_STEP || ls->site == SITE_AI_MAKE_GUARDS || ls->site == SITE_GEN_DECORATE_SQUARE) {
         typedef struct { const char *name, *reason; } KeptArg;
         static const KeptArg STEP[3] = {{"commander", "commander_changed"}, {"dx", "step_changed"}, {"dy", "step_changed"}},
                              GUARDS[3] = {{"player", "player_changed"}, {"x", "square_changed"}, {"y", "square_changed"}},
                              SQUARE[3] = {{"x", "square_changed"}, {"y", "square_changed"}, {NULL, NULL}};
-        const KeptArg *kept = ls->site == SITE_AI_DANGEROUS_STEP ? STEP : ls->site == SITE_AI_MAKE_GUARDS ? GUARDS : SQUARE;
+        const KeptArg *kept = ls->site == SITE_AI_TERRAIN_HAZARD_STEP ? STEP : ls->site == SITE_AI_MAKE_GUARDS ? GUARDS : SQUARE;
         for (int i = 0; i < 3 && kept[i].name; i++) {
             if ((int)a->a[i] != (int)orig->a[i])
                 refuseLuaCall(mod, ls->name, kept[i].reason, "%s=%d own=%d", kept[i].name, (int)a->a[i], (int)orig->a[i]);
@@ -1078,12 +1088,12 @@ static void checkNextArgs(const LuaSite *ls, LuaArgs *a, const LuaArgs *orig, co
         a->a[1] = orig->a[1];
         return;
     }
-    if (ls->site == SITE_AI_GATHER_TROOPS || ls->site == SITE_AI_PICK_UP_LONER || ls->site == SITE_AI_SPLIT_ARMY ||
+    if (ls->site == SITE_AI_GATHER_TROOPS || ls->site == SITE_AI_PICK_UP_LONE_COMMANDER || ls->site == SITE_AI_SPLIT_ARMY ||
         ls->site == SITE_AI_MOVE_BATTLE_STRENGTH) {
         if ((int)a->a[0] != (int)orig->a[0])
             refuseLuaCall(mod, ls->name, "commander_changed", "commander=%d own=%d", (int)a->a[0], (int)orig->a[0]);
         a->a[0] = orig->a[0];
-        if (ls->site == SITE_AI_PICK_UP_LONER) {
+        if (ls->site == SITE_AI_PICK_UP_LONE_COMMANDER) {
             if ((int)a->a[1] != (int)orig->a[1])
                 refuseLuaCall(mod, ls->name, "unit_changed", "unit=%d own=%d", (int)a->a[1], (int)orig->a[1]);
             a->a[1] = orig->a[1];
@@ -1126,6 +1136,10 @@ static void checkNextArgs(const LuaSite *ls, LuaArgs *a, const LuaArgs *orig, co
         checks[n++] = (NextArgCheck){0, "player", -1, PLAYER_SLOTS - 1};
     } else if (ls->site == SITE_SQUARE_INFO_SCREEN) {
         checks[n++] = (NextArgCheck){0, "player", 0, PLAYER_SLOTS - 1};
+        if ((int)orig->a[3] && !(int)a->a[3]) {
+            refuseLuaCall(mod, ls->name, "argument_kept", "arg=mode value=0 own=%d", (int)orig->a[3]);
+            a->a[3] = orig->a[3];
+        }
     } else if (ls->site == SITE_UNIT_BATTLE_STRENGTH) {
         checks[n++] = (NextArgCheck){0, "unit", -1, UNIT_TABLE_MAX - 1};
         checks[n++] = (NextArgCheck){1, "monster", -1, tableRecords(TABLE_MONSTER) - 1};
@@ -1538,14 +1552,13 @@ static u64 runLuaWrap(LuaWrap *w, const LuaArgs *a) {
     const LuaSite *ls = &luaSites[w->site];
     LuaScript *s = w->s;
     if (!s || s->dead || !luaSiteOpenNow(s, ls->site)) return callLuaNext(ls, w->next, a);
-    LuaFrame f = {luaFrames, w, a, 0, 0, ++luaFrameSerial, 0, 0, 0, luaChangeCount, 0};
+    LuaFrame f = {luaFrames, w, a, 0, 0, ++luaFrameSerial, 0, 0, 0, luaChangeCount, 0, 0};
     luaFrames = &f;
     int results = ls->kind == K_REFORM ? 4 : luaSiteWritesSquare(ls) ? 3 : 1;
-    CallSite outerSite = luaRunningSite;
-    luaRunningSite = ls->site;
+    LuaSiteBefore before = enterLuaSite(ls->site);
     noteBattleScriptCall(s);
     int ok = callLuaProtected(s, pushLuaWrapCall, &f, results);
-    luaRunningSite = outerSite;
+    leaveLuaSite(before);
     u64 result = 0;
     int vetoNext = 0;
     int squareChanged = 0;
@@ -1579,6 +1592,10 @@ static u64 runLuaWrap(LuaWrap *w, const LuaArgs *a) {
         else if (ls->site == SITE_BATTLE_SPELL_PICK) result = takeSpellPick(s->L, ls, a, &f, s->mod, &vetoNext);
         else if (ls->kind == K_SEAL_EVENT) result = f.nextCalled ? f.result : 0;
         else if (ls->site == SITE_UNIT_RETURNS && lua_isboolean(s->L, -1)) result = (u64)lua_toboolean(s->L, -1);
+        else if (ls->site == SITE_SQUARE_INFO_SCREEN) {
+            result = f.nextCalled ? f.result : (u64)-1;
+            vetoNext = !f.nextCalled && f.waitsRefused;
+        }
         else result = lua_isinteger(s->L, -1) ? (u64)lua_tointeger(s->L, -1) : f.result;
         if (ls->kind == K_OBSERVE) result = takeObservedResult(ls, &f, result, s->mod);
         lua_pop(s->L, results);
@@ -1622,6 +1639,7 @@ static int lNextCall(lua_State *L) {
         lua_pushlstring(L, a.changed, size - 1);
         a.changed = lua_tostring(L, -1);
     }
+    int okClicked = ls->site == SITE_SQUARE_INFO_SCREEN && f->nextCalled && (int)f->result == -1;
     f->nextCalled = 1;
     f->argsChanged = memcmp(a.a, f->args->a, sizeof a.a) != 0 || memcmp(a.f, f->args->f, sizeof a.f) != 0 || a.changed != NULL;
     unsigned long frames = gameFrames;
@@ -1629,11 +1647,25 @@ static int lNextCall(lua_State *L) {
     luaCodeRunning--;
     f->inNext++;
     f->result = callLuaNext(ls, f->wrap->next, &a);
+    if (okClicked) f->result = (u64)-1;
     f->inNext--;
     luaCodeRunning++;
     f->changesTo = luaChangeCount;
     if (gameFrames != frames) resetLuaSteps(L);
     return pushLuaResult(L, ls, &a, f->result);
+}
+
+#define WAIT_SCREEN_BOXES_MAX 8
+static void endWaitScreenWrap(lua_State *L, LuaScript *s, const char *call) {
+    LuaFrame *f = luaFrames;
+    if (!f || f->inNext || f->wrap->s != s || luaSites[f->wrap->site].site != SITE_SQUARE_INFO_SCREEN || !(int)f->args->a[3]) return;
+    if (netRoleNow() != NET_ROLE_CLIENT || netClientInTurn || !luaCallWaitsForPlayer(call)) return;
+    if (++f->waitsRefused < WAIT_SCREEN_BOXES_MAX && !luaCallRunsOwnScreen(call)) return;
+    if (!f->wrap->endedLogged) {
+        f->wrap->endedLogged = 1;
+        writeLog("lua_wrap_ended", "mod=%s site=%s priority=%d reason=wait_screen call=%s", s->mod, luaSites[f->wrap->site].name, f->wrap->priority, call);
+    }
+    endLuaCall(L, s);
 }
 
 static struct { void **gates; LuaWrap **wraps; size_t capacity, count; } luaWrapIndex;
@@ -1837,6 +1869,53 @@ static const struct { const char *name, *now; } LUA_SITE_FIRST_NAMES[] = {
     {"MAPGEN_ADJUST_TEMPERATURE", "GEN_ADJUST_TEMPERATURE"},
     {"ALTER_TERRAIN_RECT", "VOID_SPREAD"},
     {"RITUAL_ASK_HEMISPHERE", "RITUAL_ASK_DIRECTION"},
+    {"FIGHT_THE_FIGHT", "BATTLE_RESOLVE"},
+    {"ATTACK_INIT", "BATTLE_ATTACK_INITIATIVE"},
+    {"LIFEFORCE_DRAIN_UNIT", "BATTLE_DRAIN_UNIT_LIFEFORCE"},
+    {"BATTLE_SETUP", "BATTLE_BUILD_FIELD"},
+    {"BATTLE_SETUP_SIDE", "BATTLE_DEPLOY_SIDE"},
+    {"BATTLE_SETUP_AMBUSH", "BATTLE_DEPLOY_AMBUSH_SIDE"},
+    {"BATTLE_START_SETUP", "BATTLE_START_EFFECTS"},
+    {"UNIT_CATCH_FIRE", "BATTLE_CELL_CATCH_FIRE"},
+    {"UNIT_CRUSH", "BATTLE_CRUSH"},
+    {"CREATE_BOATS", "BATTLE_CREATE_BOATS"},
+    {"ADVANCE_SHIPS", "BATTLE_ADVANCE_SHIPS"},
+    {"GATHER_SHIPS", "BATTLE_SHIPS_CLOSE_FOR_BOARDING"},
+    {"PAY_SPELL_LIFEFORCE", "BATTLE_PAY_SPELL_LIFEFORCE"},
+    {"UNIT_LIST_WAIT", "BATTLE_UNIT_LIST_WAIT"},
+    {"BATTLE_TARGET_SQUARE", "BATTLE_TARGET_CELL"},
+    {"GET_START_RITUALS", "LEARN_START_RITUALS"},
+    {"CHECK_FOLLOWER_LINKS", "RELEASE_INVALID_FOLLOWERS"},
+    {"SET_HOLDIT", "SET_UNITS_TO_HOLD"},
+    {"LOCATION_SWAP", "SWAP_SQUARE_UNITS"},
+    {"TURN_UNIT_UPKEEP", "PLAYER_TURN_UNIT_UPKEEP"},
+    {"MONTH_SQUARE_RESET", "MONTH_CLEAR_SQUARE_RECRUITED_FLAGS"},
+    {"ARMY_WAIT", "TRANSFER_TROOPS_WAIT"},
+    {"NEW_WORLD_MAP_SCREEN", "MAP_SETTINGS_SCREEN"},
+    {"AI_SHIP_TAKE_BOAT", "AI_TAKE_SHIP"},
+    {"CREATE_RANDOM_MAP", "GEN_RANDOM_MAP"},
+    {"SOCIETY_PRESETS", "GEN_APPLY_SOCIETY_SETTINGS"},
+    {"TEAM_START_LOCATIONS", "GEN_PICK_TEAM_STARTS"},
+    {"TRIM_TEAM_LOCATIONS", "GEN_SPREAD_TEAM_STARTS"},
+    {"SWAP_TEAM_LOCATIONS", "GEN_SWAP_TEAM_STARTS"},
+    {"FIND_START_SQUARE", "GEN_PICK_WEST_EAST_START"},
+    {"CREATE_CITADELS_STEP", "GEN_PICK_RANDOM_START"},
+    {"CREATE_CITADEL", "GEN_PLACE_EXTRA_START_TERRAIN"},
+    {"WORLD_PART_TERRAIN", "GEN_NORTH_SOUTH_TERRAIN"},
+    {"MARK_RIVER", "GEN_MARK_RIVER"},
+    {"PUT_RARE_SQUARE", "GEN_RARE_SQUARE"},
+    {"DECORATE_SQUARE", "GEN_DECORATE_SQUARE"},
+    {"GROVE_REVERSION", "SQUARE_SPAWNS_AND_GROVE_REVERSION"},
+    {"AI_PICK_UP_LONER", "AI_PICK_UP_LONE_COMMANDER"},
+    {"UNIT_CLEAR_BENEFITS", "UNIT_CLEAR_COMBAT_EFFECTS"},
+    {"AI_DANGEROUS_STEP", "AI_TERRAIN_HAZARD_STEP"},
+    {"EVENT_VAR_CHANGED", "RITUAL_WRITE_EVENT_VAR"},
+    {"FOUND_ITEM", "GIVE_ITEM_TO_RANDOM_COMMANDER"},
+    {"MOVE_PLAYER_STUPIDS", "MOVE_STUPID_UNITS"},
+    {"BATTLE_SUMMON_STRING", "BATTLE_SUMMON_FROM_ITEM"},
+    {"BERSERK_END", "SET_UNIT_BERSERK"},
+    {"CHECK_GAME_WON", "GAME_RESULT_NEWS_AFTER_ELIMINATION"},
+    {"MOVE_INDEPENDENT_ARMY", "MOVE_INDEPENDENT_OR_STUPID_ARMY"},
 };
 
 static const LuaSite *luaSiteOfName(const char *name) {
@@ -1985,9 +2064,8 @@ static void runLuaObservers(CallSite site, const CallInfo *call, int after) {
     const LuaSiteState *st = &luaSiteState[ls - luaSites];
     const CallInfo *outerCall = luaObserving[site];
     int outerAfter = luaObservingAfter[site];
-    CallSite outerSite = luaRunningSite;
     luaObserving[site] = call, luaObservingAfter[site] = after;
-    luaRunningSite = site;
+    LuaSiteBefore before = enterLuaSite(site);
     int seen = -1;
     for (int i = 0; i < st->observerCount; i++) {
         LuaObserver o = st->observers[i];
@@ -2003,7 +2081,7 @@ static void runLuaObservers(CallSite site, const CallInfo *call, int after) {
         noteBattleScriptCall(o.s);
         callLuaProtected(o.s, pushLuaObserverCall, &c, 0);
     }
-    luaRunningSite = outerSite;
+    leaveLuaSite(before);
     luaObserving[site] = outerCall, luaObservingAfter[site] = outerAfter;
 }
 

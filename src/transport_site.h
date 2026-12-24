@@ -252,7 +252,7 @@ static int carriedOfferOf(int player, int monster) {
 
 static void carriedLinkOrder(int player, int i, int square, int monster) {
     const CarriedSquare *c = &carriedSites.squares[square];
-    int offer = carriedOfferOf(player, monster), vehicle = -2;
+    int own = recruitOrderEntry(player, i), offer = own == -2 ? carriedOfferOf(player, monster) : own, vehicle = -2;
     for (int s = carriedNextSource(square, -2); s != -2 && vehicle == -2; s = carriedNextSource(square, s)) {
         if (offer >= 0 && !carriedSourceOffers(c, s, player, offer)) continue;
         if (s == CARRIED_OWN) return;
@@ -276,6 +276,10 @@ static void carriedOrdersSeen(void) {
         int square = x || y ? carriedSquareIndex(x, y) : -1;
         if (square >= 0 && m > 0) carriedLinkOrder(p, i, square, m);
     }
+}
+
+static void carriedOrderAgain(int player, int i) {
+    if (carriedSites.depth && carriedSites.player == player) carriedSites.orders[i][2] = -1;
 }
 
 static void carriedOrdersFollow(int player) {
@@ -471,7 +475,6 @@ static int installCarriedSiteHooks(void) {
         {RVA_RECRUIT_ROW_OFFER_TERRAIN, RVA_TERRAIN_MATCH, (void *)carriedTerrainMatchHook, "recruit_row_offer_terrain"},
         {RVA_RECRUIT_ROW_CLASS_TERRAIN, RVA_TERRAIN_MATCH, (void *)carriedTerrainMatchHook, "recruit_row_class_terrain"},
         {RVA_RECRUIT_OFFER_TEST_CALL, RVA_SHOP_OFFER_AVAILABLE, (void *)carriedScreenOfferHook, "recruit_offer_test"},
-        {RVA_AUTO_RECRUIT_OFFER_TEST_CALL, RVA_SHOP_OFFER_AVAILABLE, (void *)carriedAutoOfferHook, "auto_recruit_offer_test"},
         {RVA_SHOP_CITADEL_MATCH_CALL, RVA_TERRAIN_MATCH, (void *)carriedTerrainMatchHook, "shop_citadel_match"},
 #ifdef __APPLE__
         // @platform-split shop_citadel_match: Mac inlined RVA_PLAYER_HAS_TERRAIN_CITADEL into the shop build three times, so each copy's RVA_TERRAIN_MATCH call is pointed at the hook (Windows: the function's one call)
@@ -484,6 +487,8 @@ static int installCarriedSiteHooks(void) {
         ok += pointCustomPlaneCall(SCREEN_CALLS[i], RVA_RECRUIT_SCREEN, (void *)carriedRecruitScreenHook, SCREEN_NAMES[i]);
     for (size_t i = 0; i < sizeof TESTS / sizeof TESTS[0]; i++, wanted++)
         ok += pointCustomPlaneCall(TESTS[i].call, TESTS[i].target, TESTS[i].hook, TESTS[i].name);
+    ok += installRecruitOrderTest();
+    wanted++;
     WrapPlace outermost = {.layer = WRAP_LAYER_OUTERMOST, .gated = GATE_NONE};
     ok += insertWrap(SITE_RECRUIT_WAIT, (void *)carriedRecruitWaitHook, (void **)&nextCarriedRecruitWait, outermost, "coe5se_carried_sites", NULL);
     ok += insertWrap(SITE_RECRUIT_BUY, (void *)carriedRecruitBuyHook, (void **)&nextCarriedRecruitBuy, outermost, "coe5se_carried_sites", NULL);

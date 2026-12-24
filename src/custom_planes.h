@@ -105,7 +105,7 @@ static void dropEarlierPassPlane(void) {
 }
 
 static const char *declareCustomPlane(const char *mod, const char *name, int w, int h, int fill, const char *icon) {
-    if (!name[0] || strlen(name) >= PLANE_NAME_SIZE) return "bad_name";
+    if (!textDraws(name, strlen(name)) || strlen(name) >= PLANE_NAME_SIZE) return "bad_name";
     for (int i = 0; i < PLANE_RECORDS_GAME; i++)
         if (!strcasecmp(VANILLA_PLANE_NAMES[i], name)) return "name_taken";
     if (vanillaPlaneNamed(name) >= 0) return "name_taken";

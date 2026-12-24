@@ -2,6 +2,10 @@
 #include <limits.h>
 
 #define NEWSPELL_WORD         "newspell"
+#define SELECTSPELL_WORD      "selectspell"
+#define MATCHSPELLPATH_WORD   "matchspellpath"
+#define SPELL_SLOT_NONE       (-2)
+#define SPELL_ORDERED_SLOTS   800
 #define SPELL_TABLE_SLOTS     SPELL_TABLE_RECORDS_GAME
 #define MOD_SPELL_CAP         (SPELL_TABLE_SLOTS - 1 - VANILLA_SPELL_COUNT)
 #define MOD_SPELL_CAP_MAX     (SPELL_TABLE_RECORDS_MOVED - 1 - VANILLA_SPELL_COUNT)
@@ -33,15 +37,26 @@ static const char *const SPELL_BLOCK_ENDERS[] = {
     "newmonster", "selectmonster", "newclass", "selectclass", "newweapon", "selectweapon", "newritpow",
     "newritual", "selectritual", "newitem", "selectitem", "selectterr", "selectterrgroup",
     "newspellpath", "selectspellpath",
-    SETTING_WORD, SETTING_PAGE_WORD, SETTING_HEADER_WORD,
+    SETTING_WORD, SETTING_PAGE_WORD, SETTING_HEADER_WORD, SELECT_SETTING_WORD, SELECT_SETTING_PAGE_WORD,
 };
 
 static void resetSpellPaths(const char *reason);
-static int spellPathByName(const char *name);
+static int spellPathMadeAs(const char *name, int game);
+static void dropHealArmyRules(int source, int record);
+static int keepHealArmyRules(int slot);
+static void putHealArmyRulesBack(int slot);
+static int readContentOrigin(const char *kind, int id, int *creator, int *writer);
+static void putContentOriginSpellBack(int spell, int creator, int writer);
+enum { HEAL_ARMY_SPELL, HEAL_ARMY_MONSTER, HEAL_ARMY_ITEM };
 
 static struct {
     int state;
     SpellRecord shippedEnd;
+    SpellRecord shipped[VANILLA_SPELL_COUNT];
+    unsigned char changed[VANILLA_SPELL_COUNT];
+    int changedCount;
+    int *selectMods;
+    int selectModCount, selectModCapacity;
     int modSpells;
     int spellMods[MOD_SPELL_CAP_MAX];
     int writable;
@@ -64,6 +79,10 @@ static struct {
     int badPath, badLevel, badWeapon;
     char name[SPELL_NAME_MAX + 1];
     SpellRecord record;
+    int selects;
+    long long offset;
+    int lines, matched;
+    struct { SpellRecord record; int changed, creator, writer; } before;
 } spellBlock;
 
 #define SPELL_PROBLEM_TEXT  140
@@ -74,44 +93,33 @@ typedef struct {
     int line;
     const char *file;
     char text[SPELL_PROBLEM_TEXT];
-    int slotRun;
-    char spell[SPELL_NAME_MAX + 1];
 } SpellProblem;
 static SpellProblem *spellProblems;
 static int spellProblemCount, spellProblemCapacity;
 
 static const char *spellModName(int mod);
+static int consoleTakesLineProblem(const char *mod, int line, const char *text);
+static int isRefusalLogOnly(const char *mod, int line);
 
 static PRINTF_FORMAT(3, 4) void noteSpellProblem(int mod, int line, const char *fmt, ...) {
     if (mod < 0 || mod > G32(RVA_MOD_LAST_INDEX)) return;
+    char problem[256];
+    va_list console;
+    va_start(console, fmt);
+    vsnprintf(problem, sizeof problem, fmt, console);
+    va_end(console);
+    if (consoleTakesLineProblem(spellModName(mod), line, problem)) return;
+    if (isRefusalLogOnly(spellModName(mod), line)) return;
     if (!growList((void **)&spellProblems, &spellProblemCapacity, spellProblemCount + 1, sizeof *spellProblems))
         return;
     SpellProblem *p = &spellProblems[spellProblemCount++];
     snprintf(p->mod, sizeof p->mod, "%s", spellModName(mod));
     p->line = line;
     p->file = !readingSidecarOf(mod) ? SPELL_FILE_C5M : includedLabelNow() >= 0 ? includeLabelText(includedLabelNow()) : SPELL_FILE_SIDECAR;
-    p->slotRun = 0;
-    p->spell[0] = '\0';
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(p->text, sizeof p->text, fmt, ap);
     va_end(ap);
-}
-
-static void noteNoFreeSlot(int mod, int line, const char *name) {
-    SpellProblem *last = spellProblemCount ? &spellProblems[spellProblemCount - 1] : NULL;
-    if (last && last->slotRun && !strcmp(last->mod, spellModName(mod))) {
-        last->slotRun++;
-        snprintf(last->text, sizeof last->text, "no free slot for %s and the %d after it (the most is %d)", last->spell,
-                 last->slotRun - 1, modSpellCap());
-        return;
-    }
-    int before = spellProblemCount;
-    noteSpellProblem(mod, line, "no free slot for %s (the most is %d)", name, modSpellCap());
-    if (spellProblemCount == before) return;
-    last = &spellProblems[spellProblemCount - 1];
-    last->slotRun = 1;
-    snprintf(last->spell, sizeof last->spell, "%s", name);
 }
 
 static int (*spellFindWeapon)(const char *name);
@@ -134,6 +142,7 @@ static int shippedSpellTableReady(void) {
         return 0;
     }
     spellTable.shippedEnd = *end;
+    memcpy(spellTable.shipped, spellSlot(0), sizeof spellTable.shipped);
     spellTable.state = 1;
     writeLog("spell_table_ready", "records=%d moved=%d mod_spell_cap=%d last_slot=%d", spellTableRecords(), spellTableMoved, modSpellCap(),
              VANILLA_SPELL_COUNT + modSpellCap() - 1);
@@ -144,7 +153,7 @@ static int spellTableWritable(void) {
 #ifdef __APPLE__
     if (spellTableMoved) return 1;
     if (!spellTable.writable)
-        spellTable.writable = makeGameDataWritable(spellSlot(VANILLA_SPELL_COUNT), (size_t)(SPELL_TABLE_SLOTS - VANILLA_SPELL_COUNT) * sizeof(SpellRecord))
+        spellTable.writable = makeGameDataWritable(spellSlot(0), (size_t)SPELL_TABLE_SLOTS * sizeof(SpellRecord))
                               ? 1 : -1;
     return spellTable.writable > 0;
 #else
@@ -205,30 +214,41 @@ static const char *spellModName(int mod) {
 static void finishSpellBlock(void) {
     if (!spellBlock.open) return;
     spellBlock.open = 0;
-    if (!spellBlock.slot) healArmyDropPending();
-    if (spellBlock.refused || spellBlock.slot) return;
+    if (spellBlock.slot == SPELL_SLOT_NONE) healArmyDropPending();
+    if (spellBlock.refused || spellBlock.slot != SPELL_SLOT_NONE) return;
     const char *missing = !spellBlock.hasPath ? "no_path" : !spellBlock.hasLevel ? "no_level" : "no_weapon";
-    refuseC5mLine(NEWSPELL_WORD, spellModName(spellBlock.mod), missing, "line=%d name=%s", spellBlock.line, spellBlock.name);
     int causeListed = !spellBlock.hasPath ? spellBlock.badPath : !spellBlock.hasLevel ? spellBlock.badLevel : spellBlock.badWeapon;
+    refuseC5mLine(NEWSPELL_WORD, spellModName(spellBlock.mod), missing, "line=%d%s name=%s", spellBlock.line,
+                  causeListed ? " cause=refused_line" : "", spellBlock.name);
     if (!causeListed)
-        noteSpellProblem(spellBlock.mod, spellBlock.line, "no %s line in %s",
-                         !spellBlock.hasPath ? "path" : !spellBlock.hasLevel ? "level" : "weapon", spellBlock.name);
+        noteSpellProblem(spellBlock.mod, spellBlock.line, "No %s line for spell '%s'",
+                         !spellBlock.hasPath ? "spellpath" : !spellBlock.hasLevel ? "level" : "weapon", spellBlock.name);
 }
 
 static void restoreShippedSpells(const char *reason) {
     finishSpellBlock();
     resetSpellPaths(reason);
     spellProblemCount = 0;
+    tableLeftOut[LEFT_OUT_SPELLS].count = tableLeftOut[LEFT_OUT_SPELL_PATHS].count = 0;
     healArmyReset();
-    if (!spellTable.modSpells) return;
+    spellTable.selectModCount = 0;
+    if (!spellTable.modSpells && !spellTable.changedCount) return;
+    int restored = spellTable.changedCount;
+    for (int s = 0; s < VANILLA_SPELL_COUNT && spellTable.changedCount; s++) {
+        if (!spellTable.changed[s]) continue;
+        *spellSlot(s) = spellTable.shipped[s];
+        spellTable.changed[s] = 0, spellTable.changedCount--;
+        noteContentOriginSpellShipped(s);
+    }
     *spellSlot(VANILLA_SPELL_COUNT) = spellTable.shippedEnd;
     memset(spellSlot(VANILLA_SPELL_COUNT + 1), 0, (size_t)spellTable.modSpells * sizeof(SpellRecord));
-    writeLog("spells_reset", "removed=%d reason=%s", spellTable.modSpells, reason);
+    writeLog("spells_reset", "removed=%d reason=%s restored=%d", spellTable.modSpells, reason, restored);
     spellTable.modSpells = 0;
 }
 
 static void storeSpell(void) {
-    if (spellBlock.slot) {
+    if (spellBlock.slot != SPELL_SLOT_NONE) {
+        if (spellBlock.slot < VANILLA_SPELL_COUNT && !spellTable.changed[spellBlock.slot]) spellTable.changed[spellBlock.slot] = 1, spellTable.changedCount++;
         *spellSlot(spellBlock.slot) = spellBlock.record;
         noteContentOriginSpell(spellBlock.slot, spellBlock.mod, 0);
         return;
@@ -240,7 +260,7 @@ static void storeSpell(void) {
     if (reason) {
         spellBlock.refused = 1;
         refuseC5mLine(NEWSPELL_WORD, mod, reason, "line=%d name=%s", spellBlock.line, spellBlock.name);
-        noteSpellProblem(spellBlock.mod, spellBlock.line, "CoE5SE couldn't add %s to the table", spellBlock.name);
+        noteSpellProblem(spellBlock.mod, spellBlock.line, "Spell '%s' not added", spellBlock.name);
         return;
     }
     int slot = VANILLA_SPELL_COUNT + spellTable.modSpells;
@@ -273,8 +293,9 @@ static int readSpellQuoted(const char **p, char *out, size_t size) {
     const char *start = *p + 1, *end = strchr(start, '"');
     if (!end) return -1;
     size_t len = (size_t)(end - start);
-    snprintf(out, size, "%.*s", (int)(len < size ? len : size - 1), start);
     *p = end + 1;
+    if (!textDraws(start, len)) len = 0;
+    snprintf(out, size, "%.*s", (int)(len < size ? len : size - 1), start);
     return len > INT_MAX ? INT_MAX : (int)len;
 }
 
@@ -289,7 +310,8 @@ static int isSpellBlockEnder(const char *line, size_t len) {
 }
 
 static int startsC5mBlock(const char *line, size_t len) {
-    static const char *const OTHERS[] = {NEWSPELL_WORD, "newplane", "newfaction", "newnametype", "terrainlooks", "battlemap", "newaffliction"};
+    static const char *const OTHERS[] = {NEWSPELL_WORD, SELECTSPELL_WORD, "newplane", "newfaction", "selectfaction", "newnametype", "terrainart", "terrainlooks", "battlemap", "newaffliction", "selectaffliction",
+                                         "selectcorpsetype", "selectnametype", "newvfx", "selectvfx"};
     if (isSpellBlockEnder(line, len)) return 1;
     for (size_t i = 0; i < sizeof OTHERS / sizeof OTHERS[0]; i++)
         if (spellWordIs(line, len, OTHERS[i])) return 1;
@@ -300,7 +322,7 @@ static int spellBlockTakes(const char *word, int mod, int level) {
     if (level != 2) return 0;
     if (!spellBlock.open) {
         refuseC5mLine(word, spellModName(mod), "no_spell_block", "line=%d", G32(RVA_MOD_LINE));
-        noteSpellProblem(mod, G32(RVA_MOD_LINE), "%s outside a newspell block", word);
+        noteSpellProblem(mod, G32(RVA_MOD_LINE), "%s only after newspell or selectspell", word);
         return 0;
     }
     return !spellBlock.refused;
@@ -310,6 +332,16 @@ static void clearParserCurrentRecords(void) {
     static const unsigned int CURRENT[] = {RVA_MONSTER_CURRENT, RVA_WEAPON_CURRENT, RVA_RITUAL_CURRENT, RVA_ITEM_CURRENT,
                                            RVA_CLASS_CURRENT, RVA_TERRAIN_CURRENT, RVA_TERRAIN_GROUP_CURRENT};
     for (size_t i = 0; i < sizeof CURRENT / sizeof CURRENT[0]; i++) G32(CURRENT[i]) = -1;
+}
+
+static void openSpellBlock(int mod) {
+    finishSpellBlock();
+    clearParserCurrentRecords();
+    memset(&spellBlock, 0, sizeof spellBlock);
+    spellBlock.open = 1;
+    spellBlock.mod = mod;
+    spellBlock.line = G32(RVA_MOD_LINE);
+    spellBlock.slot = SPELL_SLOT_NONE;
 }
 
 static const char *newspellRefusal(int mod, int len) {
@@ -323,12 +355,7 @@ static const char *newspellRefusal(int mod, int len) {
 
 static void newspellLine(const char *args, int mod, int level) {
     if (level != 2) return;
-    finishSpellBlock();
-    clearParserCurrentRecords();
-    memset(&spellBlock, 0, sizeof spellBlock);
-    spellBlock.open = 1;
-    spellBlock.mod = mod;
-    spellBlock.line = G32(RVA_MOD_LINE);
+    openSpellBlock(mod);
     const char *p = args;
     int len = readSpellQuoted(&p, spellBlock.name, sizeof spellBlock.name);
     const char *reason = newspellRefusal(mod, len);
@@ -337,27 +364,161 @@ static void newspellLine(const char *args, int mod, int level) {
         refuseC5mLine(NEWSPELL_WORD, spellModName(mod), reason, "line=%d text=%.80s spells=%d cap=%d", spellBlock.line, args,
                       spellTable.modSpells, modSpellCap());
         if (!strcmp(reason, "no_free_slot"))
-            noteNoFreeSlot(mod, spellBlock.line, spellBlock.name);
+            noteTableLeftOut(LEFT_OUT_SPELLS, spellModName(mod));
         else if (!strcmp(reason, "table_unexpected"))
-            noteSpellProblem(mod, spellBlock.line, "the game's spell table isn't as CoE5SE expects");
+            noteSpellProblem(mod, spellBlock.line, "Spells not available on this game version");
         else if (!strcmp(reason, "name_too_long"))
-            noteSpellProblem(mod, spellBlock.line, "a spell name longer than the limit of %d", SPELL_NAME_MAX);
+            noteSpellProblem(mod, spellBlock.line, "Spell name too long, %d characters at most", SPELL_NAME_MAX);
         else
             noteSpellProblem(mod, spellBlock.line, "newspell needs a name in quotes");
     }
 }
 
-static void pathLine(const char *args, int mod, int level) {
-    if (!spellBlockTakes("path", mod, level)) return;
+static int spellByName(const char *name, long long offset) {
+    for (int s = 0; spellSlot(s)->path != SPELL_END_PATH; s++)
+        if (spellSlot(s)->name && !_stricmp(spellSlot(s)->name, name) && !offset--) return s;
+    return -1;
+}
+
+static int spellByNameInPath(const char *name, int path, long long offset) {
+    for (int s = 0; spellSlot(s)->path != SPELL_END_PATH; s++)
+        if (spellSlot(s)->path == path && spellSlot(s)->name && !_stricmp(spellSlot(s)->name, name) && !offset--) return s;
+    return -1;
+}
+
+static int keepSpellSelectMod(int mod) {
+    for (int i = 0; i < spellTable.selectModCount; i++)
+        if (spellTable.selectMods[i] == mod) return 1;
+    if (!growList((void **)&spellTable.selectMods, &spellTable.selectModCapacity, spellTable.selectModCount + 1, sizeof *spellTable.selectMods))
+        return 0;
+    spellTable.selectMods[spellTable.selectModCount++] = mod;
+    return 1;
+}
+
+static int openSelectedSpell(int slot) {
+    if (!keepHealArmyRules(slot)) return 0;
+    spellBlock.slot = slot;
+    spellBlock.record = spellBlock.before.record = *spellSlot(slot);
+    spellBlock.before.changed = slot < VANILLA_SPELL_COUNT && spellTable.changed[slot];
+    readContentOrigin("spell", slot, &spellBlock.before.creator, &spellBlock.before.writer);
+    spellBlock.hasPath = spellBlock.hasLevel = spellBlock.hasWeapon = 1;
+    return 1;
+}
+
+static void refuseSelectedSpell(void) {
+    int slot = spellBlock.slot;
+    spellBlock.refused = 1;
+    *spellSlot(slot) = spellBlock.before.record;
+    if (slot < VANILLA_SPELL_COUNT && spellTable.changed[slot] && !spellBlock.before.changed) spellTable.changed[slot] = 0, spellTable.changedCount--;
+    putHealArmyRulesBack(slot);
+    putContentOriginSpellBack(slot, spellBlock.before.creator, spellBlock.before.writer);
+}
+
+static void matchspellpathLine(const char *args, int mod, int level) {
+    if (!spellBlockTakes(MATCHSPELLPATH_WORD, mod, level)) return;
+    int line = G32(RVA_MOD_LINE);
+    if (!spellBlock.selects) {
+        refuseC5mLine(MATCHSPELLPATH_WORD, spellModName(mod), "no_select", "line=%d name=%s", line, spellBlock.name);
+        noteSpellProblem(mod, line, MATCHSPELLPATH_WORD " only after selectspell");
+        return;
+    }
+    const char *p = args;
+    char path[SPELL_NAME_MAX + 1] = "";
+    int number = -1, slot = -1;
+    const char *reason = matchPlaceProblem(spellBlock.lines, spellBlock.matched);
+    if (!reason && (readSpellQuoted(&p, path, sizeof path) <= 0 || !isLineEnd(p))) reason = "bad_value";
+    if (!reason && (number = spellPathMadeAs(path, 1)) < 0) reason = "unknown_path";
+    if (!reason && (slot = spellByNameInPath(spellBlock.name, number, spellBlock.offset)) < 0) reason = "unknown_spell";
+    if (!reason && !openSelectedSpell(slot)) reason = "out_of_memory";
+    spellBlock.matched = 1;
+    if (!reason) {
+        writeLog("spell_matched", "mod=%s slot=%d name=%s path=%s line=%d", spellModName(mod), slot, spellBlock.record.name, path, line);
+        return;
+    }
+    refuseSelectedSpell();
+    refuseC5mLine(MATCHSPELLPATH_WORD, spellModName(mod), reason, "line=%d name=%s text=%.80s", line, spellBlock.name, args);
+    if (!strcmp(reason, "match_not_first"))
+        noteSpellProblem(mod, line, MATCHSPELLPATH_WORD " only right after selectspell");
+    else if (!strcmp(reason, "second_match"))
+        noteSpellProblem(mod, line, MATCHSPELLPATH_WORD " twice in one block");
+    else if (!strcmp(reason, "bad_value"))
+        noteSpellProblem(mod, line, MATCHSPELLPATH_WORD " needs a magic path's name in quotes");
+    else if (!strcmp(reason, "unknown_path"))
+        noteSpellProblem(mod, line, "No magic path called '%.40s'", path);
+    else if (!strcmp(reason, "unknown_spell") && spellBlock.offset)
+        noteSpellProblem(mod, line, "No spell called '%.47s' in magic path '%.40s' with offset %lld", spellBlock.name, path, spellBlock.offset);
+    else if (!strcmp(reason, "unknown_spell"))
+        noteSpellProblem(mod, line, "No spell called '%.47s' in magic path '%.40s'", spellBlock.name, path);
+    else
+        noteSpellProblem(mod, line, "Spell '%s' not changed", spellBlock.name);
+}
+
+static void matchmodInSpellBlock(const char *args, int mod) {
+    refuseSelectedSpell();
+    refuseC5mLine(MATCH_MOD_WORD, spellModName(mod), "wrong_match", "line=%d name=%s text=%.80s", G32(RVA_MOD_LINE), spellBlock.name, args);
+    noteSpellProblem(mod, G32(RVA_MOD_LINE), "selectspell takes " MATCHSPELLPATH_WORD ", not " MATCH_MOD_WORD);
+}
+
+static void selectspellLine(const char *args, int mod, int level) {
+    if (level != 2) return;
+    openSpellBlock(mod);
+    const char *p = args;
+    long long offset = 0;
+    int len = readSpellQuoted(&p, spellBlock.name, sizeof spellBlock.name), slot = -1;
+    const char *reason = mod < 0 || mod > G32(RVA_MOD_LAST_INDEX) ? "not_in_a_mod" : len <= 0 ? "no_name" : len > SPELL_NAME_MAX ? "name_too_long" : NULL;
+    skipSpaces(&p);
+    if (!reason && *p == '"') reason = "use_matchspellpath";
+    if (!reason && !isLineEnd(p) && (!readSpellNumber(&p, &offset) || offset < 0 || !isLineEnd(p))) reason = "bad_value";
+    if (!reason && !shippedSpellTableReady()) reason = "table_unexpected";
+    if (!reason && (slot = spellByName(spellBlock.name, offset)) < 0) reason = "unknown_spell";
+    if (!reason && !spellTableWritable()) reason = "table_not_writable";
+    if (!reason && (!keepSpellSelectMod(mod) || !openSelectedSpell(slot))) reason = "out_of_memory";
+    if (reason) {
+        spellBlock.refused = 1;
+        refuseC5mLine(SELECTSPELL_WORD, spellModName(mod), reason, "line=%d text=%.80s", spellBlock.line, args);
+        if (!strcmp(reason, "use_matchspellpath"))
+            noteSpellProblem(mod, spellBlock.line, "Write on the next line: " MATCHSPELLPATH_WORD " %.60s", p);
+        else if (!strcmp(reason, "unknown_spell") && offset)
+            noteSpellProblem(mod, spellBlock.line, "No spell called '%.47s' with offset %lld", spellBlock.name, offset);
+        else if (!strcmp(reason, "unknown_spell"))
+            noteSpellProblem(mod, spellBlock.line, "No spell called '%.47s'", spellBlock.name);
+        else if (!strcmp(reason, "name_too_long"))
+            noteSpellProblem(mod, spellBlock.line, "Spell name too long, %d characters at most", SPELL_NAME_MAX);
+        else if (!strcmp(reason, "bad_value"))
+            noteSpellProblem(mod, spellBlock.line, "selectspell takes only a number, 0 or more, after the name");
+        else if (!strcmp(reason, "no_name"))
+            noteSpellProblem(mod, spellBlock.line, "selectspell needs a name in quotes");
+        else if (!strcmp(reason, "table_unexpected"))
+            noteSpellProblem(mod, spellBlock.line, "Spells not available on this game version");
+        else
+            noteSpellProblem(mod, spellBlock.line, "Spell '%s' not changed", spellBlock.name);
+        return;
+    }
+    spellBlock.selects = 1, spellBlock.offset = offset;
+    writeLog("spell_selected", "mod=%s slot=%d name=%s line=%d", spellModName(mod), slot, spellBlock.record.name, spellBlock.line);
+}
+
+static int spellKeepsShippedPlace(const char *word, int isPath, int mod) {
+    int fixed = isPath && spellBlock.slot == 0;
+    if (!fixed && (spellPathsExpanded || spellBlock.slot < 0 || spellBlock.slot >= SPELL_ORDERED_SLOTS)) return 0;
+    refuseC5mLine(word, spellModName(mod), fixed ? "fixed_path" : "paths_not_expanded", "line=%d slot=%d name=%s", G32(RVA_MOD_LINE), spellBlock.slot,
+                  spellBlock.record.name);
+    noteSpellProblem(mod, G32(RVA_MOD_LINE), "No %s change for the game's own spell '%s'", word, spellBlock.record.name);
+    return 1;
+}
+
+static void spellPathWordLine(const char *word, const char *args, int mod, int level) {
+    if (!spellBlockTakes(word, mod, level)) return;
+    if (spellKeepsShippedPlace(word, 1, mod)) return;
     long long path;
     const char *p = args;
     char name[SPELL_NAME_MAX + 1];
     skipSpaces(&p);
     if (*p == '"') {
-        int found = readSpellQuoted(&p, name, sizeof name) > 0 ? spellPathByName(name) : -1;
+        int found = readSpellQuoted(&p, name, sizeof name) > 0 ? spellPathMadeAs(name, 1) : -1;
         if (found < 0) {
-            refuseC5mLine("path", spellModName(mod), "unknown_path", "line=%d text=%.40s", G32(RVA_MOD_LINE), args);
-            noteSpellProblem(mod, G32(RVA_MOD_LINE), "no magic path named '%.40s'", name);
+            refuseC5mLine(word, spellModName(mod), "unknown_path", "line=%d text=%.40s", G32(RVA_MOD_LINE), args);
+            noteSpellProblem(mod, G32(RVA_MOD_LINE), "No magic path called '%.40s'", name);
             spellBlock.badPath = 1;
             return;
         }
@@ -367,8 +528,8 @@ static void pathLine(const char *args, int mod, int level) {
         return;
     }
     if (!readSpellNumber(&p, &path) || path < 0 || path >= spellPathCount()) {
-        refuseC5mLine("path", spellModName(mod), "bad_path", "line=%d text=%.40s", G32(RVA_MOD_LINE), args);
-        noteSpellProblem(mod, G32(RVA_MOD_LINE), "path must be a number from 0 to %d", spellPathCount() - 1);
+        refuseC5mLine(word, spellModName(mod), "bad_path", "line=%d text=%.40s", G32(RVA_MOD_LINE), args);
+        noteSpellProblem(mod, G32(RVA_MOD_LINE), "%s needs a magic path's name or number (0 to %d)", word, spellPathCount() - 1);
         spellBlock.badPath = 1;
         return;
     }
@@ -376,14 +537,17 @@ static void pathLine(const char *args, int mod, int level) {
     spellBlock.hasPath = 1;
     storeSpell();
 }
+static void spellpathLine(const char *args, int mod, int level) { spellPathWordLine("spellpath", args, mod, level); }
+static void pathLine(const char *args, int mod, int level) { spellPathWordLine("path", args, mod, level); }
 
 static void spellLevelLine(const char *args, int mod, int level) {
     if (!spellBlockTakes("level", mod, level)) return;
+    if (spellKeepsShippedPlace("level", 0, mod)) return;
     long long spellLevel;
     const char *p = args;
     if (!readSpellNumber(&p, &spellLevel) || spellLevel < 1 || spellLevel > SPELL_LEVEL_MAX) {
         refuseC5mLine("level", spellModName(mod), "bad_level", "line=%d text=%.40s", G32(RVA_MOD_LINE), args);
-        noteSpellProblem(mod, G32(RVA_MOD_LINE), "level must be 1, 2 or 3");
+        noteSpellProblem(mod, G32(RVA_MOD_LINE), "level needs 1, 2 or 3");
         spellBlock.badLevel = 1;
         return;
     }
@@ -422,9 +586,9 @@ static void weaponLine(const char *args, int mod, int level) {
         if (!strcmp(reason, "bad_weapon"))
             noteSpellProblem(mod, G32(RVA_MOD_LINE), "weapon needs a damage number and a weapon");
         else if (name[0])
-            noteSpellProblem(mod, G32(RVA_MOD_LINE), "no weapon named %.40s", name);
+            noteSpellProblem(mod, G32(RVA_MOD_LINE), "No weapon called '%.40s'", name);
         else
-            noteSpellProblem(mod, G32(RVA_MOD_LINE), "no weapon number %lld", number);
+            noteSpellProblem(mod, G32(RVA_MOD_LINE), "No weapon %lld", number);
         spellBlock.badWeapon = 1;
         return;
     }
@@ -437,6 +601,18 @@ static void weaponLine(const char *args, int mod, int level) {
 static void spellFlagLine(const char *word, unsigned long long bit, int mod, int level) {
     if (!spellBlockTakes(word, mod, level)) return;
     spellBlock.record.flags |= bit;
+    storeSpell();
+}
+
+static void clearspellLine(const char *args, int mod, int level) {
+    if (!spellBlockTakes("clearspell", mod, level)) return;
+    if (!isLineEnd(args)) {
+        refuseC5mLine("clearspell", spellModName(mod), "bad_value", "line=%d text=%.40s", G32(RVA_MOD_LINE), args);
+        noteSpellProblem(mod, G32(RVA_MOD_LINE), "clearspell takes nothing after it");
+        return;
+    }
+    spellBlock.record.flags = 0;
+    dropHealArmyRules(HEAL_ARMY_SPELL, spellBlock.slot);
     storeSpell();
 }
 
@@ -475,8 +651,13 @@ static int spellLineHook(const char *line, size_t len, int mod, int level) {
     spellTable.lastMod = mod;
     const char *args = line + len;
     while (*args == ' ' || *args == '\t') args++;
+    spellBlock.lines += !spellWordIs(line, len, MATCHSPELLPATH_WORD);
     if (healArmyLineHook(line, len, args, mod, level)) return 1;
     if (!spellBlock.open) return 0;
+    if (spellBlock.selects && !spellBlock.refused && level == 2 && spellWordIs(line, len, MATCH_MOD_WORD)) {
+        matchmodInSpellBlock(args, mod);
+        return 1;
+    }
     if (spellWordIs(line, len, "level")) {
         spellLevelLine(args, mod, level);
         return 1;
@@ -489,14 +670,21 @@ static int spellLineHook(const char *line, size_t len, int mod, int level) {
     return 0;
 }
 
+static int finishSpellBlockAtEnd(int mod, int level) {
+    (void)mod;
+    if (level != 2 || !spellBlock.open) return 0;
+    finishSpellBlock();
+    return 1;
+}
+
 static int declinedSpellLine(const char *word, int mod, int level) {
     static int inBlock, blockMod, blockLevel;
     size_t len = strlen(word);
     if (mod != blockMod || level != blockLevel) inBlock = 0;
     blockMod = mod;
     blockLevel = level;
-    if (spellWordIs(word, len, NEWSPELL_WORD)) inBlock = 1;
-    else if (isSpellBlockEnder(word, len)) inBlock = 0;
+    if (spellWordIs(word, len, NEWSPELL_WORD) || spellWordIs(word, len, SELECTSPELL_WORD)) inBlock = 1;
+    else if (isSpellBlockEnder(word, len) || isEndLine(word, len)) inBlock = 0;
     return inBlock && (spellWordIs(word, len, "level") || spellWordIs(word, len, "burnforest"));
 }
 
@@ -525,74 +713,20 @@ static void dropSpellsOfDisabledMods(void) {
             restoreShippedSpells("mod_off");
             return;
         }
-}
-
-// ---- Showing the lines left out ------------------------------------------------------------------
-#define SPELL_PROBLEM_ROWS    10
-#define SPELL_POPUP_LINES     16
-
-#define SPELL_SKIPPED_TIP_FORMAT(log) "%s (%.79s%.79s), line %d: %s. Line skipped; see " log "."
-#define SPELL_PROBLEM_TIP_SIZE        512
-#define SPELL_PROBLEM_ROW_SIZE        256
-
-static void drawSpellProblems(void) {
-    finishSpellBlock();
-    if (!spellProblemCount) return;
-    sectionBegin();
-    sectionHeader("Spell lines left out");
-    char row[SPELL_PROBLEM_ROW_SIZE], tip[SPELL_PROBLEM_TIP_SIZE], label[80];
-    for (int i = 0; i < spellProblemCount && i < SPELL_PROBLEM_ROWS; i++) {
-        const SpellProblem *p = &spellProblems[i];
-        modDisplayName(p->mod, label, sizeof label);
-        snprintf(row, sizeof row, "%.79s%s line %d: %s", p->mod, p->file, p->line, p->text);
-        textButton(0, row);
-        snprintf(tip, sizeof tip, SPELL_SKIPPED_TIP_FORMAT(LOG_SHOWN_PATH), label, p->mod, p->file, p->line, p->text);
-        tooltip(tip);
-    }
-    if (spellProblemCount > SPELL_PROBLEM_ROWS) {
-        snprintf(row, sizeof row, LEFT_OUT_MORE_FORMAT(LOG_SHOWN_PATH), spellProblemCount - SPELL_PROBLEM_ROWS);
-        textButton(0, row);
-    }
-    sectionEnd();
-}
-
-static void popupSpellProblems(void) {
-    static unsigned int shownHash;
-    static char text[POPUP_TEXT_SIZE];
-    finishSpellBlock();
-    if (!spellProblemCount) {
-        shownHash = 0;
-        return;
-    }
-    size_t n = 0;
-    char label[80];
-    const char *lastMod = "";
-    appendText(text, sizeof text, &n, "Spell lines left out:\n");
-    for (int i = 0; i < spellProblemCount && i < SPELL_POPUP_LINES; i++) {
-        const SpellProblem *p = &spellProblems[i];
-        if (strcmp(lastMod, p->mod)) {
-            modDisplayName(p->mod, label, sizeof label);
-            appendText(text, sizeof text, &n, "\n%s\n", label);
-            lastMod = p->mod;
+    for (int i = 0; i < spellTable.selectModCount; i++)
+        if (!modEnabled(spellTable.selectMods[i])) {
+            restoreShippedSpells("mod_off");
+            return;
         }
-        appendText(text, sizeof text, &n, "%s%s line %d: %s\n", p->mod, p->file, p->line, p->text);
-    }
-    if (spellProblemCount > SPELL_POPUP_LINES) appendText(text, sizeof text, &n, "...and %d more.\n", spellProblemCount - SPELL_POPUP_LINES);
-    appendText(text, sizeof text, &n, "\nFull list: Mod Settings, CoE5SE.");
-    unsigned int hash = 2166136261u;
-    for (const char *c = text; *c; c++) hash = (hash ^ (unsigned char)*c) * 16777619u;
-    if (hash == shownHash) return;
-    shownHash = hash;
-    writeLog("spells_left_out_popup", "lines=%d", spellProblemCount);
-    okBox("CoE5SE: Spells left out", text);
 }
 
 static void spellWordsInit(void) {
     spellFindWeapon = GAME_FN(int (*)(const char *), RVA_FIND_WEAPON);
-    int words = apiAddModCommand("newspell", newspellLine) + apiAddModCommand("path", pathLine) +
+    int words = apiAddModCommand("newspell", newspellLine) + apiAddModCommand("spellpath", spellpathLine) + apiAddModCommand("path", pathLine) +
                 apiAddModCommand("weapon", weaponLine) + apiAddModCommand("slowcast", slowcastLine) +
                 apiAddModCommand("notsea", notseaLine) + apiAddModCommand("notunderground", notundergroundLine) +
                 apiAddModCommand("prioritylearn", prioritylearnLine) + apiAddModCommand("heallivingarmy", heallivingarmyLine) +
-                apiAddModCommand("healhumanarmy", healhumanarmyLine);
-    writeResultLog(words == 9, "spell_words_installed", "words=%d of 9", words);
+                apiAddModCommand("healhumanarmy", healhumanarmyLine) + apiAddModCommand("selectspell", selectspellLine) +
+                apiAddModCommand("clearspell", clearspellLine) + apiAddModCommand("matchspellpath", matchspellpathLine);
+    writeResultLog(words == 13, "spell_words_installed", "words=%d of 13", words);
 }

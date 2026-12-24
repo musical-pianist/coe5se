@@ -97,8 +97,7 @@ static void chainBeforePass(int level) {
 
 static void clearChainWords(int weapon) {
     if (weapon < 0 || weapon >= chains.size) return;
-    chains.weapons[weapon][CHAIN_ON] = 0;
-    chains.weapons[weapon][CHAIN_SIDE] = CHAIN_SIDE_ENEMY;
+    memcpy(chains.weapons[weapon], CHAIN_DEFAULTS, sizeof CHAIN_DEFAULTS);
 }
 
 static void chainWordLine(const char *word, const char *args, int mod, int level) {
@@ -269,8 +268,7 @@ static void chainStrikeUnit(int attacker, int weapon, unsigned long long value, 
 // ---- The flight ----------------------------------------------------------------------------------
 
 static int isChainBoltLook(int look) {
-    if (look < 1 || look >= VISUAL_FX_ROWS) return 0;
-    int kind = G32(RVA_VISUAL_FX_TABLE + (size_t)look * VISUAL_FX_SIZE + VISUAL_FX_FLAGS) & 0xff;
+    int kind = lookKindOf(look);
     return kind == 22 || kind == 23;
 }
 
@@ -280,6 +278,7 @@ static void chainHopLooks(int weapon, int *mode, int *look) {
     const unsigned char *w = lookWeaponRecord(weapon);
     *mode = w ? *(const int *)(w + WEAPON_FLYMODE) : 0;
     *look = w ? *(const int *)(w + WEAPON_FLYLOOK) : 0;
+    if (*mode == 1 && *look >= LOOK_NUMBER_BASE) *mode = 2;
     if (*mode >= 1 && (*mode == 1 || *look > 0) && isFlyPair(*mode, *look)) return;
     int bolt = w && isChainBoltLook(*(const int *)(w + WEAPON_LOOK));
     *mode = bolt ? 0 : 5;
@@ -323,6 +322,8 @@ static int launchChainHop(ChainHop *hop) {
                            dy = *flyField(slot, FLY_WEAPON_TO_Y) - *flyField(slot, FLY_WEAPON_FROM_Y);
     chainHopLooks(hop->weapon, &hop->mode, &look);
     chainHopTiming(hop->mode, look, dx * dx + dy * dy, &speed, &wait);
+    const unsigned char *w = lookWeaponRecord(hop->weapon);
+    if (w && look >= LOOK_NUMBER_BASE && *(const int *)(w + WEAPON_FLYMODE) == 1) hop->mode = lookFlyMode(1, look);
     wait += chainHops.launched++ * CHAIN_FLY_APART % CHAIN_FLY_STEPS;
     *flyField(slot, FLY_WEAPON_LOOK) = look;
     *flyField(slot, FLY_WEAPON_SPEED) = speed;

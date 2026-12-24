@@ -501,28 +501,24 @@ static void loadAllPlugins(const char *modDir, const char *source, const char *l
 #include "official_dialog.h"
 #include "official_watch.h"
 
-static OfficialModList officialEnabled, officialDrop;
-static char officialConfigPath[MAX_PATH], officialSessionPath[MAX_PATH], officialDonePath[MAX_PATH];
-
 static void stepOfficialMods(void) {
-    char state[32] = "", notice[MAX_PATH];
-    if (!buildPath(officialConfigPath, sizeof officialConfigPath, __func__, "%s" USER_DIR_SEP CONFIG_FILE, userDir()) ||
-        !coe5seUserFile(OFFICIAL_SESSION_FILE, officialSessionPath, sizeof officialSessionPath) ||
-        !coe5seUserFile(AUTO_ENABLE_DONE_FILE, officialDonePath, sizeof officialDonePath) ||
-        !coe5seUserFile(AUTO_ENABLE_NOTICE_FILE, notice, sizeof notice)) {
+    char config[MAX_PATH], backup[MAX_PATH], session[MAX_PATH], done[MAX_PATH], notice[MAX_PATH];
+    OfficialWatchPaths paths;
+    if (!officialWatchPathsFill(config, backup, session, done, MAX_PATH, &paths) || !coe5seUserFile(AUTO_ENABLE_NOTICE_FILE, notice, sizeof notice)) {
         writeLogError("official_mods", "ok=0 reason=path_too_long");
         return;
     }
-    if (!officialReadSession(officialSessionPath, state, sizeof state, &officialEnabled, &officialDrop)) return;
-    if (strcmp(state, "active")) {
-        remove(officialSessionPath);
-        writeLog("official_session_cleared", "state=%s", state);
+    int mods;
+    const char *reason;
+    OfficialRecovery found = officialSessionRecover(config, backup, session, done, paths.doneText, &mods, &reason);
+    if (found == OFFICIAL_RECOVER_NONE) return;
+    if (found == OFFICIAL_RECOVER_CLEARED) {
+        writeLog("official_session_cleared", "state=%s", reason);
         return;
     }
-    const char *reason = officialSessionRestore(officialConfigPath, officialSessionPath, officialDonePath, AUTO_ENABLE_DONE_TEXT, &officialEnabled);
     remove(notice);
-    if (reason) writeLogError("official_mods_restored", "ok=0 at=next_launch reason=%s", reason);
-    else writeLog("official_mods_restored", "ok=1 at=next_launch mods=%d", officialEnabled.count);
+    if (found == OFFICIAL_RECOVER_FAILED) writeLogError("official_mods_restored", "ok=0 at=next_launch reason=%s", reason);
+    else writeLog("official_mods_restored", "ok=1 at=next_launch mods=%d reason=%s", mods, reason);
 }
 
 #ifdef __APPLE__

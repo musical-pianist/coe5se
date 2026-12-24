@@ -1,5 +1,7 @@
 #pragma once
 
+#include "unseen_letters.h"
+
 #define SETTING_NAME_MAX     32
 #define SETTING_TEXT_MAX     56
 #define SETTING_TIP_MAX      255
@@ -14,7 +16,7 @@ static unsigned int leftOutVersion;
 
 typedef struct {
     const char *reason;
-    char text[80];
+    char text[128];
 } SettingProblem;
 
 static int settingProblemV(SettingProblem *p, const char *reason, const char *fmt, va_list ap) {
@@ -44,7 +46,7 @@ static int checkSettingName(const char *what, const char *name, SettingProblem *
 }
 
 static int checkSettingText(const char *what, const char *text, int max, SettingProblem *p) {
-    if ((!text || !text[0]) && strcmp(what, "tip"))
+    if ((!text || !textDraws(text, strlen(text))) && strcmp(what, "tip"))
         return settingProblem(p, "empty_text", "empty %s", what);
     if (text && (int)strlen(text) > max)
         return settingProblem(p, "text_too_long", "%s over %d characters", what, max);

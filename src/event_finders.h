@@ -114,14 +114,10 @@ static int finderMatches(int u, const EventFinderQuery *q) {
 }
 
 static int finderPickOnSquare(int first, const EventFinderQuery *q) {
-    int n = 0;
+    int matches[FINDER_MATCHES_MAX], n = 0;
     for (int u = first; u != FINDER_NO_UNIT && n < FINDER_MATCHES_MAX; u = finderNext[u])
-        if (finderMatches(u, q)) n++;
-    if (!n) return FINDER_NO_UNIT;
-    int pick = finderRandom(n);
-    for (int u = first; u != FINDER_NO_UNIT; u = finderNext[u])
-        if (finderMatches(u, q) && pick-- == 0) return u;
-    return FINDER_NO_UNIT;
+        if (finderMatches(u, q)) matches[n++] = u;
+    return n ? matches[finderRandom(n)] : FINDER_NO_UNIT;
 }
 
 static FinderKept *finderKept(FinderKept *kept, int *count, int kind, int player, int plane, const char *name, int add) {
@@ -317,7 +313,7 @@ static void eventFindersInit(void) {
 #else
     finderArmyHere = GAME_FN(int (*)(int, int, int), RVA_ARMY_AT_FOR_PLAYER);
 #endif
-    finderUnitState = GAME_FN(unsigned long long (*)(int), RVA_UNIT_STATE_FLAGS);
+    finderUnitState = unitStateThroughSite;
     finderUnitResistances = GAME_FN(unsigned long long (*)(int), RVA_UNIT_RESISTANCES);
     finderTrace = GAME_FN(FinderTraceFn, RVA_TRACE_C);
     finderCountTrace = (const char *)GAME_PTR(RVA_STR_COUNT_UNITS_AT_TRACE);

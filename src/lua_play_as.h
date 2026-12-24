@@ -26,7 +26,7 @@ static int lRunAiTurn(lua_State *L) {
     G8(RVA_TEST_GAME_FLAG) = 0;
 #else
     G32(RVA_TEST_GAME_FLAG) = 0;
-    G32(RVA_AI_PROGRESS_MODE) = 1;   // @platform-split ai_turn_flags: Mac's RVA_AI_PROGRESS_MODE wasn't looked up
+    G32(RVA_AI_PROGRESS_MODE) = 1;   // @platform-split ai_turn_flags: Mac holds RVA_AI_PROGRESS_MODE as a byte with the opposite value, not written there
 #endif
     writeLog("ai_turn_run", "mod=%s player=%lld turn=%d", s ? s->mod : "?", (long long)player, G32(RVA_TURN));
     void (*move)(int) = (void (*)(int))siteEntry(SITE_AI_TURN, GAME_PTR(RVA_AI_MOVE));
@@ -36,15 +36,13 @@ static int lRunAiTurn(lua_State *L) {
     return 1;
 }
 
-// ---- Play as AI's buys: coe5.recruitScreen, and coe5.aiBuyOffer on a human's Recruit screen -------
+// ---- Play as AI's buys: coe5.recruitScreen, and coe5.buyShopOffer on a human's Recruit screen -------
 
 typedef struct {
     int player, x, y, ctrl, latch;
 } RecruitScreen;
 
-// @platform-split recruit_screen_frame: Windows only; Mac's Recruit screen frame wasn't looked up
 static int (*recruitScreenRead)(RecruitScreen *out);
-#ifndef __APPLE__
 static int keyDown(int code) { return code >= 0 && code < KEY_STATE_SIZE && G8(RVA_KEY_STATE + (size_t)code) != 0; }
 static int recruitScreenFromFrame(RecruitScreen *out) {
     uintptr_t sp = luaApi->callerRsp(SITE_RECRUIT_WAIT);
@@ -52,27 +50,25 @@ static int recruitScreenFromFrame(RecruitScreen *out) {
     out->player = *(const int *)(sp + FRAME_RECRUIT_SCREEN_PLAYER);
     out->x = *(const int *)(sp + FRAME_RECRUIT_SCREEN_X);
     out->y = *(const int *)(sp + FRAME_RECRUIT_SCREEN_Y);
+#ifdef __APPLE__
+    if (*(const int *)(sp + FRAME_RECRUIT_SCREEN_LOCATION) < 0) out->x = out->y = -1;
+    out->ctrl = (G8(RVA_KEY_CODE_LEFT_CTRL_SET) && keyDown(KEY_CODE_LEFT_CTRL)) || (G8(RVA_KEY_CODE_RIGHT_CTRL_SET) && keyDown(KEY_CODE_RIGHT_CTRL));
+#else
     out->ctrl = keyDown(G16(RVA_KEY_CODE_LEFT_CTRL)) || keyDown(G16(RVA_KEY_CODE_RIGHT_CTRL));
+#endif
     out->latch = *(const int *)(sp + FRAME_RECRUIT_SCREEN_CLICK_LATCH);
     return 1;
 }
-#endif
 
 static int recruitScreenNow(RecruitScreen *out) {
-#ifndef __APPLE__
     if (!recruitScreenRead) recruitScreenRead = recruitScreenFromFrame;
-#endif
-    if (!luaSiteDepth[SITE_RECRUIT_WAIT] || !recruitScreenRead) return 0;
+    if (!luaSiteDepth[SITE_RECRUIT_WAIT]) return 0;
     return recruitScreenRead(out);
 }
 
 static int lRecruitScreen(lua_State *L) {
     RecruitScreen r = {-1, -1, -1, 0, 0};
-#ifndef __APPLE__
-    if (!recruitScreenRead) recruitScreenRead = recruitScreenFromFrame;
-#endif
     const char *reason = !luaSiteDepth[SITE_RECRUIT_WAIT] ? "outside_recruit_wait"
-                         : !recruitScreenRead             ? "windows_only"
                          : !recruitScreenNow(&r)          ? "no_frame"
                                                           : NULL;
     if (reason) {
@@ -97,26 +93,35 @@ typedef struct {
     void (*resetSquareCache)(void);
 } HumanBuyCalls;
 static HumanBuyCalls humanBuyCalls;
-#ifndef __APPLE__
-static int resourceStockOf(int player, int type) {
-    return GAME_FN(int (*)(int, int, int, int), RVA_RESOURCE_AVAILABLE)(player, type, -1, -1);
+#define SPAWN_SIGHT_RADIUS 3
+#ifdef __APPLE__
+static void updateSightAroundMac(int player, int x, int y) {
+    updateSightHook(player, x - SPAWN_SIGHT_RADIUS, y - SPAWN_SIGHT_RADIUS, x + SPAWN_SIGHT_RADIUS, y + SPAWN_SIGHT_RADIUS);
 }
 #endif
-static const HumanBuyCalls *humanBuyGame(void) {
+// @platform-split recruit_iron_stock: Windows' Recruit screen asks RVA_RESOURCE_AVAILABLE for the iron, so its site answers here too; Mac's reads the player block
+static int resourceStockOf(int player, int type) {
 #ifndef __APPLE__
+    if (type == 1) return resourceAvailableThroughSite(player, type, -1, -1);
+#endif
+    return GAME_FN(int (*)(int, int, int, int), RVA_RESOURCE_AVAILABLE)(player, type, -1, -1);
+}
+static const HumanBuyCalls *humanBuyGame(void) {
     if (!humanBuyCalls.resourceStock) {
         humanBuyCalls.resourceStock = resourceStockOf;
-        humanBuyCalls.resourceAvailable = GAME_FN(int (*)(int, int, int, int), RVA_RESOURCE_AVAILABLE);
+        humanBuyCalls.resourceAvailable = resourceAvailableThroughSite;
+#ifdef __APPLE__
+        humanBuyCalls.updateSightAround = updateSightAroundMac;
+#else
         humanBuyCalls.updateSightAround = GAME_FN(void (*)(int, int, int), RVA_UPDATE_SIGHT_AROUND);
+#endif
         humanBuyCalls.resetSquareCache = GAME_FN(void (*)(void), RVA_RESET_SQUARE_CACHE);
     }
-#endif
-    return humanBuyCalls.resourceStock ? &humanBuyCalls : NULL;
+    return &humanBuyCalls;
 }
 
 static void humanBuyAfter(int player, int x, int y) {
     const HumanBuyCalls *h = humanBuyGame();
-    if (!h || !h->updateSightAround || !h->resetSquareCache) return;
     h->updateSightAround(player, x, y);
     h->resetSquareCache();
 }
@@ -125,7 +130,6 @@ static void humanBuyAfter(int player, int x, int y) {
 
 static const char *humanBuyRefusal(const AiRecruitCalls *g, int player, int offer, int x, int y) {
     const HumanBuyCalls *h = humanBuyGame();
-    if (!h) return "windows_only";
     int count = PSLOT32(RVA_SHOP_OFFER_COUNTS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE);
     int flags = PSLOT32(RVA_SHOP_OFFER_FLAGS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE);
     const int *costs = (const int *)playerSlotAddress(RVA_SHOP_COSTS + (size_t)offer * SHOP_COST_COUNT * 4, player, PLAYER_BLOCK_SIZE);
@@ -142,7 +146,8 @@ static const char *humanBuyRefusal(const AiRecruitCalls *g, int player, int offe
                : available == -3 ? "sold_out"
                : available == -5 ? "not_here"
                                  : "not_possible";
-    if (count == -1) return "item";
+    if (count == -1)
+        return bestShopItemReceiver(g, player, PSLOT32(RVA_SHOP_OFFERS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE), x, y) < 0 ? "no_receiver" : NULL;
     if (available == 1) return "too_few_to_upgrade";
     return NULL;
 }

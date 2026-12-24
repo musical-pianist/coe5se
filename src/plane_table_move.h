@@ -18,6 +18,7 @@ _Static_assert(PLANE_RECORDS_MOVED <= 0x7f, "the Windows count checks hold it in
 static int planeTableMoved;
 static unsigned char *movedPlaneTable, *movedPlaneCameraX, *movedPlaneCameraY;
 static unsigned char *movedPlaneBuilt;
+static unsigned char *movedPlaneDirty;
 
 static const struct { unsigned int rva; int entry; } PLANE_ARRAYS[PLANE_GROUP_COUNT] = {
     [PLANE_GROUP_TABLE] = {RVA_PLANES, PLANE_SIZE},       [PLANE_GROUP_CAMERA_X] = {RVA_PLANE_CAMERA_X, 4},
@@ -46,7 +47,12 @@ static unsigned char *planeGroupOld(int group) { return gameBase + PLANE_ARRAYS[
 static void finishPlaneArraysMove(unsigned char *const arrays[PLANE_GROUP_COUNT]) {
     for (int g = 0; g < PLANE_GROUP_COUNT; g++) memcpy(arrays[g], planeGroupOld(g), (size_t)PLANE_RECORDS_GAME * (size_t)PLANE_ARRAYS[g].entry);
     movedPlaneTable = arrays[PLANE_GROUP_TABLE], movedPlaneCameraX = arrays[PLANE_GROUP_CAMERA_X], movedPlaneCameraY = arrays[PLANE_GROUP_CAMERA_Y];
-    movedPlaneBuilt = arrays[PLANE_GROUP_BG_BUILT];
+    movedPlaneBuilt = arrays[PLANE_GROUP_BG_BUILT], movedPlaneDirty = arrays[PLANE_GROUP_BG_DIRTY];
+}
+
+static void markPlaneImageDirty(int plane) {
+    int one = 1;
+    memcpy((planeTableMoved ? movedPlaneDirty : GAME_PTR(RVA_MAP_BG_DIRTY)) + 4 * (size_t)plane, &one, 4);
 }
 
 #ifndef __APPLE__
@@ -154,7 +160,7 @@ static int installPlaneTableMove(void) {
         return 0;
     }
     unsigned char *moved[3] = {movedPlaneTable, movedPlaneCameraX, movedPlaneCameraY};
-    unsigned char *movedBuilt = movedPlaneBuilt;
+    unsigned char *movedBuilt = movedPlaneBuilt, *movedDirty = movedPlaneDirty;
     finishPlaneArraysMove(arrays);
     for (int i = 0; i < planeMoveWriteCount; i++) {
         size_t n = (size_t)planeMoveWrites[i].size;
@@ -163,7 +169,7 @@ static int installPlaneTableMove(void) {
         for (int j = i; j >= 0; j--) writeGameCode(planeMoveWrites[j].at, &planeMoveWrites[j].old, (size_t)planeMoveWrites[j].size);
         closeGameCode();
         writeLogError("plane_table_not_moved", "reason=code_unwritable sites=%d of %d", matched, PLANE_MOVE_SITE_COUNT);
-        movedPlaneTable = moved[0], movedPlaneCameraX = moved[1], movedPlaneCameraY = moved[2], movedPlaneBuilt = movedBuilt;
+        movedPlaneTable = moved[0], movedPlaneCameraX = moved[1], movedPlaneCameraY = moved[2], movedPlaneBuilt = movedBuilt, movedPlaneDirty = movedDirty;
         VirtualFree(block, 0, MEM_RELEASE);
         return 0;
     }
@@ -247,11 +253,11 @@ static int writePlaneWords(void) {
         uintptr_t page = (uintptr_t)planeMoveWrites[i].at & ~(uintptr_t)MAC_PAGE_MASK;
         int end = i;
         while (end < planeMoveWriteCount && ((uintptr_t)planeMoveWrites[end].at & ~(uintptr_t)MAC_PAGE_MASK) == page) end++;
-        if (mach_vm_protect(mach_task_self(), page, MAC_PAGE_MASK + 1, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY)) return i;
+        unsigned char *copy = copyGameCodePages(page, MAC_PAGE_MASK + 1);
+        if (!copy) return i;
         for (int k = i; k < end; k++)
-            if (!stepPointHolding(planeMoveWrites[k].at)) memcpy(planeMoveWrites[k].at, &planeMoveWrites[k].word, 4);
-        if (mach_vm_protect(mach_task_self(), page, MAC_PAGE_MASK + 1, FALSE, VM_PROT_READ | VM_PROT_EXECUTE)) return i;
-        sys_icache_invalidate((void *)page, MAC_PAGE_MASK + 1);
+            if (!stepPointHolding(planeMoveWrites[k].at)) memcpy(copy + ((uintptr_t)planeMoveWrites[k].at - page), &planeMoveWrites[k].word, 4);
+        if (!putGameCodePages(page, copy, MAC_PAGE_MASK + 1)) return i;
         i = end;
     }
     return i;
@@ -285,14 +291,14 @@ static int installPlaneTableMove(void) {
         return 0;
     }
     unsigned char *moved[3] = {movedPlaneTable, movedPlaneCameraX, movedPlaneCameraY};
-    unsigned char *movedBuilt = movedPlaneBuilt;
+    unsigned char *movedBuilt = movedPlaneBuilt, *movedDirty = movedPlaneDirty;
     finishPlaneArraysMove(arrays);
     int written = writePlaneWords();
     if (written != planeMoveWriteCount) {
         for (int j = 0; j < planeMoveWriteCount; j++) writeGameCode(planeMoveWrites[j].at, &planeMoveWrites[j].old, 4);
         writeLogError("plane_table_not_moved", "reason=code_unwritable va=0x%llx sites=%d of %d",
                  (unsigned long long)(planeMoveWrites[written].at - gameBase) + 0x100000000ULL, matched, PLANE_MOVE_SITE_COUNT);
-        movedPlaneTable = moved[0], movedPlaneCameraX = moved[1], movedPlaneCameraY = moved[2], movedPlaneBuilt = movedBuilt;
+        movedPlaneTable = moved[0], movedPlaneCameraX = moved[1], movedPlaneCameraY = moved[2], movedPlaneBuilt = movedBuilt, movedPlaneDirty = movedDirty;
         mach_vm_deallocate(mach_task_self(), (mach_vm_address_t)memory, total);
         return 0;
     }

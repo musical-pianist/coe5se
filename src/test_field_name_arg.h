@@ -1,6 +1,8 @@
 #pragma once
 #include <stddef.h>
 
+#include "unseen_letters.h"
+
 #define TEST_FIELD_NAME_BYTES 47
 static const char *testFieldNameProblem(const unsigned char *text, size_t length) {
     if (length > TEST_FIELD_NAME_BYTES) return "name_too_long";
@@ -24,7 +26,7 @@ static const char *testFieldNameProblem(const unsigned char *text, size_t length
             if ((cp >= 0x80 && cp < 0xa0) || cp == 0x2028 || cp == 0x2029 ||
                 (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069)) return "name_control";
         }
-        if (cp != ' ' && cp != 0xa0) visible = 1;
+        if (cp != ' ' && cp != 0xa0 && !letterHasNoWidth(cp)) visible = 1;
     }
     return length && !visible ? "name_whitespace" : NULL;
 }

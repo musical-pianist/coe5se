@@ -1,6 +1,7 @@
 #pragma once
 
-#define TERRAINLOOKS_WORD          "terrainlooks"
+#define TERRAIN_ART_WORD           "terrainart"
+#define TERRAIN_ART_FIRST_WORD     "terrainlooks"
 #define TERRAIN_LOOKS_SPRITES_MAX  64
 #define TERRAIN_PICTURES_MAX       (SPRITES_PER_KIND - TREE_TRS_SPRITES)
 #define TERRAIN_VANILLA_LAST       (TERRAIN_TRS_SPRITES - 1)
@@ -9,6 +10,7 @@
 #define TERRAIN_FOREST             2
 #define TERRAIN_ENCHANTED_FOREST   8
 #define TERRAIN_DEAD_FOREST        36
+#define TERRAIN_SHADOW_WOOD        37
 #define TERRAIN_RIVER              67
 #define TERRAIN_FROZEN_RIVER       75
 #define SPRITE_MODE_MAP            4
@@ -31,6 +33,8 @@ typedef struct {
     char file[MAX_PATH];
     int line, script;
     int from;
+    int order;
+    int rank;
     int terrain;
     int ground, decor;
     int groundPicture;
@@ -40,11 +44,13 @@ typedef struct {
     unsigned short spriteMap[TREE_TRS_SPRITES];
 } TerrainLooks;
 static TerrainLooks *terrainLooks;
-static int terrainLooksCount, terrainLooksCapacity;
+static int terrainLooksCount, terrainLooksCapacity, terrainLooksOrder;
 
 static int terrainGroundAs[TERRAIN_TABLE_MAX];
 static int terrainSnowAs[TERRAIN_TABLE_MAX];
 static short terrainLooksAt[TERRAIN_TABLE_MAX];
+static short terrainUnderAs[TERRAIN_TABLE_MAX];
+static short squareGroundUnder[MAP_COLUMNS_MAX * MAP_COLUMN_SQUARES];
 static int terrainGroundHook, terrainDecorHook;
 
 typedef void (*MapDecorationsFn)(int plane, int x, int y, int terrain);
@@ -52,14 +58,15 @@ static MapDecorationsFn terrainDecorationsForTests;
 static int (*terrainSpriteReplaceForTests)(int kind, int sprite, const char *path);
 
 // ---- Pictures ----------------------------------------------------------------------------------
+static const unsigned char PNG_SIGNATURE[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+
 static int readImageSize(const char *path, int *w, int *h) {
     unsigned char head[24];
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
     size_t got = fread(head, 1, sizeof head, f);
     fclose(f);
-    static const unsigned char PNG[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
-    if (got >= 24 && !memcmp(head, PNG, sizeof PNG)) {
+    if (got >= 24 && !memcmp(head, PNG_SIGNATURE, sizeof PNG_SIGNATURE)) {
         *w = (int)((unsigned)head[16] << 24 | (unsigned)head[17] << 16 | (unsigned)head[18] << 8 | head[19]);
         *h = (int)((unsigned)head[20] << 24 | (unsigned)head[21] << 16 | (unsigned)head[22] << 8 | head[23]);
         return *w > 0 && *h > 0;
@@ -69,6 +76,31 @@ static int readImageSize(const char *path, int *w, int *h) {
         return *w > 0 && *h > 0;
     }
     return 0;
+}
+
+static int isWholeTga(const unsigned char *file, size_t size) {
+    if (size < 18 || file[1] || (file[2] != 2 && file[2] != 10) || (file[16] != 24 && file[16] != 32)) return 0;
+    size_t pixels = (size_t)(file[12] | file[13] << 8) * (size_t)(file[14] | file[15] << 8), bytes = file[16] / 8u, at = 18u + file[0];
+    if (file[2] == 2) return at + pixels * bytes <= size;
+    while (pixels) {
+        if (at >= size) return 0;
+        size_t n = (file[at] & 0x7fu) + 1u;
+        at += 1 + (file[at] & 0x80 ? 1 : n) * bytes;
+        pixels -= n < pixels ? n : pixels;
+    }
+    return at <= size;
+}
+
+static int isWholePictureFile(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    long size = !fseek(f, 0, SEEK_END) ? ftell(f) : -1;
+    unsigned char *file = size > 0 && !fseek(f, 0, SEEK_SET) ? malloc((size_t)size) : NULL;
+    int whole = file && fread(file, 1, (size_t)size, f) == (size_t)size &&
+                ((size >= 24 && !memcmp(file, PNG_SIGNATURE, sizeof PNG_SIGNATURE)) || isWholeTga(file, (size_t)size));
+    free(file);
+    fclose(f);
+    return whole;
 }
 
 static int isPowerOfTwo(int n) { return n > 0 && !(n & (n - 1)); }
@@ -88,7 +120,7 @@ static int addTerrainPictureAs(const char *path, int fit) {
 
 static const char *checkTerrainPicture(const char *folder, const char *spec, int ground, char *path, size_t size, int *w, int *h) {
     const char *reason = strlen(spec) > PLANE_ICON_SPEC_MAX ? "bad_icon" : findModImage(folder, spec, path, size);
-    if (!reason && !readImageSize(path, w, h)) reason = "bad_picture";
+    if (!reason && (!readImageSize(path, w, h) || !isWholePictureFile(path))) reason = "bad_picture";
     if (!reason && ground == 1 && !endsWith(path, ".tga")) reason = "not_a_tga";
     if (!reason && ground == 1 && (!isPowerOfTwo(*w) || !isPowerOfTwo(*h))) reason = "size_not_power_of_two";
     return reason;
@@ -111,6 +143,11 @@ static int terrainPictureSprite(int pic) {
     int *const *replaced = (int *const *)GAME_PTR(RVA_SPRITE_REPLACED);
     const int *list = replaced[SPRITE_KIND_TREE];
     if (t->registered > 0 && list && list[sprite] >= 0) return sprite;
+    if (!isWholePictureFile(t->path)) {
+        t->registered = -1;
+        writeLogWarning("terrain_sprite_refused", "reason=bad_picture sprite=%d path=%s", sprite, t->path);
+        return -1;
+    }
     char fitted[MAX_PATH];
     const char *path = t->path;
     if (t->fit) {
@@ -138,7 +175,7 @@ static int terrainPictureSprite(int pic) {
     return sprite;
 }
 
-// ---- Declarations: the words' and coe5.setTerrainLooks ----------------------------------------------
+// ---- Declarations: the words' and coe5.setTerrainArt ----------------------------------------------
 typedef struct {
     int terrain, ground, decor, groundPicture, spriteCount;
     short spriteFrom[TERRAIN_LOOKS_SPRITES_MAX];
@@ -154,16 +191,30 @@ static int installTerrainGroundHook(void);
 static int installTerrainDecorHook(void);
 static int installTerrainCompositeHook(void);
 static int installBattleBackgroundHook(void);
+static int terrainUnderHooks;
+static int installTerrainUnderHooks(void);
+static void rebuildTerrainUnder(void);
+static int terrainGroundLooks(int x, int y);
 static void rebuildTerrainLooks(void);
 static void terrainScatterBeforePass(int level);
 static void terrainScatterAfterPass(int level);
 static void markScriptScatterRestarting(const char *mod);
 static void markScriptForestRestarting(const char *mod);
+static int scatterModRank(const char *mod);
+
+static int terrainLooksLater(const TerrainLooks *a, const TerrainLooks *b) {
+    if (a->rank != b->rank) return a->rank > b->rank;
+    if (a->script != b->script && !strcmp(a->mod, b->mod)) return a->script;
+    return a->order > b->order;
+}
 
 static TerrainLooks *findTerrainLooks(int terrain) {
-    for (int i = 0; i < terrainLooksCount; i++)
-        if (terrainLooks[i].terrain == terrain && terrainLooks[i].from != TERRAIN_LOOKS_EARLIER_PASS) return &terrainLooks[i];
-    return NULL;
+    TerrainLooks *stands = NULL;
+    for (int i = 0; i < terrainLooksCount; i++) {
+        TerrainLooks *t = &terrainLooks[i];
+        if (t->terrain == terrain && t->from != TERRAIN_LOOKS_EARLIER_PASS && (!stands || terrainLooksLater(t, stands))) stands = t;
+    }
+    return stands;
 }
 
 static void markScriptLooksRestarting(const char *mod) {
@@ -179,19 +230,21 @@ static const char *declareTerrainLooks(const char *mod, const TerrainLooksFields
     if (f->groundPicture >= 0 && f->ground < 0) return "no_ground";
     if (f->spriteCount && f->decor < 0) return "no_decor";
     if (f->ground < 0 && f->decor < 0) return "no_looks";
-    if (findTerrainLooks(f->terrain)) return "looks_taken";
     if (f->ground >= 0 && !installTerrainGroundHook()) return "hook_not_installed";
     if (f->groundPicture >= 0 && (!installTerrainCompositeHook() || !installBattleBackgroundHook())) return "hook_not_installed";
+    if (f->ground >= 0) installTerrainUnderHooks();
     if (f->decor >= 0 && !installTerrainDecorHook()) return "hook_not_installed";
-    int again = -1;
-    for (int i = 0; i < terrainLooksCount && again < 0; i++)
-        if (terrainLooks[i].terrain == f->terrain && terrainLooks[i].from == TERRAIN_LOOKS_EARLIER_PASS && !strcmp(terrainLooks[i].mod, mod)) again = i;
-    if (again < 0 && !growList((void **)&terrainLooks, &terrainLooksCapacity, terrainLooksCount + 1, sizeof *terrainLooks)) return "out_of_memory";
-    TerrainLooks *t = &terrainLooks[again >= 0 ? again : terrainLooksCount++];
+    int own = -1;
+    for (int i = 0; i < terrainLooksCount && own < 0; i++)
+        if (terrainLooks[i].terrain == f->terrain && terrainLooks[i].script == script && !strcmp(terrainLooks[i].mod, mod)) own = i;
+    int replaced = own >= 0 && terrainLooks[own].from != TERRAIN_LOOKS_EARLIER_PASS;
+    if (own < 0 && !growList((void **)&terrainLooks, &terrainLooksCapacity, terrainLooksCount + 1, sizeof *terrainLooks)) return "out_of_memory";
+    TerrainLooks *t = &terrainLooks[own >= 0 ? own : terrainLooksCount++];
     memset(t, 0, sizeof *t);
     snprintf(t->mod, sizeof t->mod, "%s", mod);
     snprintf(t->file, sizeof t->file, "%s", file);
     t->line = line, t->script = script, t->from = script ? 0 : TERRAIN_LOOKS_FROM_WORDS;
+    t->order = ++terrainLooksOrder, t->rank = scatterModRank(mod);
     t->terrain = f->terrain, t->ground = f->ground, t->decor = f->decor, t->groundPicture = f->groundPicture;
     t->spriteCount = f->spriteCount;
     memcpy(t->spriteFrom, f->spriteFrom, sizeof t->spriteFrom);
@@ -200,6 +253,13 @@ static const char *declareTerrainLooks(const char *mod, const TerrainLooksFields
     writeLog("terrain_looks_declared", "mod=%s terrain=%d ground=%d picture=%s decor=%d sprites=%d script=%d", mod, t->terrain, t->ground,
              t->groundPicture >= 0 ? terrainPictures[t->groundPicture].path : "-", t->decor, t->spriteCount, script);
     rebuildTerrainLooks();
+    const TerrainLooks *stands = findTerrainLooks(t->terrain);
+    if (replaced) writeLog("terrain_looks_replaced", "terrain=%d mod=%s script=%d by=%s by_script=%d line=%d", t->terrain, mod, script, mod, script, line);
+    for (int i = 0; i < terrainLooksCount; i++) {
+        const TerrainLooks *o = &terrainLooks[i];
+        if (o == stands || o->terrain != t->terrain || o->from == TERRAIN_LOOKS_EARLIER_PASS) continue;
+        writeLog("terrain_looks_replaced", "terrain=%d mod=%s script=%d by=%s by_script=%d line=%d", o->terrain, o->mod, o->script, stands->mod, stands->script, stands->line);
+    }
     return NULL;
 }
 
@@ -213,16 +273,22 @@ static void rebuildTerrainLooks(void) {
     for (int i = 0; i < terrainLooksCount; i++) {
         const TerrainLooks *t = &terrainLooks[i];
         if (t->from == TERRAIN_LOOKS_EARLIER_PASS) continue;
-        terrainLooksAt[t->terrain] = (short)(i + 1);
-        if (t->ground < 0) continue;
+        int at = terrainLooksAt[t->terrain];
+        if (!at || terrainLooksLater(t, &terrainLooks[at - 1])) terrainLooksAt[t->terrain] = (short)(i + 1);
+    }
+    for (int i = 0; i < terrainLooksCount; i++) {
+        const TerrainLooks *t = &terrainLooks[i];
+        if (terrainLooksAt[t->terrain] != i + 1 || t->from == TERRAIN_LOOKS_EARLIER_PASS || t->ground < 0) continue;
         terrainGroundAs[t->terrain] = t->ground;
         terrainSnowAs[t->terrain] = snowTerrainFor(t->terrain, t->ground);
     }
+    rebuildTerrainUnder();
 }
 
-// ---- The terrainlooks block --------------------------------------------------------------------
+// ---- The terrainart block --------------------------------------------------------------------
 static struct {
     int open, refused, mod, line;
+    const char *word;
     unsigned int fileId;
     char file[MAX_PATH];
     TerrainLooksFields f;
@@ -237,7 +303,8 @@ static int isTerrainLooksWord(const char *line, size_t len) {
 }
 
 static void refuseLooksLine(const char *word, int mod, const char *reason, const char *what, const char *args) {
-    refuseC5mLine(word, spellModName(mod), reason, "line=%d terrain=%d text=%.60s", G32(RVA_MOD_LINE), looksBlock.f.terrain, args);
+    refuseC5mLine(word, spellModName(mod), reason, "line=%d terrain=%d text=%.60s cause=%s", G32(RVA_MOD_LINE), looksBlock.f.terrain, args,
+                  strcmp(reason, "too_many_pictures") ? "-" : CAUSE_ALL_MODS);
     if (!strcmp(reason, "unknown_terrain")) addPlaneProblem(0, spellModName(mod), (const char *)GAME_PTR(RVA_EVENT_FILE), G32(RVA_MOD_LINE), "No terrain called %.60s", what);
     else if (!strcmp(reason, "icon_not_found") || !strcmp(reason, "icon_wrong_case"))
         addPlaneProblem(0, spellModName(mod), (const char *)GAME_PTR(RVA_EVENT_FILE), G32(RVA_MOD_LINE), "No picture '%.60s'", what);
@@ -258,17 +325,17 @@ static void finishLooksBlock(void) {
     if (looksBlock.refused) return;
     const char *mod = spellModName(looksBlock.mod);
     const char *reason = declareTerrainLooks(mod, &looksBlock.f, 0, looksBlock.file, looksBlock.line);
-    if (reason) refuseC5mLine(TERRAINLOOKS_WORD, mod, reason, "line=%d terrain=%d", looksBlock.line, looksBlock.f.terrain);
+    if (reason) refuseC5mLine(looksBlock.word, mod, reason, "line=%d terrain=%d", looksBlock.line, looksBlock.f.terrain);
 }
 
-static void terrainlooksLine(const char *args, int mod, int level) {
+static void openLooksBlock(const char *word, const char *args, int mod, int level) {
     if (level != 2) return;
     finishSpellBlock();
     finishLooksBlock();
     clearParserCurrentRecords();
     memset(&looksBlock, 0, sizeof looksBlock);
     clearTerrainLooksFields(&looksBlock.f);
-    looksBlock.open = 1, looksBlock.mod = mod, looksBlock.line = G32(RVA_MOD_LINE), looksBlock.fileId = modFileNow();
+    looksBlock.word = word, looksBlock.open = 1, looksBlock.mod = mod, looksBlock.line = G32(RVA_MOD_LINE), looksBlock.fileId = modFileNow();
     snprintf(looksBlock.file, sizeof looksBlock.file, "%s", (const char *)GAME_PTR(RVA_EVENT_FILE));
     const char *p = args, *why = NULL;
     looksBlock.f.terrain = readPlaneTerrain(&p, &why);
@@ -280,9 +347,11 @@ static void terrainlooksLine(const char *args, int mod, int level) {
         char what[TERRAIN_NAME_SIZE + 4];
         snprintf(what, sizeof what, "%.*s", (int)strcspn(args, "\r\n"), args);
         looksBlock.refused = 1;
-        refuseLooksLine(TERRAINLOOKS_WORD, mod, reason, what, args);
+        refuseLooksLine(word, mod, reason, what, args);
     }
 }
+static void terrainartLine(const char *args, int mod, int level) { openLooksBlock(TERRAIN_ART_WORD, args, mod, level); }
+static void terrainlooksLine(const char *args, int mod, int level) { openLooksBlock(TERRAIN_ART_FIRST_WORD, args, mod, level); }
 
 static int readLooksVanillaTerrain(const char *word, const char **p, int mod, const char *args) {
     const char *start = *p, *why = NULL;
@@ -296,23 +365,32 @@ static int readLooksVanillaTerrain(const char *word, const char **p, int mod, co
     return terrain;
 }
 
+static int readLooksGroundPicture(const char *word, const char *p, int mod, const char *args) {
+    char spec[PLANE_ICON_SPEC_MAX + 2];
+    int picture = -1, len = readSpellQuoted(&p, spec, sizeof spec);
+    const char *reason = len <= 0 ? "no_name" : findTerrainPicture(modFolder(mod), spec, 1, &picture);
+    if (!reason) return picture;
+    refuseLooksLine(word, mod, reason, spec, args);
+    return -1;
+}
+
 static void terraingroundLine(const char *args, int mod, int level) {
     if (!looksBlockTakes("terrainground", mod, level, args)) return;
     const char *p = args;
     int ground = readLooksVanillaTerrain("terrainground", &p, mod, args);
     if (ground < 0) return;
-    char spec[PLANE_ICON_SPEC_MAX + 2];
-    int picture = -1;
     skipSpaces(&p);
-    if (*p == '"') {
-        int len = readSpellQuoted(&p, spec, sizeof spec);
-        const char *reason = len <= 0 ? "no_name" : findTerrainPicture(modFolder(mod), spec, 1, &picture);
-        if (reason) {
-            refuseLooksLine("terrainground", mod, reason, spec, args);
-            return;
-        }
+    looksBlock.f.ground = ground, looksBlock.f.groundPicture = *p == '"' ? readLooksGroundPicture("terrainground", p, mod, args) : -1;
+    openFirstLine(SECOND_GROUND, 0, "terrainground", args, mod);
+}
+
+static void terrainArtSprLine(const char *args, int mod) {
+    if (!looksBlockTakes("spr", mod, 2, args)) return;
+    if (!isUnderFirstLine(SECOND_GROUND, mod)) {
+        refuseLooksLine("spr", mod, "no_terrainground", "", args);
+        return;
     }
-    looksBlock.f.ground = ground, looksBlock.f.groundPicture = picture;
+    looksBlock.f.groundPicture = readLooksGroundPicture("spr", args, mod, args);
 }
 
 static void terraindecorLine(const char *args, int mod, int level) {
@@ -347,24 +425,18 @@ static const char *terrainLooksLineHook(const char *line, size_t len, int mod, i
         finishLooksBlock();
         return line;
     }
-    if (spellWordIs(line, len, "end")) {
+    if (isEndLine(line, len)) {
         finishLooksBlock();
+        return NULL;
+    }
+    if (spellWordIs(line, len, "spr")) {
+        const char *args = line + len;
+        skipSpaces(&args);
+        terrainArtSprLine(args, mod);
         return NULL;
     }
     if (!isTerrainLooksWord(line, len)) finishLooksBlock();
     return line;
-}
-
-static int declinedTerrainLooksLine(const char *line, size_t len, int mod, int level) {
-    static int inBlock, blockMod, blockLevel;
-    if (mod != blockMod || level != blockLevel) inBlock = 0;
-    blockMod = mod, blockLevel = level;
-    if (spellWordIs(line, len, TERRAINLOOKS_WORD)) inBlock = 1;
-    else if (inBlock && spellWordIs(line, len, "end")) {
-        inBlock = 0;
-        return 1;
-    } else if (!isTerrainLooksWord(line, len)) inBlock = 0;
-    return 0;
 }
 
 static void terrainLooksBeforePass(int level) {
@@ -401,13 +473,31 @@ static size_t writeTerrainGroundStubWin(unsigned char *stub, const unsigned char
     unsigned char *p = stub;
     memcpy(p, at, GROUND_TERRAIN_FIRST);
     p += GROUND_TERRAIN_FIRST;
+    *p++ = 0x78; *p++ = 0x4f;
     *p++ = 0x41; *p++ = 0x81; *p++ = 0xf9;
     int max = TERRAIN_TABLE_MAX;
     memcpy(p, &max, 4);
     p += 4;
-    *p++ = 0x73; *p++ = 0x0e;
+    *p++ = 0x73; *p++ = 0x46;
+    *p++ = 0x4b; *p++ = 0x8d; *p++ = 0x0c; *p++ = 0xa4;
+    *p++ = 0x48; *p++ = 0xc1; *p++ = 0xe1; *p++ = 0x05;
+    *p++ = 0x48; *p++ = 0x03; *p++ = 0xcf;
     *p++ = 0x48; *p++ = 0xb8;
-    uintptr_t table = (uintptr_t)terrainGroundAs;
+    uintptr_t underAs = (uintptr_t)terrainUnderAs, under = (uintptr_t)squareGroundUnder, table = (uintptr_t)terrainGroundAs;
+    memcpy(p, &underAs, 8);
+    p += 8;
+    *p++ = 0x42; *p++ = 0x0f; *p++ = 0xbf; *p++ = 0x04; *p++ = 0x48;
+    *p++ = 0x48; *p++ = 0xba;
+    memcpy(p, &under, 8);
+    p += 8;
+    *p++ = 0x85; *p++ = 0xc0;
+    *p++ = 0x78; *p++ = 0x06;
+    *p++ = 0x66; *p++ = 0x89; *p++ = 0x04; *p++ = 0x4a;
+    *p++ = 0xeb; *p++ = 0x0a;
+    *p++ = 0x0f; *p++ = 0xb7; *p++ = 0x04; *p++ = 0x4a;
+    *p++ = 0x85; *p++ = 0xc0;
+    *p++ = 0x44; *p++ = 0x0f; *p++ = 0x45; *p++ = 0xc8;
+    *p++ = 0x48; *p++ = 0xb8;
     memcpy(p, &table, 8);
     p += 8;
     *p++ = 0x46; *p++ = 0x8b; *p++ = 0x0c; *p++ = 0x88;
@@ -445,18 +535,31 @@ static int patchTerrainGround(void) {
     return 1;
 }
 #else
-#define TERRAIN_GROUND_STUB_WORDS 10
+#define TERRAIN_GROUND_STUB_WORDS 24
 
-static void writeTerrainGroundStubMac(uint32_t code[TERRAIN_GROUND_STUB_WORDS], const unsigned char *stub, const unsigned char *at, uint64_t table) {
-    code[0] = 0x37f800abu;
+static void writeTerrainGroundStubMac(uint32_t code[TERRAIN_GROUND_STUB_WORDS], const unsigned char *stub, const unsigned char *at, uint64_t underAs,
+                                      uint64_t under, uint64_t table) {
+    code[0] = 0x37f8020bu;
     code[1] = 0x7100001fu | ((uint32_t)TERRAIN_TABLE_MAX << 10) | (11u << 5);
-    code[2] = 0x54000062u;
-    code[3] = 0x580000acu;
-    code[4] = 0xb86b598bu;
-    memcpy(&code[5], at, 4);
-    code[6] = 0x14000000u | ((uint32_t)(((at + 4) - (stub + 24)) >> 2) & 0x3ffffffu);
-    code[7] = 0xd503201fu;
-    memcpy(&code[8], &table, 8);
+    code[2] = 0x540001c2u;
+    code[3] = 0x580001ecu;
+    code[4] = 0x78eb598du;
+    code[5] = 0x5280000eu | ((uint32_t)MAP_COLUMN_SQUARES << 5);
+    code[6] = 0x1b0e568eu;
+    code[7] = 0x580001acu;
+    code[8] = 0x37f8006du;
+    code[9] = 0x782e598du;
+    code[10] = 0x14000004u;
+    code[11] = 0x786e598du;
+    code[12] = 0x3400004du;
+    code[13] = 0x2a0d03ebu;
+    code[14] = 0x5800010cu;
+    code[15] = 0xb86b598bu;
+    memcpy(&code[16], at, 4);
+    code[17] = 0x14000000u | ((uint32_t)(((at + 4) - (stub + 68)) >> 2) & 0x3ffffffu);
+    memcpy(&code[18], &underAs, 8);
+    memcpy(&code[20], &under, 8);
+    memcpy(&code[22], &table, 8);
 }
 
 static int patchTerrainGround(void) {
@@ -471,7 +574,8 @@ static int patchTerrainGround(void) {
         return 0;
     }
     uint32_t code[TERRAIN_GROUND_STUB_WORDS];
-    writeTerrainGroundStubMac(code, stub, at, (uint64_t)(uintptr_t)terrainGroundAs);
+    writeTerrainGroundStubMac(code, stub, at, (uint64_t)(uintptr_t)terrainUnderAs, (uint64_t)(uintptr_t)squareGroundUnder,
+                              (uint64_t)(uintptr_t)terrainGroundAs);
     uint32_t branch = 0x14000000u | ((uint32_t)((stub - at) >> 2) & 0x3ffffffu);
     if (!writeGameCode(stub, code, sizeof code) || !writeGameCode(at, &branch, 4)) {
         writeLog("hook_skipped", "site=terrain_ground reason=code_unwritable");
@@ -493,7 +597,20 @@ static size_t writeSnowTerrainStubWin(unsigned char *stub, const unsigned char *
     int max = TERRAIN_TABLE_MAX;
     memcpy(p, &max, 4);
     p += 4;
-    *p++ = 0x73; *p++ = 0x0d;
+    *p++ = 0x73; *p++ = 0x32;
+    *p++ = 0x48; *p++ = 0xb9;
+    uintptr_t underAs = (uintptr_t)terrainUnderAs, under = (uintptr_t)squareGroundUnder;
+    memcpy(p, &underAs, 8);
+    p += 8;
+    *p++ = 0x0f; *p++ = 0xbf; *p++ = 0x0c; *p++ = 0x71;
+    *p++ = 0x85; *p++ = 0xc9;
+    *p++ = 0x79; *p++ = 0x13;
+    *p++ = 0x48; *p++ = 0xb9;
+    memcpy(p, &under, 8);
+    p += 8;
+    *p++ = 0x0f; *p++ = 0xb7; *p++ = 0x0c; *p++ = 0x41;
+    *p++ = 0x85; *p++ = 0xc9;
+    *p++ = 0x0f; *p++ = 0x45; *p++ = 0xf1;
     *p++ = 0x48; *p++ = 0xb8;
     uintptr_t table = (uintptr_t)terrainSnowAs;
     memcpy(p, &table, 8);
@@ -531,18 +648,29 @@ static int patchSnowTerrain(void) {
     return 1;
 }
 #else
-#define SNOW_TERRAIN_STUB_WORDS 10
+#define SNOW_TERRAIN_STUB_WORDS 22
 
-static void writeSnowTerrainStubMac(uint32_t code[SNOW_TERRAIN_STUB_WORDS], const unsigned char *stub, const unsigned char *at, uint64_t table) {
+static void writeSnowTerrainStubMac(uint32_t code[SNOW_TERRAIN_STUB_WORDS], const unsigned char *stub, const unsigned char *at, uint64_t underAs,
+                                    uint64_t under, uint64_t table) {
     memcpy(&code[0], at, 4);
-    code[1] = 0x37f800b9u;
+    code[1] = 0x37f801d9u;
     code[2] = 0x7100001fu | ((uint32_t)TERRAIN_TABLE_MAX << 10) | (25u << 5);
-    code[3] = 0x54000062u;
-    code[4] = 0x5800008au;
-    code[5] = 0xb8795959u;
-    code[6] = 0x14000000u | ((uint32_t)(((at + 4) - (stub + 24)) >> 2) & 0x3ffffffu);
-    code[7] = 0xd503201fu;
-    memcpy(&code[8], &table, 8);
+    code[3] = 0x54000182u;
+    code[4] = 0x5800018au;
+    code[5] = 0x78f9594bu;
+    code[6] = 0x36f800ebu;
+    code[7] = 0x5280000cu | ((uint32_t)MAP_COLUMN_SQUARES << 5);
+    code[8] = 0x1b0c5eccu;
+    code[9] = 0x5800012au;
+    code[10] = 0x786c594bu;
+    code[11] = 0x3400004bu;
+    code[12] = 0x2a0b03f9u;
+    code[13] = 0x580000eau;
+    code[14] = 0xb8795959u;
+    code[15] = 0x14000000u | ((uint32_t)(((at + 4) - (stub + 60)) >> 2) & 0x3ffffffu);
+    memcpy(&code[16], &underAs, 8);
+    memcpy(&code[18], &under, 8);
+    memcpy(&code[20], &table, 8);
 }
 
 static int patchSnowTerrain(void) {
@@ -557,7 +685,8 @@ static int patchSnowTerrain(void) {
         return 0;
     }
     uint32_t code[SNOW_TERRAIN_STUB_WORDS];
-    writeSnowTerrainStubMac(code, stub, at, (uint64_t)(uintptr_t)terrainSnowAs);
+    writeSnowTerrainStubMac(code, stub, at, (uint64_t)(uintptr_t)terrainUnderAs, (uint64_t)(uintptr_t)squareGroundUnder,
+                            (uint64_t)(uintptr_t)terrainSnowAs);
     uint32_t branch = 0x14000000u | ((uint32_t)((stub - at) >> 2) & 0x3ffffffu);
     if (!writeGameCode(stub, code, sizeof code) || !writeGameCode(at, &branch, 4)) {
         writeLog("hook_skipped", "site=snow_terrain reason=code_unwritable");
@@ -644,6 +773,8 @@ static short terrainPaintTags[MAP_COLUMNS_MAX * MAP_COLUMN_SQUARES];
 static unsigned char terrainPaintNear[MAP_COLUMNS_MAX * MAP_COLUMN_SQUARES];
 static volatile int terrainPaintPlaneArg = -1;
 static int terrainPaintAny;
+static short terrainPainted[MAP_COLUMNS_MAX * MAP_COLUMN_SQUARES];
+static unsigned char terrainPlanePainted[PLANE_RECORDS_MOVED];
 static int terrainCompositeHook;
 
 static int loadTerrainGroundPicture(TerrainPicture *t) {
@@ -685,6 +816,11 @@ static int loadTerrainGroundPicture(TerrainPicture *t) {
     return 1;
 }
 
+static int terrainSquarePicture(int x, int y) {
+    int looks = terrainGroundLooks(x, y), pic = looks ? terrainLooks[looks - 1].groundPicture : -1;
+    return pic >= 0 && terrainPictures[pic].loaded >= 0 ? pic + 1 : 0;
+}
+
 static void tagTerrainPaintSquares(int plane) {
     terrainPaintAny = 0;
     if (plane < 0 || plane >= planeTableRecords()) return;
@@ -696,17 +832,18 @@ static void tagTerrainPaintSquares(int plane) {
             size_t at = (size_t)x * MAP_COLUMN_SQUARES + (size_t)y;
             terrainPaintTags[at] = 0;
             if (x0 + x < 0 || x0 + x >= MAP_COLUMNS_MAX || y0 + y < 0 || y0 + y >= MAP_COLUMN_SQUARES) continue;
+            short *painted = &terrainPainted[(size_t)(x0 + x) * MAP_COLUMN_SQUARES + (size_t)(y0 + y)];
             const unsigned char *square = squareRecordAt(x0 + x, y0 + y);
-            short terrain, ground;
-            memcpy(&terrain, square + SQUARE_TERRAIN_TYPE, 2);
+            short ground;
             memcpy(&ground, square + SQUARE_GROUND, 2);
-            int looks = terrain >= 0 && terrain < TERRAIN_TABLE_MAX ? terrainLooksAt[terrain] : 0;
-            if (!looks || grounds[at] != ground) continue;
-            const TerrainLooks *t = &terrainLooks[looks - 1];
-            if (t->groundPicture < 0 || !loadTerrainGroundPicture(&terrainPictures[t->groundPicture])) continue;
-            terrainPaintTags[at] = (short)(t->groundPicture + 1);
-            terrainPaintAny = 1;
+            *painted = -1;
+            if (grounds[at] != ground) continue;
+            int picture = terrainSquarePicture(x0 + x, y0 + y);
+            if (picture && !loadTerrainGroundPicture(&terrainPictures[picture - 1])) picture = 0;
+            *painted = terrainPaintTags[at] = (short)picture;
+            if (picture) terrainPaintAny = 1;
         }
+    if (plane < PLANE_RECORDS_MOVED) terrainPlanePainted[plane] = 1;
     for (int x = 0; x < w && terrainPaintAny; x++)
         for (int y = 0; y < h; y++) {
             int tagged = 0;
@@ -715,6 +852,27 @@ static void tagTerrainPaintSquares(int plane) {
                     tagged = i >= 0 && j >= 0 && i < w && j < h && terrainPaintTags[(size_t)i * MAP_COLUMN_SQUARES + (size_t)j];
             terrainPaintNear[(size_t)x * MAP_COLUMN_SQUARES + (size_t)y] = (unsigned char)tagged;
         }
+}
+
+static void repaintChangedGround(int plane) {
+    if (plane < 0 || plane >= PLANE_RECORDS_MOVED || plane >= planeTableRecords() || !terrainPlanePainted[plane]) return;
+    int x0 = planeField(plane, PLANE_X), y0 = planeField(plane, PLANE_Y), w = planeField(plane, PLANE_W), h = planeField(plane, PLANE_H);
+    for (int x = x0 < 0 ? 0 : x0; x < x0 + w && x < MAP_COLUMNS_MAX; x++)
+        for (int y = y0 < 0 ? 0 : y0; y < y0 + h && y < MAP_COLUMN_SQUARES; y++) {
+            int painted = terrainPainted[(size_t)x * MAP_COLUMN_SQUARES + (size_t)y];
+            if (painted < 0 || painted == terrainSquarePicture(x, y)) continue;
+            terrainPlanePainted[plane] = 0;
+            markPlaneImageDirty(plane);
+            return;
+        }
+}
+
+static int (*nextTerrainRepaintWait)(int, int);
+static int terrainRepaintWaitHook(int a, int b) {
+    int plane = G32(RVA_MAP_VIEW_PLANE);
+    repaintChangedGround(plane);
+    if (plane == PLANE_SKY) repaintChangedGround(PLANE_ELYSIUM2);
+    return nextTerrainRepaintWait(a, b);
 }
 
 static int terrainSourcePicture(int sx, int sy, int w, int h, int k, int lx, int ly) {
@@ -949,11 +1107,15 @@ static int patchTerrainComposite(void) {
 static int installTerrainCompositeHook(void) {
     if (terrainCompositeHook) return terrainCompositeHook > 0;
     terrainCompositeHook = patchTerrainComposite() ? 1 : -1;
+    if (terrainCompositeHook > 0) {
+        int wait = wrapSite(SITE_MAP_SCREEN_WAIT, (void *)terrainRepaintWaitHook, (void **)&nextTerrainRepaintWait);
+        writeResultLog(wait == 1, "terrain_repaint_hook_installed", "ok=%d of 1", wait);
+    }
     writeResultLog(terrainCompositeHook > 0, "terrain_composite_hook_installed", "ok=%d of 1", terrainCompositeHook > 0);
     return terrainCompositeHook > 0;
 }
 
-// ---- coe5.setTerrainLooks ------------------------------------------------------------------------
+// ---- coe5.setTerrainArt ------------------------------------------------------------------------
 static int luaTerrainArg(lua_State *L, int index) {
     if (lua_isnil(L, index)) return -1;
     if (lua_type(L, index) == LUA_TNUMBER) {
@@ -984,15 +1146,18 @@ static int lSetTerrainLooks(lua_State *L) {
     const char *reason = !luaScriptsLoading                         ? "not_at_load"
                        : f.terrain == -1                            ? "no_terrain"
                        : f.terrain == -2 || f.ground == -2 || f.decor == -2 ? "unknown_terrain"
-                       : picture                                    ? findTerrainPicture(folder, picture, 1, &f.groundPicture)
                        : NULL;
     char spec[PLANE_ICON_SPEC_MAX + 1] = "";
+    const char *noPicture = NULL, *noPictureSpec = picture;
+    if (!reason && picture && (noPicture = findTerrainPicture(folder, picture, 1, &f.groundPicture))) f.groundPicture = -1;
     for (lua_Integer i = 0; !reason && !lua_isnil(L, 6) && i < TREE_TRS_SPRITES; i++) {
         lua_rawgeti(L, 6, i);
         if (!lua_isnil(L, -1)) {
             snprintf(spec, sizeof spec, "%s", luaL_checkstring(L, -1));
-            reason = f.spriteCount >= TERRAIN_LOOKS_SPRITES_MAX ? "too_many_sprites" : findTerrainPicture(folder, spec, 0, &f.spritePicture[f.spriteCount]);
-            if (!reason) f.spriteFrom[f.spriteCount++] = (short)i;
+            const char *noSprite = NULL;
+            if (f.spriteCount >= TERRAIN_LOOKS_SPRITES_MAX) reason = "too_many_sprites";
+            else if (!(noSprite = findTerrainPicture(folder, spec, 0, &f.spritePicture[f.spriteCount]))) f.spriteFrom[f.spriteCount++] = (short)i;
+            else if (!noPicture) noPicture = noSprite, noPictureSpec = lua_tostring(L, -1);
         }
         lua_pop(L, 1);
     }
@@ -1007,20 +1172,23 @@ static int lSetTerrainLooks(lua_State *L) {
     lua_Debug caller;
     int line = lua_getstack(L, 1, &caller) && lua_getinfo(L, "l", &caller) ? caller.currentline : 0;
     if (!reason) reason = declareTerrainLooks(mod ? mod : "?", &f, 1, luaRunning ? luaRunning->path : "?", line);
+    if (!reason && noPicture) {
+        refuseLuaCall(mod, "coe5.setTerrainArt", noPicture, "terrain=%d picture=%.80s", f.terrain, noPictureSpec);
+        if (!strcmp(noPicture, "icon_not_found") || !strcmp(noPicture, "icon_wrong_case"))
+            addPlaneProblem(1, mod ? mod : "?", luaRunning ? luaRunning->path : "?", line, "No picture '%.60s'", noPictureSpec);
+    }
     if (reason) {
-        refuseLuaCall(mod, "coe5.setTerrainLooks", reason, "terrain=%.40s ground=%.40s decor=%.40s picture=%.80s sprite=%.80s", luaL_tolstring(L, 2, NULL),
+        refuseLuaCall(mod, "coe5.setTerrainArt", reason, "terrain=%.40s ground=%.40s decor=%.40s picture=%.80s sprite=%.80s", luaL_tolstring(L, 2, NULL),
                       luaL_tolstring(L, 3, NULL), luaL_tolstring(L, 5, NULL), picture ? picture : "-", spec[0] ? spec : "-");
         int unknown = f.terrain == -2 ? 2 : f.ground == -2 ? 3 : 5;
         if (!strcmp(reason, "unknown_terrain")) addPlaneProblem(1, mod ? mod : "?", luaRunning ? luaRunning->path : "?", line, "No terrain called '%.60s'", lua_tostring(L, unknown));
-        else if (!strcmp(reason, "icon_not_found") || !strcmp(reason, "icon_wrong_case"))
-            addPlaneProblem(1, mod ? mod : "?", luaRunning ? luaRunning->path : "?", line, "No picture '%.60s'", spec[0] ? spec : picture ? picture : "-");
     }
     lua_pushboolean(L, !reason);
     return 1;
 }
 
 static void terrainLooksWordsInit(void) {
-    int words = apiAddModCommand("terrainlooks", terrainlooksLine) + apiAddModCommand("terrainground", terraingroundLine) +
-                apiAddModCommand("terraindecor", terraindecorLine) + apiAddModCommand("terrainsprite", terrainspriteLine);
-    writeResultLog(words == 4, "terrain_looks_words_installed", "words=%d of 4", words);
+    int words = apiAddModCommand("terrainart", terrainartLine) + apiAddModCommand("terrainlooks", terrainlooksLine) +
+                apiAddModCommand("terrainground", terraingroundLine) + apiAddModCommand("terraindecor", terraindecorLine) + apiAddModCommand("terrainsprite", terrainspriteLine);
+    writeResultLog(words == 5, "terrain_looks_words_installed", "words=%d of 5", words);
 }

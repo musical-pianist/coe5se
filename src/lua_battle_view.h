@@ -42,7 +42,7 @@ static int readBattleView(lua_State *L, const char *call, BattleView *out) {
 
 static int lBattleView(lua_State *L) {
     BattleView v;
-    if (!readBattleView(L, "coe5.battleView", &v)) {
+    if (!readBattleView(L, "coe5.testFieldView", &v)) {
         lua_pushnil(L);
         return 1;
     }
@@ -93,7 +93,7 @@ static void battleCellAtPoint(const BattleView *v, float x, float y, int *cellX,
 static int lBattleScreenToCell(lua_State *L) {
     double x = luaL_checknumber(L, 1), y = luaL_checknumber(L, 2);
     BattleView v;
-    if (!readBattleView(L, "coe5.battleScreenToCell", &v)) {
+    if (!readBattleView(L, "coe5.testFieldScreenToCell", &v)) {
         lua_pushnil(L);
         return 1;
     }
@@ -112,7 +112,7 @@ static int lBattleScreenToCell(lua_State *L) {
 static int lBattleCellToScreen(lua_State *L) {
     lua_Integer x = luaL_checkinteger(L, 1), y = luaL_checkinteger(L, 2);
     BattleView v;
-    if (!readBattleView(L, "coe5.battleCellToScreen", &v) || x < 0 || y < 0 || x >= v.width || y >= v.height) {
+    if (!readBattleView(L, "coe5.testFieldCellToScreen", &v) || x < 0 || y < 0 || x >= v.width || y >= v.height) {
         lua_pushnil(L);
         return 1;
     }

@@ -81,7 +81,7 @@ static unsigned long long itemStatFlags(int unit, int field) {
     return flags;
 }
 
-// ---- Abilities a script gives a unit: coe5.afflictionEffect's UNIT_ABILITY ------------------------------------
+// ---- Abilities a script gives a unit: coe5.modAfflictionEffect's UNIT_ABILITY ------------------------------------
 static int (*scriptAbilityHolder)(int unit);
 static int (*scriptAbilityAmount)(int unit, int ability);
 static int (*blessFoldHolder)(int unit);

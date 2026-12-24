@@ -1,6 +1,7 @@
 static int monsterRowIndex;
 static int monsterRowFirstElement = -1, monsterRowLastElement = -1;
 static int uiButtonCount;
+static int uiGreyedCheckboxes;
 static int uiButtonsWaiting;
 static LuaScript *uiFrameScript;
 static LuaScript *uiWaitScript;
@@ -12,6 +13,7 @@ static int lScreenBegin(lua_State *L) {
     monsterRowIndex = 0;
     monsterRowLastElement = -1;
     uiButtonCount = 0;
+    uiGreyedCheckboxes = 0;
     luaApi->ui->screenBegin(luaL_checkstring(L, 1));
     return 0;
 }
@@ -37,6 +39,14 @@ static int lCheckbox(lua_State *L) {
     int id = (int)luaL_checkinteger(L, 1), checked = lua_toboolean(L, 2);
     const char *label = luaL_checkstring(L, 3);
     LuaScript *s = checkLuaScript(L);
+    if (!id) {
+        static int off = 0, on = 1;
+        int before = G32(RVA_LAYOUT_LAST);
+        luaApi->ui->checkbox(CHECKBOX_ID_GREYED, checked ? &on : &off, label);
+        greyCheckboxSince(before);
+        uiGreyedCheckboxes++;
+        return 0;
+    }
     int *value = luaCheckboxValue(s, id);
     if (!value) {
         refuseLuaCall(s->mod, "coe5.ui.checkbox", "out_of_memory", "id=%d", id);
@@ -112,6 +122,7 @@ static int lWait(lua_State *L) {
     uiButtonsWaiting++;
     uiWaitScript = script;
     int id = focused ? screenWaitOneFrame() : luaApi->ui->wait();
+    if (id == CHECKBOX_ID_OFF && uiGreyedCheckboxes && G32(RVA_HOVERED_ID) != -CHECKBOX_ID_OFF) id = 0;
     uiWaitScript = outerWait;
     uiFrameScript = NULL;
     uiButtonsWaiting--;
@@ -234,6 +245,7 @@ static int lRowEnd(lua_State *L) {
 #define TEXT_SCALED_FONT_PIXELS 64
 
 static double measureUiText(const char *text, float size) {
+    if (!textDraws(text, strlen(text))) return 0;
     float pixels = size * uiScaleY() * DRAW_TEXT_SIZE_SCALE;
     int flags = G32(RVA_TEXT_RENDER_FLAGS), scaled = (flags & TEXT_RENDER_FLAG_SCALED) != 0;
     int slot = GAME_FN(int (*)(const char *, int, int), RVA_OPEN_GUI_FONT)((const char *)GAME_PTR(RVA_STR_GUIFONT), scaled ? TEXT_SCALED_FONT_PIXELS : (int)pixels, flags);
@@ -539,6 +551,12 @@ static int lNameBox(lua_State *L) {
     lua_Integer max = luaL_optinteger(L, 4, 32);
     luaL_argcheck(L, max >= 1 && max <= NAME_BOX_LENGTH_MAX, 4, "maxLength must be 1 to 42");
     checkLuaMainThread(L, "coe5.ui.nameBox");
+    if (isTextOnly()) {
+        LuaScript *s = luaScriptOf(L);
+        refuseLuaCall(s ? s->mod : "?", "coe5.ui.nameBox", "text_only", "title=%.80s", title);
+        lua_pushnil(L);
+        return 1;
+    }
     resetTestFieldText();
     int held = 0, last = G32(RVA_MONSTER_COUNT);
     for (int m = 0; m <= last && monsterRecord(m) && !held; m++)
@@ -631,7 +649,7 @@ static int lMonsterRow(lua_State *L) {
     monsterRowColumn(textX);
     setTextScale(scale * MONSTER_ROW_SUBTEXT_SCALE);
     CALL_WITH_TEXT_LOOKED_UP(GAME_FN(void (*)(int, float, float, float, float, FMT_ARGS), RVA_BUTTON_CORE)(
-        (int)id, TEXT_COLOUR_KEEP, TEXT_COLOUR_KEEP, TEXT_COLOUR_KEEP, MONSTER_ROW_SUBTEXT_ALPHA, "%s", line2));
+        (int)id, TEXT_COLOUR_KEEP, TEXT_COLOUR_KEEP, TEXT_COLOUR_KEEP, MONSTER_ROW_SUBTEXT_ALPHA, "%s", shownText(line2)));
     setTextScale(scale);
     monsterRowEnd();
     monsterRowLastElement = G32(RVA_LAYOUT_LAST);
@@ -646,13 +664,18 @@ static const char *messageBoxRefusal(int network, int planning, int inAiSite, in
     return NULL;
 }
 
+static int activeTurnController(int *active) {
+    *active = G32(RVA_ACTIVE_PLAYER);
+    if (mapEditorOpen || G8(RVA_BATTLE_EDITOR_ACTIVE)) return CONTROLLER_HUMAN;
+    if (netRoleNow() == NET_ROLE_CLIENT) return CONTROLLER_HUMAN;
+    return *active >= 0 && *active < playerSlotCount() ? *(short *)playerSlotAddress(RVA_SLOT_CONTROLLER, *active, 2) : CONTROLLER_HUMAN;
+}
+
 static int lShowMessageBox(lua_State *L) {
     const char *title = luaL_checkstring(L, 1), *text = luaL_checkstring(L, 2);
-    int active = G32(RVA_ACTIVE_PLAYER);
-    int controller = active >= 0 && active < playerSlotCount() ? (*(short *)playerSlotAddress(RVA_SLOT_CONTROLLER, active, 2)) : CONTROLLER_HUMAN;
-    if (netRoleNow() == NET_ROLE_CLIENT) controller = CONTROLLER_HUMAN;
-    const char *reason =
-        messageBoxRefusal(netRoleNow() == NET_ROLE_OFFICIAL, portalHandlerRunning && portalHandlerPlanning, aiSiteRunning(), active, controller);
+    int active, controller = activeTurnController(&active);
+    const char *reason = isTextOnly() ? "text_only"
+        : messageBoxRefusal(netRoleNow() == NET_ROLE_OFFICIAL, portalHandlerRunning && portalHandlerPlanning, aiSiteRunning(), active, controller);
     if (reason) {
         refuseLuaCall(runningLuaMod(), "coe5.showMessageBox", reason, "title=%.80s active=%d controller=%d", title, active, controller);
         lua_pushboolean(L, 0);
@@ -662,7 +685,9 @@ static int lShowMessageBox(lua_State *L) {
     title = fitGameText((void *)lShowMessageBox, "coe5.showMessageBox", title, titleCut, sizeof titleCut);
     text = fitGameText((void *)lShowMessageBox, "coe5.showMessageBox", text, textCut, sizeof textCut);
     writeLog("lua_message_box_shown", "mod=%s title=%.80s", runningLuaMod(), title);
+    int before = markScriptScreen("coe5.showMessageBox");
     messageBox(title, text, "Ok", "", 0, UI_KEY_ENTER, 0);
+    gameDrawingFight = before;
     lua_pushboolean(L, 1);
     return 1;
 }

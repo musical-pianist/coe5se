@@ -75,9 +75,12 @@ static int drawnTextHasLetter(const char *text) {
 static const char *modDescriptionTranslation(const char *text);
 static const char *storedTextShown(const char *text);
 static void noteStoredMessage(const char *text);
+static const char *blessGainLineShown(const char *text, char *out, int size);
 
-static const char *lookUpDrawnText(const char *text, char *out, int size) {
+static const char *lookUpTextOnce(const char *text, char *out, int size) {
     if (!drawnText.installed || drawnText.wrapping || !text || !text[0]) return text;
+    const char *gain = blessGainLineShown(text, out, size);
+    if (gain) return gain;
     const char *description = modDescriptionTranslation(text);
     if (description) {
         noteTextLookedUp(description, (size_t)-1);
@@ -93,6 +96,14 @@ static const char *lookUpDrawnText(const char *text, char *out, int size) {
     translateText(text, out, size);
     noteTextLookedUp(out, (size_t)size);
     return strcmp(out, text) ? out : text;
+}
+
+static const char *lookUpDrawnText(const char *text, char *out, int size) {
+    const char *found = lookUpTextOnce(text, out, size);
+    if (found == text) return text;
+    const char *drawn = textToDraw(found);
+    if (drawn != found) noteTextLookedUp(drawn, (size_t)-1);
+    return drawn;
 }
 
 static const char *lookUpDrawnLine(const char *text, char *out) {

@@ -1,6 +1,6 @@
 #pragma once
 
-// ---- Data files: coe5.dataFolder, readIni, writeIni, listIni, deleteIni ------------------------
+// ---- Data files: coe5.setDataFolder, readIni, writeIni, listIni, deleteIni ------------------------
 
 static LuaScript *checkLuaScript(lua_State *L) {
     LuaScript *s = luaScriptOf(L);
@@ -14,12 +14,14 @@ static int dataAreaPath(LuaScript *s, const char *call, char *out, size_t size) 
         refuseLuaCall(s->mod, call, problem, "area=%s", s->mod);
         return 0;
     }
-    if (!buildPath(out, size, call, "%s" USER_DIR_SEP STORAGE_DATA_DIR USER_DIR_SEP "%s", userDir(), s->mod)) {
+    char area[MAX_PATH];
+    if (!buildPath(area, sizeof area, call, "%s" USER_DIR_SEP STORAGE_DATA_DIR USER_DIR_SEP "%s", userDir(), s->mod) ||
+        !storageFromSystem(area, out, size)) {
         refuseLuaCall(s->mod, call, "path_too_long", "area=%s", s->mod);
         return 0;
     }
     char real[MAX_PATH];
-    if (storageStoredName(out, real, sizeof real) && strcmp(real, s->mod)) {
+    if (storageStoredName(area, real, sizeof real) && strcmp(real, s->mod)) {
         refuseLuaCall(s->mod, call, "area_taken", "area=%s real=%s", s->mod, real);
         return 0;
     }
@@ -27,42 +29,43 @@ static int dataAreaPath(LuaScript *s, const char *call, char *out, size_t size) 
 }
 
 static int dataPath(LuaScript *s, const char *call, const char *name, char *out, size_t size) {
-    char area[MAX_PATH];
+    char folder[STORAGE_PATH_MAX], area[STORAGE_PATH_MAX];
     if (!dataAreaPath(s, call, area, sizeof area)) return 0;
     const char *problem;
-    if (name && (problem = storageNameProblem(name))) {
+    if (name && (problem = storageFileNameProblem(name))) {
         refuseLuaCall(s->mod, call, problem, "name=%s", name);
         return 0;
     }
-    const char *sep = s->dataFolder[0] ? USER_DIR_SEP : "";
-    int ok = name ? buildPath(out, size, call, "%s%s%s" USER_DIR_SEP "%s.ini", area, sep, s->dataFolder, name)
-                  : buildPath(out, size, call, "%s%s%s", area, sep, s->dataFolder);
+    int ok = s->dataFolder[0] ? storageFindPath(area, s->dataFolder, "", folder, sizeof folder)
+                              : buildPath(folder, sizeof folder, call, "%s", area);
+    ok = ok && (name ? storageFindPath(folder, name, ".ini", out, size) : buildPath(out, size, call, "%s", folder)) && storagePathFits(out, 0);
     if (!ok) refuseLuaCall(s->mod, call, "path_too_long", "folder=%s name=%s", s->dataFolder, name ? name : "");
     return ok;
 }
 
+static int dataFileStem(const StorageFind *find, char *stem, size_t size) {
+    size_t length = strlen(find->name);
+    if (find->isFolder || length <= 4 || length - 4 >= size || _stricmp(find->name + length - 4, ".ini")) return 0;
+    snprintf(stem, size, "%.*s", (int)(length - 4), find->name);
+    return !storageFileNameProblem(stem);
+}
+
 static long long dataFolderBytes(const char *dir, int depth) {
-    char pattern[MAX_PATH], path[MAX_PATH];
-    if (!buildPath(pattern, sizeof pattern, __func__, "%s" USER_DIR_SEP "*", dir)) return 0;
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pattern, &fd);
-    if (h == INVALID_HANDLE_VALUE) return 0;
+    char path[STORAGE_PATH_MAX];
+    if (!buildPath(path, sizeof path, __func__, "%s" USER_DIR_SEP "*", dir)) return 0;
+    StorageFind find;
     long long total = 0;
-    do {
-        if (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, "..")) continue;
-        if (!buildPath(path, sizeof path, __func__, "%s" USER_DIR_SEP "%s", dir, fd.cFileName)) continue;
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            if (depth > 0) total += dataFolderBytes(path, depth - 1);
-        } else {
-            total += storageFileBytes(path);
-        }
-    } while (FindNextFileA(h, &fd));
-    FindClose(h);
+    for (int on = storageFindFirst(&find, path); on; on = storageFindNext(&find)) {
+        if (!buildPath(path, sizeof path, __func__, "%s" USER_DIR_SEP "%s", dir, find.name)) continue;
+        if (!find.isFolder) total += storageFileBytes(path);
+        else if (depth > 0) total += dataFolderBytes(path, depth - 1);
+    }
+    storageFindEnd(&find);
     return total;
 }
 static long long dataAreaBytes(LuaScript *s, const char *call) {
     if (s->dataBytesKnown) return s->dataBytes;
-    char area[MAX_PATH];
+    char area[STORAGE_PATH_MAX];
     if (!dataAreaPath(s, call, area, sizeof area)) return -1;
     s->dataBytes = dataFolderBytes(area, 4);
     s->dataBytesKnown = 1;
@@ -70,11 +73,11 @@ static long long dataAreaBytes(LuaScript *s, const char *call) {
     return s->dataBytes;
 }
 static void makeDataFolders(LuaScript *s, const char *area) {
-    char path[MAX_PATH];
-    if (buildPath(path, sizeof path, __func__, "%s" USER_DIR_SEP STORAGE_DATA_DIR, userDir())) CreateDirectoryA(path, NULL);
-    CreateDirectoryA(area, NULL);
-    if (s->dataFolder[0] && buildPath(path, sizeof path, __func__, "%s" USER_DIR_SEP "%s", area, s->dataFolder))
-        CreateDirectoryA(path, NULL);
+    char path[STORAGE_PATH_MAX];
+    snprintf(path, sizeof path, "%.*s", (int)(strrchr(area, USER_DIR_SEP[0]) - area), area);
+    storageMakeFolder(path);
+    storageMakeFolder(area);
+    if (s->dataFolder[0] && storageFindPath(area, s->dataFolder, "", path, sizeof path)) storageMakeFolder(path);
 }
 
 static int luaScriptsLoaded;
@@ -108,42 +111,36 @@ static void moveOldDataFolder(LuaScript *s) {
         writeLog("lua_data_move_skipped", "mod=%s from=%s reason=%s", s->mod, old, problem);
         return;
     }
-    char area[MAX_PATH], to[MAX_PATH], pattern[MAX_PATH];
+    char area[STORAGE_PATH_MAX], to[STORAGE_PATH_MAX], source[STORAGE_PATH_MAX], target[STORAGE_PATH_MAX];
+    char folder[STORAGE_PATH_MAX];
     if (!dataAreaPath(s, "move_old_data", area, sizeof area) || !dataPath(s, "move_old_data", NULL, to, sizeof to)) return;
-    if (!buildPath(pattern, sizeof pattern, __func__, "%s" USER_DIR_SEP "*", from)) return;
-    typedef char OldFileName[STORAGE_NAME_MAX + 5];
+    if (!storageFromSystem(from, folder, sizeof folder)) return;
+    if (!buildPath(source, sizeof source, __func__, "%s" USER_DIR_SEP "*", folder)) return;
+    typedef char OldFileName[STORAGE_NAME_BYTES + 5];
     OldFileName *names = malloc(OLD_DATA_FILES_MAX * sizeof *names);
     if (!names) return;
     int count = 0, moved = 0, left = 0;
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pattern, &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            size_t length = strlen(fd.cFileName);
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY || length <= 4 || length >= sizeof *names || _stricmp(fd.cFileName + length - 4, ".ini"))
-                continue;
-            char stem[sizeof *names];
-            snprintf(stem, sizeof stem, "%.*s", (int)(length - 4), fd.cFileName);
-            if (storageNameProblem(stem)) continue;
-            if (count == OLD_DATA_FILES_MAX) {
-                left++;
-                continue;
-            }
-            snprintf(names[count++], sizeof *names, "%s", fd.cFileName);
-        } while (FindNextFileA(h, &fd));
-        FindClose(h);
+    StorageFind find;
+    for (int on = storageFindFirst(&find, source); on; on = storageFindNext(&find)) {
+        char stem[sizeof *names];
+        if (!dataFileStem(&find, stem, sizeof stem)) continue;
+        if (count == OLD_DATA_FILES_MAX) {
+            left++;
+            continue;
+        }
+        snprintf(names[count++], sizeof *names, "%.*s", (int)sizeof *names - 1, find.name);
     }
+    storageFindEnd(&find);
     if (count) makeDataFolders(s, area);
     long long room = storageAreaMax(s->mod) - dataFolderBytes(area, 4);
-    char source[MAX_PATH], target[MAX_PATH];
     for (int i = 0; i < count; i++) {
-        if (!buildPath(source, sizeof source, __func__, "%s" USER_DIR_SEP "%s", from, names[i]) ||
+        if (!buildPath(source, sizeof source, __func__, "%s" USER_DIR_SEP "%s", folder, names[i]) ||
             !buildPath(target, sizeof target, __func__, "%s" USER_DIR_SEP "%s", to, names[i])) {
             left++;
             continue;
         }
         long long bytes = storageFileBytes(source);
-        if (bytes > room || !storageMoveFile(source, target)) {
+        if (bytes > room || !storageMoveFile(source, target, 0)) {
             left++;
             continue;
         }
@@ -151,7 +148,7 @@ static void moveOldDataFolder(LuaScript *s) {
         moved++;
     }
     free(names);
-    int removed = storageRemoveEmptyFolder(from);
+    int removed = storageRemoveEmptyFolder(folder);
     s->dataBytesKnown = 0;
     if (moved || left)
         writeLog("lua_data_moved", "mod=%s from=%s to=%s files=%d left=%d old_folder_removed=%d", s->mod, old,
@@ -174,7 +171,7 @@ static const char *luaStorageName(lua_State *L, int arg, const char *call, const
 }
 
 static int lDataFolder(lua_State *L) {
-    const char *name = luaStorageName(L, 1, "coe5.dataFolder", "folder");
+    const char *name = luaStorageName(L, 1, "coe5.setDataFolder", "folder");
     if (!name) {
         lua_pushboolean(L, 0);
         return 1;
@@ -182,7 +179,7 @@ static int lDataFolder(lua_State *L) {
     LuaScript *s = checkLuaScript(L);
     const char *problem = storageNameProblem(name);
     if (problem) {
-        refuseLuaCall(s->mod, "coe5.dataFolder", problem, "folder=%s", name);
+        refuseLuaCall(s->mod, "coe5.setDataFolder", problem, "folder=%s", name);
         lua_pushboolean(L, 0);
         return 1;
     }
@@ -213,12 +210,12 @@ static int lReadIni(lua_State *L) {
         return 1;
     }
     LuaScript *s = checkLuaScript(L);
-    char path[MAX_PATH];
+    char path[STORAGE_PATH_MAX];
     if (!dataPath(s, "coe5.readIni", name, path, sizeof path)) {
         lua_pushnil(L);
         return 1;
     }
-    FILE *f = fopen(path, "rb");
+    FILE *f = storageOpen(path, 0);
     if (!f) {
         lua_pushnil(L);
         return 1;
@@ -328,7 +325,7 @@ typedef struct {
     LuaScript *s;
     const char *area, *path;
     long long areaBytes, oldBytes;
-    char fresh[MAX_PATH], detail[256];
+    char fresh[STORAGE_PATH_MAX], detail[256];
     const char *reason;
     FILE *f;
     size_t total;
@@ -350,7 +347,7 @@ static int writeIniPasses(lua_State *L) {
         return 0;
     }
     makeDataFolders(w->s, w->area);
-    if (!(w->f = fopen(w->fresh, "wb"))) return 0;
+    if (!(w->f = storageOpen(w->fresh, 1))) return 0;
     size_t again = 0;
     w->reason = iniTableText(L, w->f, &again, w->detail, sizeof w->detail);
     if (!w->reason && again != w->total) {
@@ -373,13 +370,13 @@ static int lWriteIni(lua_State *L) {
     }
     lua_settop(L, 2);
     LuaScript *s = checkLuaScript(L);
-    char area[MAX_PATH], path[MAX_PATH];
+    char area[STORAGE_PATH_MAX], path[STORAGE_PATH_MAX];
     if (!dataAreaPath(s, "coe5.writeIni", area, sizeof area) || !dataPath(s, "coe5.writeIni", name, path, sizeof path)) {
         lua_pushboolean(L, 0);
         return 1;
     }
     IniWrite w = {.s = s, .area = area, .path = path, .areaBytes = dataAreaBytes(s, "coe5.writeIni"), .oldBytes = storageFileBytes(path)};
-    if (!buildPath(w.fresh, sizeof w.fresh, "coe5.writeIni", "%s.new", path)) {
+    if (!buildPath(w.fresh, sizeof w.fresh, "coe5.writeIni", "%s.new", path) || !storagePathFits(w.fresh, 0)) {
         refuseLuaCall(s->mod, "coe5.writeIni", "path_too_long", "folder=%s name=%s", s->dataFolder, name);
         lua_pushboolean(L, 0);
         return 1;
@@ -391,7 +388,7 @@ static int lWriteIni(lua_State *L) {
     int rc = lua_pcall(L, 2, 0, 0);
     lua_gc(L, LUA_GCRESTART);
     if (w.f) fclose(w.f);
-    if (rc != LUA_OK || !w.written) remove(w.fresh);
+    if (rc != LUA_OK || !w.written) storageDeleteFile(w.fresh);
     if (rc != LUA_OK) return lua_error(L);
     if (w.reason) {
         if (!strcmp(w.reason, "data_quota")) s->noticesDue |= LUA_NOTICE_STORAGE;
@@ -399,13 +396,8 @@ static int lWriteIni(lua_State *L) {
         lua_pushboolean(L, 0);
         return 1;
     }
-#ifdef _WIN32
-    int replaced = w.written && MoveFileExA(w.fresh, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
-#else
-    int replaced = w.written && !rename(w.fresh, path);
-#endif
-    if (!replaced) {
-        remove(w.fresh);
+    if (!w.written || !storageMoveFile(w.fresh, path, 1)) {
+        storageDeleteFile(w.fresh);
         refuseLuaCall(s->mod, "coe5.writeIni", "write_failed", "name=%s path=%s", name, path);
         lua_pushboolean(L, 0);
         return 1;
@@ -418,26 +410,24 @@ static int lWriteIni(lua_State *L) {
 
 static int lListIni(lua_State *L) {
     LuaScript *s = checkLuaScript(L);
-    char folder[MAX_PATH], pattern[MAX_PATH];
+    char folder[STORAGE_PATH_MAX], pattern[STORAGE_PATH_MAX], path[STORAGE_PATH_MAX];
     lua_newtable(L);
     if (!dataPath(s, "coe5.listIni", NULL, folder, sizeof folder)) return 1;
     if (!buildPath(pattern, sizeof pattern, "coe5.listIni", "%s" USER_DIR_SEP "*.ini", folder)) {
         refuseLuaCall(s->mod, "coe5.listIni", "path_too_long", "folder=%s", s->dataFolder);
         return 1;
     }
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pattern, &fd);
-    if (h == INVALID_HANDLE_VALUE) return 1;
+    StorageFind find;
     int n = 0;
-    do {
-        size_t len = strlen(fd.cFileName);
-        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || len <= 4 || _stricmp(fd.cFileName + len - 4, ".ini")) continue;
-        fd.cFileName[len - 4] = '\0';
-        if (storageNameProblem(fd.cFileName)) continue;
-        lua_pushstring(L, fd.cFileName);
+    for (int on = storageFindFirst(&find, pattern); on; on = storageFindNext(&find)) {
+        char stem[STORAGE_NAME_BYTES + 1], name[STORAGE_PATH_MAX];
+        if (!dataFileStem(&find, stem, sizeof stem)) continue;
+        storageScriptName(stem, name, sizeof name);
+        if (strcmp(name, stem) && buildPath(path, sizeof path, "coe5.listIni", "%s" USER_DIR_SEP "%s.ini", folder, name) && storageExists(path)) continue;
+        lua_pushstring(L, name);
         lua_rawseti(L, -2, ++n);
-    } while (FindNextFileA(h, &fd));
-    FindClose(h);
+    }
+    storageFindEnd(&find);
     const char **names = lua_newuserdatauv(L, sizeof *names * (size_t)(n ? n : 1), 0);
     for (int i = 0; i < n; i++) {
         lua_rawgeti(L, -2, i + 1);
@@ -460,19 +450,19 @@ static int lDeleteIni(lua_State *L) {
         return 1;
     }
     LuaScript *s = checkLuaScript(L);
-    char path[MAX_PATH];
+    char path[STORAGE_PATH_MAX];
     if (!dataPath(s, "coe5.deleteIni", name, path, sizeof path)) {
         lua_pushboolean(L, 0);
         return 1;
     }
     long long bytes = storageFileBytes(path);
-    if (remove(path) == 0) {
+    if (storageDeleteFile(path)) {
         if (s->dataBytesKnown) s->dataBytes -= bytes;
         writeLog("lua_data_file_deleted", "mod=%s name=%s", s->mod, name);
         lua_pushboolean(L, 1);
         return 1;
     }
-    if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
+    if (storageExists(path)) {
         refuseLuaCall(s->mod, "coe5.deleteIni", "delete_failed", "name=%s path=%s", name, path);
         lua_pushboolean(L, 0);
         return 1;

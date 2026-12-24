@@ -5,7 +5,7 @@
 #define GAME_EVENT_QUEUE_MAX   16
 #define GAME_EVENT_OWNER       "game_events"
 #define GAME_EVENT_STUB_BYTES  0x20
-#define SEALS_LAST             7
+#define SEAL_CARDINAL_LAST     6
 
 typedef enum { GAME_EVENT_STUB_NONE, GAME_EVENT_STUB_GOLD_MINE_ONCE, GAME_EVENT_STUB_POPULATE_ONCE, GAME_EVENT_STUB_COUNT } GameEventStub;
 
@@ -64,9 +64,9 @@ static const GameEvent GAME_EVENTS[] = {
      NEEDS("A Cultist of the independents or the cities", "In Elysium")},
     {"primalgate", "A gateway to the Primal Plane opened", GAME_EXTRA_NONE, 0, PATCHES(PRIMALGATE),
      NEEDS("A Green Enchantress of the independents or the cities", "In Elysium", "On an Ancient Forest")},
-    {"cardinal", "Cardinal Intervenes", GAME_EXTRA_SEAL_BREAK, 0, PATCHES(CARDINAL), NEEDS("Fewer than 7 seals broken", "A Cardinal or Pontiff of the cities")},
+    {"cardinal", "Cardinal Intervenes", GAME_EXTRA_SEAL_BREAK, 0, PATCHES(CARDINAL), NEEDS("Fewer than 6 seals broken", "A Cardinal or Pontiff of the cities")},
     {"seal6", "The sixth of the seven seals broken", GAME_EXTRA_SEAL_BREAK, 6, PATCHES(SEAL6),
-     NEEDS("Fewer than 7 seals broken", "A gateway from Elysium or Agartha to the Inferno")},
+     NEEDS("Fewer than 6 seals broken", "A gateway from Elysium or Agartha to the Inferno")},
     {"seal7", "The last of the seven seals broken", GAME_EXTRA_SEAL_BREAK, 7, PATCHES(SEAL7),
      NEEDS("Fewer than 7 seals broken", "A gateway from Elysium or Agartha to the Inferno")},
     {"celestialgate", "A gate to the Celestial Plane appeared", GAME_EXTRA_NONE, 0, PATCHES(CELESTIALGATE), NO_NEEDS},
@@ -256,6 +256,10 @@ static int gameEventQueued(int e) {
     return -1;
 }
 
+static int gameEventSealsDone(const GameEvent *ev) {
+    return ev->extra == GAME_EXTRA_SEAL_BREAK && G32(RVA_SEALS_BROKEN) >= (ev->seal ? ev->seal : SEAL_CARDINAL_LAST);
+}
+
 static const char *gameEventClash(int e) {
     const GameEvent *a = &GAME_EVENTS[e];
     int aSeals = a->extra == GAME_EXTRA_SEAL || a->extra == GAME_EXTRA_SEAL_BREAK;
@@ -282,6 +286,20 @@ static int gameEventPatchShared(int firing, int e, int p) {
     return 0;
 }
 
+static unsigned char gameEventGateLifted[GAME_EVENT_COUNT][RANDOM_EVENT_SITES_MAX];
+static int liftGameEventOwnGate(int e, int out) {
+    int r = randomEventIndex(GAME_EVENTS[e].name), refused = 0;
+    for (int s = 0; r >= 0 && s < RANDOM_EVENTS[r].sites; s++) {
+        CodeToggle *gate = &randomEventGates[r][s];
+        int patched = 0;
+        for (int p = 0; p < GAME_EVENTS[e].patches; p++) patched = patched || GAME_EVENTS[e].patch[p].rva == gate->rva;
+        if (out ? patched || !gate->applied : !gameEventGateLifted[e][s]) continue;
+        gameEventGateLifted[e][s] = (unsigned char)out;
+        refused += switchCodeToggle(gate, !out) != NULL;
+    }
+    return refused;
+}
+
 static int putGameEventIn(int i) {
     int e = gameEventQueue[i].event;
     const GameEvent *ev = &GAME_EVENTS[e];
@@ -289,11 +307,13 @@ static int putGameEventIn(int i) {
         gameEventSavedSeals[0] = G32(RVA_SEAL_EVENTS_DONE), gameEventSavedSeals[1] = G32(RVA_SEALS_BROKEN);
     if (ev->extra == GAME_EXTRA_SEAL) G32(RVA_SEAL_EVENTS_DONE) = ev->seal - 1, G32(RVA_SEALS_BROKEN) = ev->seal;
     gameEventOnceFired[e] = 0;
-    int refused = 0;
+    int refused = liftGameEventOwnGate(e, 1);
     for (int p = 0; p < ev->patches; p++) {
         if (gameEventPatchShared(i, e, p)) continue;
         CodeToggle *gate = gameEventBorrowed[e][p];
         gameEventGateWasOn[e][p] = gate && gate->applied;
+        if (ev->patch[p].kind == CODE_TOGGLE_BCOND_RETARGET)
+            gameEventToggles[e][p].kind = gameEventGateWasOn[e][p] ? CODE_TOGGLE_BRANCH_TO : CODE_TOGGLE_BCOND_RETARGET;
         if (gameEventGateWasOn[e][p] && switchCodeToggle(gate, 0)) refused++;
         else if (switchCodeToggle(&gameEventToggles[e][p], 1)) refused++;
     }
@@ -304,6 +324,7 @@ static void takeGameEventOut(int i) {
     int e = gameEventQueue[i].event;
     const GameEvent *ev = &GAME_EVENTS[e];
     takeGameEventPatchesOut(e);
+    liftGameEventOwnGate(e, 0);
     if (ev->extra == GAME_EXTRA_EVIL && G32(RVA_EVIL_TIMES_MONTHS) < 0) G32(RVA_EVIL_TIMES_MONTHS) = 0;
     if (ev->extra == GAME_EXTRA_SEAL) G32(RVA_SEAL_EVENTS_DONE) = gameEventSavedSeals[0], G32(RVA_SEALS_BROKEN) = gameEventSavedSeals[1];
     int sealBroke = ev->extra == GAME_EXTRA_SEAL_BREAK && G32(RVA_SEALS_BROKEN) != gameEventSavedSeals[1];
@@ -325,7 +346,7 @@ static void gameEventsBeforeTurn(const CallInfo *call) {
             q->event = -1;
             continue;
         }
-        if (ev->extra == GAME_EXTRA_SEAL_BREAK && G32(RVA_SEALS_BROKEN) >= SEALS_LAST) {
+        if (gameEventSealsDone(ev)) {
             writeLog("game_event_not_fired", "event=%s by=%s reason=seals_done seals=%d", ev->name, q->by, G32(RVA_SEALS_BROKEN));
             q->event = -1;
             continue;
@@ -342,6 +363,7 @@ static void gameEventsBeforeTurn(const CallInfo *call) {
         writeResultLog(!refused, "game_event_forced", "event=%s by=%s turn=%d patches=%d refused=%d", ev->name, q->by, turn, ev->patches, refused);
         if (refused) {
             takeGameEventPatchesOut(q->event);
+            liftGameEventOwnGate(q->event, 0);
             if (ev->extra == GAME_EXTRA_SEAL) G32(RVA_SEAL_EVENTS_DONE) = gameEventSavedSeals[0], G32(RVA_SEALS_BROKEN) = gameEventSavedSeals[1];
             writeLogWarning("game_event_not_fired", "event=%s by=%s reason=patch_refused", ev->name, q->by);
             gameEventFiring[i] = 0;
@@ -400,7 +422,7 @@ static const char *gameEventQueueRefusal(int e) {
     if (G32(RVA_ACTIVE_PLAYER) < 0) return "no_game";
     if (e < 0) return "unknown_event";
     if (gameEventQueued(e) >= 0) return "already_queued";
-    if (GAME_EVENTS[e].extra == GAME_EXTRA_SEAL_BREAK && G32(RVA_SEALS_BROKEN) >= SEALS_LAST) return "seals_done";
+    if (gameEventSealsDone(&GAME_EVENTS[e])) return "seals_done";
     if (gameEventQueueCount >= GAME_EVENT_QUEUE_MAX) return "queue_full";
     prepareGameEvents();
     if (!gameEventAvailable(e)) return gameCodeMatches ? "patch_unavailable" : "game_code_differs";

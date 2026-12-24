@@ -4,11 +4,12 @@
 #define RANDOM_EVENT_SITES_MAX  2
 #define RANDOM_EVENTS_VERSION   1
 #define RANDOM_EVENT_NAMES_TEXT 512
+#define RANDOM_EVENT_NAME_SIZE  64
 
 typedef enum {
     CODE_TOGGLE_JCC8_ALWAYS, CODE_TOGGLE_JCC32_ALWAYS, CODE_TOGGLE_JCC8_RETARGET, CODE_TOGGLE_MOV_IMM32_ZERO, CODE_TOGGLE_CMP_IMM8_ZERO,
     CODE_TOGGLE_BCOND_ALWAYS, CODE_TOGGLE_BCOND_NOP, CODE_TOGGLE_BCOND_RETARGET, CODE_TOGGLE_MOVZ_ZERO, CODE_TOGGLE_CMP_ZERO_TO_CMN_ONE,
-    CODE_TOGGLE_JCC8_NEVER, CODE_TOGGLE_JCC32_NEVER, CODE_TOGGLE_JCC32_JMP_TO, CODE_TOGGLE_CALL_TO,
+    CODE_TOGGLE_JCC8_NEVER, CODE_TOGGLE_JCC32_NEVER, CODE_TOGGLE_JCC32_JMP_TO, CODE_TOGGLE_JCC32_RETARGET, CODE_TOGGLE_CALL_TO,
     CODE_TOGGLE_BRANCH_NOP, CODE_TOGGLE_BRANCH_ALWAYS, CODE_TOGGLE_BRANCH_TO, CODE_TOGGLE_BL_TO, CODE_TOGGLE_STR_NOP,
 } CodeToggleKind;
 
@@ -22,6 +23,7 @@ static size_t codeToggleSize(CodeToggleKind kind) {
     case CODE_TOGGLE_JCC32_ALWAYS:
     case CODE_TOGGLE_JCC32_NEVER:
     case CODE_TOGGLE_JCC32_JMP_TO:
+    case CODE_TOGGLE_JCC32_RETARGET:
     case CODE_TOGGLE_MOV_IMM32_ZERO: return 6;
     case CODE_TOGGLE_BRANCH_NOP:
     case CODE_TOGGLE_BRANCH_ALWAYS:
@@ -120,6 +122,14 @@ static int buildCodeToggle(CodeToggleKind kind, const unsigned char *live, uint6
         if (live[0] != 0x0f || (live[1] & 0xf0) != 0x80) return 0;
         memset(out, 0x90, 6);
         return 1;
+    case CODE_TOGGLE_JCC32_RETARGET: {
+        if (live[0] != 0x0f || (live[1] & 0xf0) != 0x80) return 0;
+        long long rel = (long long)target - (long long)(at + 6);
+        if (rel < INT32_MIN || rel > INT32_MAX) return 0;
+        int32_t rel32 = (int32_t)rel;
+        memcpy(out + 2, &rel32, 4);
+        return 1;
+    }
     case CODE_TOGGLE_JCC32_JMP_TO:
     case CODE_TOGGLE_CALL_TO: {
         int call = kind == CODE_TOGGLE_CALL_TO;
@@ -222,6 +232,7 @@ typedef struct {
 #define GATE_SKIP     CODE_TOGGLE_BCOND_ALWAYS
 #define GATE_INTO     CODE_TOGGLE_BCOND_NOP
 #define GATE_SKIP_W   CODE_TOGGLE_BCOND_ALWAYS
+#define GATE_SKIP_NONE CODE_TOGGLE_BRANCH_ALWAYS
 #define GATE_RETARGET CODE_TOGGLE_BCOND_RETARGET
 #define HERO_TYPE     CODE_TOGGLE_MOVZ_ZERO
 #define HERO_COMPARE  CODE_TOGGLE_CMP_ZERO_TO_CMN_ONE
@@ -229,6 +240,7 @@ typedef struct {
 #define GATE_SKIP     CODE_TOGGLE_JCC8_ALWAYS
 #define GATE_INTO     CODE_TOGGLE_JCC8_ALWAYS
 #define GATE_SKIP_W   CODE_TOGGLE_JCC32_ALWAYS
+#define GATE_SKIP_NONE CODE_TOGGLE_JCC32_ALWAYS
 #define GATE_RETARGET CODE_TOGGLE_JCC8_RETARGET
 #define HERO_TYPE     CODE_TOGGLE_MOV_IMM32_ZERO
 #define HERO_COMPARE  CODE_TOGGLE_CMP_IMM8_ZERO
@@ -236,6 +248,9 @@ typedef struct {
 #define GATE1(rva, kind) 1, {{rva, 0, kind}}
 
 static const RandomEvent RANDOM_EVENTS[] = {
+    {"longsummer", GATE1(RVA_FORCE_LONG_SUMMER_ROLL, GATE_SKIP)},
+    {"longautumn", GATE1(RVA_FORCE_LONG_AUTUMN_ROLL, GATE_SKIP)},
+    {"longwinter", GATE1(RVA_FORCE_LONG_WINTER_ROLL, GATE_SKIP)},
     {"hadesshift", GATE1(RVA_EVENT_GATE_HADES_SHIFT, GATE_INTO)},
     {"monument", GATE1(RVA_EVENT_GATE_MONUMENT, GATE_SKIP_W)},
     {"foretelling", GATE1(RVA_EVENT_GATE_FORETELLING, GATE_SKIP_W)},
@@ -249,15 +264,25 @@ static const RandomEvent RANDOM_EVENTS[] = {
     {"bumperharvest", GATE1(RVA_EVENT_GATE_BUMPER_HARVEST, GATE_SKIP)},
     {"fungusyear", GATE1(RVA_EVENT_GATE_FUNGUS_YEAR, GATE_SKIP)},
     {"meteor", GATE1(RVA_EVENT_GATE_METEOR, GATE_SKIP)},
+    {"voidcube", GATE1(RVA_EVENT_GATE_VOID_CUBE, GATE_SKIP_NONE)},
     {"insanefisherman", GATE1(RVA_EVENT_GATE_INSANE_FISHERMAN, GATE_SKIP_W)},
+    {"fishermancube", GATE1(RVA_EVENT_GATE_FISHERMAN_CUBE, GATE_SKIP_W)},
     {"drought", GATE1(RVA_EVENT_GATE_DROUGHT, GATE_SKIP)},
     {"strangemist", GATE1(RVA_EVENT_GATE_STRANGE_MIST, GATE_SKIP_W)},
     {"eviltimes", GATE1(RVA_EVENT_GATE_EVIL_TIMES, GATE_SKIP)},
+    {"banditking", GATE1(RVA_FORCE_BANDIT_KING_X, GATE_SKIP_W)},
+    {"brigandlair", GATE1(RVA_FORCE_BRIGAND_LAIR_X, GATE_SKIP_W)},
+    {"piratehaven", GATE1(RVA_FORCE_PIRATE_X, GATE_SKIP_W)},
     {"infernogate", GATE1(RVA_EVENT_GATE_INFERNO_GATE, GATE_SKIP_W)},
     {"primalgate", GATE1(RVA_EVENT_GATE_PRIMAL_GATE, GATE_SKIP_W)},
+    {"cardinal", GATE1(RVA_FORCE_CARDINAL_ROLL, GATE_SKIP)},
+    {"seal6", GATE1(RVA_FORCE_SEAL6_ROLL, GATE_SKIP)},
+    {"seal7", GATE1(RVA_FORCE_SEAL7_ROLL, GATE_SKIP)},
+    {"fairycircle", GATE1(RVA_FORCE_FAIRY_SUMMER, GATE_SKIP_W)},
     {"goldmine", GATE1(RVA_EVENT_GATE_GOLD_MINE, GATE_SKIP)},
     {"youngdvala", GATE1(RVA_EVENT_GATE_YOUNG_DVALA, GATE_SKIP_W)},
     {"merchant", 2, {{RVA_EVENT_GATE_MERCHANT, RVA_EVENT_GATE_MERCHANT_SKIP, GATE_RETARGET}, {RVA_EVENT_GATE_MERCHANT_SOCIETY, 0, GATE_SKIP_W}}},
+    {"sealedchamber", GATE1(RVA_EVENT_GATE_SEALED_CHAMBER, GATE_SKIP_W)},
     {"hero", GATE1(RVA_HERO_TYPE_CLASS_HERO, HERO_TYPE)},
 #ifdef __APPLE__
     {"unexpectedhero", 2, {{RVA_HERO_TYPE_UNEXPECTED, 0, HERO_TYPE}, {RVA_HERO_TYPE_UNEXPECTED_FLAG, 0, HERO_TYPE}}},
@@ -269,10 +294,15 @@ static const RandomEvent RANDOM_EVENTS[] = {
 };
 #undef GATE1
 #define RANDOM_EVENT_COUNT ((int)(sizeof RANDOM_EVENTS / sizeof RANDOM_EVENTS[0]))
-_Static_assert(RANDOM_EVENT_COUNT == 22 && RANDOM_EVENT_COUNT <= 32, "the 22 events of Jazzy Game Presets' list, one bit each");
+_Static_assert(RANDOM_EVENT_COUNT == 35 && RANDOM_EVENT_COUNT < 64, "Jazzy Game Presets' 22 events and 13 more, one bit each");
+#define RANDOM_EVENT_BIT(e) ((u64)1 << (e))
 
 static CodeToggle randomEventGates[RANDOM_EVENT_COUNT][RANDOM_EVENT_SITES_MAX];
-static unsigned randomEventsOff;
+static u64 randomEventsOff;
+static u64 randomEventsOffByMods;
+typedef struct { int event; char mod[MOD_NAME_MAX]; } RandomEventLine;
+static RandomEventLine *randomEventLines;
+static int randomEventLineCount, randomEventLineCapacity;
 static int randomEventsInstalled;
 
 static int randomEventIndex(const char *name) {
@@ -281,19 +311,49 @@ static int randomEventIndex(const char *name) {
     return -1;
 }
 
-static void randomEventNames(unsigned mask, char *out, size_t size) {
+static const char *const CLASS_EVENTS[] = {"celestialgate", "rider_plague", "rider_war", "rider_famine", "rider_death", "apocalypse",
+                                           "bloodsun", "rephaites", "palacemoved"};
+#define CLASS_EVENT_COUNT ((int)(sizeof CLASS_EVENTS / sizeof CLASS_EVENTS[0]))
+
+static int namesRandomEvent(const char *text, const char *name) {
+    for (;; text++, name++) {
+        while (*text == ' ' || *text == '_') text++;
+        while (*name == '_') name++;
+        if (tolower((unsigned char)*text) != *name) return 0;
+        if (!*name) return 1;
+    }
+}
+
+static const char *randomEventRefusal(const char *name) {
+    for (int i = 0; i < CLASS_EVENT_COUNT; i++)
+        if (namesRandomEvent(name, CLASS_EVENTS[i])) return "class_event";
+    return "unknown_event";
+}
+
+__attribute__((unused)) static int randomEventGateIn(const char *name) {
+    int e = randomEventIndex(name);
+    return e >= 0 && randomEventGates[e][0].applied;
+}
+
+static int countRandomEvents(u64 mask) {
+    int count = 0;
+    for (int e = 0; e < RANDOM_EVENT_COUNT; e++) count += (int)(mask >> e & 1);
+    return count;
+}
+
+static void randomEventNames(u64 mask, char *out, size_t size) {
     size_t used = 0;
     out[0] = '\0';
     for (int e = 0; e < RANDOM_EVENT_COUNT; e++)
-        if (mask & 1u << e) appendText(out, size, &used, "%s%s", used ? "," : "", RANDOM_EVENTS[e].name);
+        if (mask & RANDOM_EVENT_BIT(e)) appendText(out, size, &used, "%s%s", used ? "," : "", RANDOM_EVENTS[e].name);
     if (!used) snprintf(out, size, "-");
 }
 
-static int syncRandomEventGates(void) {
-    int on = 0, changed = 0, refused = 0;
-    int official = netRoleNow() == NET_ROLE_OFFICIAL;
+static u64 syncRandomEventGates(void) {
+    u64 off = netRoleNow() == NET_ROLE_OFFICIAL ? 0 : randomEventsOff | randomEventsOffByMods, inForce = 0;
+    int changed = 0, refused = 0;
     for (int e = 0; e < RANDOM_EVENT_COUNT; e++) {
-        int want = !official && (randomEventsOff >> e & 1), in = randomEventsInstalled;
+        int want = (int)(off >> e & 1), in = randomEventsInstalled;
         for (int s = 0; s < RANDOM_EVENTS[e].sites; s++) {
             CodeToggle *t = &randomEventGates[e][s];
             int was = t->applied;
@@ -301,31 +361,32 @@ static int syncRandomEventGates(void) {
             else changed += was != t->applied;
             in = in && t->applied == want;
         }
-        on += want && in;
+        if (want && in) inForce |= RANDOM_EVENT_BIT(e);
     }
     if (changed || refused) {
-        char names[RANDOM_EVENT_NAMES_TEXT];
-        randomEventNames(official ? 0 : randomEventsOff, names, sizeof names);
-        writeResultLog(!refused, "random_events_synced", "off=%s in_force=%d gates_changed=%d refused=%d", names, on, changed, refused);
+        char names[RANDOM_EVENT_NAMES_TEXT], byMods[RANDOM_EVENT_NAMES_TEXT];
+        randomEventNames(off, names, sizeof names);
+        randomEventNames(off & randomEventsOffByMods, byMods, sizeof byMods);
+        writeResultLog(!refused, "random_events_synced", "off=%s in_force=%d gates_changed=%d refused=%d by_mods=%s", names,
+                       countRandomEvents(inForce), changed, refused, byMods);
     }
-    return on;
+    return inForce;
 }
 
 static void (*dropGameEventQueue)(const char *why);
 static int randomEventsHeld, randomEventsHeldSet;
-static unsigned randomEventsHeldMask;
+static u64 randomEventsHeldMask;
 static char randomEventsHeldBy[MOD_NAME_MAX];
 
-static int setRandomEventsOff(unsigned mask, const char *by) {
+static int setRandomEventsOff(u64 mask, const char *by) {
     if (randomEventsHeld) {
         randomEventsHeldSet = 1, randomEventsHeldMask = mask;
         snprintf(randomEventsHeldBy, sizeof randomEventsHeldBy, "%s", by);
         writeLog("random_events_set_held", "by=%s reason=forced_event_running", by);
         return 1;
     }
-    randomEventsOff = mask & ((1u << RANDOM_EVENT_COUNT) - 1);
-    int on = syncRandomEventGates(), want = 0;
-    for (int e = 0; e < RANDOM_EVENT_COUNT; e++) want += randomEventsOff >> e & 1;
+    randomEventsOff = mask & (RANDOM_EVENT_BIT(RANDOM_EVENT_COUNT) - 1);
+    int on = countRandomEvents(syncRandomEventGates() & randomEventsOff), want = countRandomEvents(randomEventsOff);
     char names[RANDOM_EVENT_NAMES_TEXT];
     randomEventNames(randomEventsOff, names, sizeof names);
     writeResultLog(on == want, "random_events_set", "by=%s off=%s in_force=%d of %d", by, names, on, want);
@@ -336,8 +397,7 @@ static int setRandomEventsOff(unsigned mask, const char *by) {
 static void addRandomEventsChunk(SaveList *list) {
     if (!randomEventsOff || saveTailPlayer >= 0 || netRoleNow() == NET_ROLE_OFFICIAL) return;
     SaveBuffer chunk = {0};
-    int count = 0;
-    for (int e = 0; e < RANDOM_EVENT_COUNT; e++) count += randomEventsOff >> e & 1;
+    int count = countRandomEvents(randomEventsOff);
     saveBufferInt(&chunk, RANDOM_EVENTS_VERSION);
     saveBufferInt(&chunk, count);
     for (int e = 0; e < RANDOM_EVENT_COUNT; e++)
@@ -349,7 +409,7 @@ static void addRandomEventsChunk(SaveList *list) {
 static void useRandomEventsChunk(const SaveChunk *chunk, SaveFile kind) {
     if (kind == SAVE_FILE_SAVE && dropGameEventQueue) dropGameEventQueue("save_read");
     if (kind != SAVE_FILE_SAVE || netRoleNow() == NET_ROLE_OFFICIAL) return;
-    unsigned mask = 0;
+    u64 mask = 0;
     int dropped = 0, count = 0;
     const char *result = chunk ? "read" : "none";
     if (chunk) {
@@ -363,7 +423,7 @@ static void useRandomEventsChunk(const SaveChunk *chunk, SaveFile kind) {
                 char name[SAVE_STRING_MAX + 1];
                 saveCursorString(&c, name, sizeof name);
                 int e = c.failed ? -1 : randomEventIndex(name);
-                if (e >= 0) mask |= 1u << e;
+                if (e >= 0) mask |= RANDOM_EVENT_BIT(e);
                 else if (!c.failed) {
                     dropped++;
                     writeLogWarning("random_event_dropped", "name=%.63s reason=unknown_event", name);
@@ -380,6 +440,59 @@ static void useRandomEventsChunk(const SaveChunk *chunk, SaveFile kind) {
     syncRandomEventGates();
 }
 
+// ---- The word -----------------------------------------------------------------------------------
+static int randomEventOfLine(const char *name) {
+    for (int e = 0; e < RANDOM_EVENT_COUNT; e++)
+        if (namesRandomEvent(name, RANDOM_EVENTS[e].name)) return e;
+    return -1;
+}
+
+static int randomEventGatesAvailable(int e) {
+    for (int s = 0; s < RANDOM_EVENTS[e].sites; s++)
+        if (!randomEventGates[e][s].available) return 0;
+    return 1;
+}
+
+static void noteRandomEventLine(int e, const char *mod) {
+    for (int i = 0; i < randomEventLineCount; i++)
+        if (randomEventLines[i].event == e && !strcmp(randomEventLines[i].mod, mod)) return;
+    if (!growList((void **)&randomEventLines, &randomEventLineCapacity, randomEventLineCount + 1, sizeof *randomEventLines)) {
+        writeLogWarning("random_event_mod_dropped", "event=%s mod=%s reason=out_of_memory", RANDOM_EVENTS[e].name, mod);
+        return;
+    }
+    RandomEventLine *line = &randomEventLines[randomEventLineCount++];
+    line->event = e;
+    snprintf(line->mod, sizeof line->mod, "%s", mod);
+}
+
+static void disableEventLine(const char *args, int mod, int level) {
+    if (level != 2) return;
+    const char *p = args;
+    char name[RANDOM_EVENT_NAME_SIZE] = "";
+    int len = readTagName(&p, name, sizeof name), e = len > 0 ? randomEventOfLine(name) : -1;
+    if (!len)
+        refuseC5mLine("disableevent", spellModName(mod), "no_name", "line=%d text=%.40s", G32(RVA_MOD_LINE), args);
+    else if (e < 0)
+        refuseC5mLine("disableevent", spellModName(mod), randomEventRefusal(name), "line=%d text=%.40s", G32(RVA_MOD_LINE), args);
+    else if (skipSpaces(&p), !isLineEnd(p))
+        refuseC5mLine("disableevent", spellModName(mod), "bad_value", "line=%d text=%.40s", G32(RVA_MOD_LINE), args);
+    else if (!randomEventGatesAvailable(e))
+        refuseC5mLine("disableevent", spellModName(mod), "gate_not_installed", "line=%d event=%s", G32(RVA_MOD_LINE), RANDOM_EVENTS[e].name);
+    else {
+        randomEventsOffByMods |= RANDOM_EVENT_BIT(e);
+        noteRandomEventLine(e, spellModName(mod));
+        writeLog("event_disabled", "event=%s mod=%s line=%d", RANDOM_EVENTS[e].name, spellModName(mod), G32(RVA_MOD_LINE));
+    }
+}
+
+static void disableEventsBeforePass(int level) {
+    if (level == 2) randomEventsOffByMods = 0, randomEventLineCount = 0;
+}
+
+static void disableEventsAfterPass(int level) {
+    if (level == 2) syncRandomEventGates();
+}
+
 // ---- Lua ----------------------------------------------------------------------------------------
 static int lSetRandomEventsOff(lua_State *L) {
     const char *mod = runningLuaMod();
@@ -388,7 +501,7 @@ static int lSetRandomEventsOff(lua_State *L) {
         lua_pushboolean(L, 0);
         return 1;
     }
-    unsigned mask = 0;
+    u64 mask = 0;
     int refused = 0;
     lua_Integer n = (lua_Integer)lua_rawlen(L, 1);
     for (lua_Integer i = 1; i <= n; i++) {
@@ -396,10 +509,10 @@ static int lSetRandomEventsOff(lua_State *L) {
         int e = lua_type(L, -1) == LUA_TSTRING ? randomEventIndex(lua_tostring(L, -1)) : -1;
         if (e < 0) {
             refused++;
-            refuseLuaCall(mod, "coe5.setRandomEventsOff", lua_type(L, -1) == LUA_TSTRING ? "unknown_event" : "not_a_string", "at=%lld name=%.40s",
-                          (long long)i, luaL_tolstring(L, -1, NULL));
+            const char *reason = lua_type(L, -1) == LUA_TSTRING ? randomEventRefusal(lua_tostring(L, -1)) : "not_a_string";
+            refuseLuaCall(mod, "coe5.setRandomEventsOff", reason, "at=%lld name=%.40s", (long long)i, luaL_tolstring(L, -1, NULL));
             lua_pop(L, 1);
-        } else mask |= 1u << e;
+        } else mask |= RANDOM_EVENT_BIT(e);
         lua_pop(L, 1);
     }
     int ok = setRandomEventsOff(mask, mod ? mod : "?");
@@ -407,7 +520,29 @@ static int lSetRandomEventsOff(lua_State *L) {
     return 1;
 }
 
+static int pushRandomEventLines(lua_State *L) {
+    lua_newtable(L);
+    for (int i = 0; i < randomEventLineCount; i++) {
+        if (lua_getfield(L, -1, RANDOM_EVENTS[randomEventLines[i].event].name) != LUA_TTABLE) {
+            lua_pop(L, 1);
+            lua_newtable(L);
+            lua_pushvalue(L, -1);
+            lua_setfield(L, -3, RANDOM_EVENTS[randomEventLines[i].event].name);
+        }
+        lua_pushstring(L, randomEventLines[i].mod);
+        lua_rawseti(L, -2, (lua_Integer)lua_rawlen(L, -2) + 1);
+        lua_pop(L, 1);
+    }
+    return 1;
+}
+
 static int lRandomEventsOff(lua_State *L) {
+    if (lua_type(L, 1) == LUA_TSTRING) {
+        if (!strcmp(lua_tostring(L, 1), "mods")) return pushRandomEventLines(L);
+        refuseLuaCall(runningLuaMod(), "coe5.randomEventsOff", "unknown_list", "list=%.40s", lua_tostring(L, 1));
+        lua_pushnil(L);
+        return 1;
+    }
     lua_newtable(L);
     int k = 0;
     for (int e = 0; e < RANDOM_EVENT_COUNT; e++)
@@ -449,4 +584,5 @@ static void randomEventsInit(void) {
     int newWorld = wrapSite(SITE_PLAY_GAME_NEW_WORLD, (void *)randomEventsNewWorldHook, (void **)&nextRandomEventsNewWorld);
     writeResultLog(available == RANDOM_EVENT_COUNT && newWorld, "random_events_installed", "events=%d of %d gates=%d new_world=%d", available,
                    RANDOM_EVENT_COUNT, sites, newWorld);
+    apiAddModCommand("disableevent", disableEventLine);
 }

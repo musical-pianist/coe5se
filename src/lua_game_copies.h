@@ -1,5 +1,24 @@
 #pragma once
 
+static signed char *playerSquareSeen(int player, int x, int y) {
+    return factionSlot(player) ? factionSeen(x, y, player) : (signed char *)squareRecord(x, y) + SQUARE_SEEN + player;
+}
+static int *playerSquareAiStrength(int player, int x, int y) {
+    return factionSlot(player) ? factionSquareAiStrength + factionSquareIndex(x, y, player)
+                               : (int *)(void *)(squareRecord(x, y) + SQUARE_AI_STRENGTH) + player;
+}
+static void drawAiProgressFrame(void) {
+#ifdef __APPLE__
+    int mode = !G8(RVA_AI_PROGRESS_MODE);
+#else
+    int mode = G32(RVA_AI_PROGRESS_MODE) != 0;
+#endif
+    GAME_FN(unsigned long long (*)(int, const char *, ...), RVA_PROGRESS_TEXT)(mode ? -1 : -2, "");
+}
+static int copySquareStrength(int x, int y) {
+    return ((int (*)(int, int, int))siteEntry(SITE_SQUARE_BATTLE_STRENGTH, GAME_PTR(RVA_SQUARE_STRENGTH)))(-1, x, y);
+}
+
 #if defined(__APPLE__) || defined(COE5SE_COPY_SELFCHECK)
 #define COPY_MONSTER_FLAGS (RVA_MONSTER_FLAGS - RVA_MONSTER_TABLE)
 #define COPY_BATTLE_CELL 24
@@ -101,17 +120,18 @@ static int unitBattleFastCopy(int u) {
     return (int)((GAME_FN(unsigned long long (*)(int), RVA_UNIT_BENEFITS)(u) >> 30) & 1);
 }
 #define COPY_INCAPACITATED_BITS (0x8ULL | 0x10 | 0x40 | 0x100 | 0x200 | 0x400 | 0x1000 | 0x80000 | 0x100000000ULL | 0x1000000000ULL)
+static int offBattlefield(int x) { return x <= -9 || (unsigned)(x + 6) <= 4; }
 static int unitIncapacitatedCopy(int u) {
     if (u < 0 || u > G32(RVA_UNIT_COUNT)) return 0;
     size_t at = (size_t)u * UNIT_SIZE;
     int x = G32(RVA_UNIT_X + at);
     unsigned long long state = *(const unsigned long long *)GAME_PTR(RVA_UNITS + at);
-    if ((short)G16(RVA_UNIT_HP + at) > 0 && x > -9 && x + 6 > 4 && !(state & COPY_INCAPACITATED_BITS)) return (int)((state >> 40) & 1);
+    if ((short)G16(RVA_UNIT_HP + at) > 0 && !offBattlefield(x) && !(state & COPY_INCAPACITATED_BITS)) return (int)((state >> 40) & 1);
     return 1;
 }
 static int unitAfflictionCountCopy(int u) {
     if (u < 0) return 0;
-    return __builtin_popcountll((GAME_FN(unsigned long long (*)(int), RVA_UNIT_STATE_FLAGS)(u) >> 20) & 0x7ff);
+    return __builtin_popcountll((unitStateThroughSite(u) >> 20) & 0x7ff);
 }
 static int unitMonsterFlagCopy(int u, int bit) {
     if (u < 0 || copyUnitMonster(u) < 0) return 0;
@@ -121,11 +141,10 @@ static int unitIsUndeadCopy(int u) { return unitMonsterFlagCopy(u, 4); }
 static int unitIsDemonCopy(int u) { return unitMonsterFlagCopy(u, 33); }
 static int squareHasSeenUnitCopy(int player, int x, int y) {
     if (x < 0 || y < 0) return 0;
-    int (*visible)(int, int, int, int) = GAME_FN(int (*)(int, int, int, int), RVA_UNIT_VISIBLE_TO);
     for (int u = 0; u <= G32(RVA_UNIT_COUNT) && u < UNIT_TABLE_MAX; u++) {
         size_t at = (size_t)u * UNIT_SIZE;
         int ux = G32(RVA_UNIT_X + at), uy = G32(RVA_UNIT_X + 4 + at);
-        if (ux == x && uy == y && (short)G16(RVA_UNIT_HP + at) > 0 && visible(player, u, ux, uy) > 0) return 1;
+        if (ux == x && uy == y && (short)G16(RVA_UNIT_HP + at) > 0 && unitVisibleThroughSite(player, u, ux, uy) > 0) return 1;
     }
     return 0;
 }
@@ -170,7 +189,7 @@ static int monsterHasRangedCopy(int monster) {
     return 0;
 }
 static int memorizeAllowanceCopy(int u, int path) {
-    int level = GAME_FN(int (*)(int, int), RVA_UNIT_PATH_LEVEL)(u, path);
+    int level = unitPathLevelThroughSite(u, path);
     return level < 1 ? 0 : level + 1;
 }
 static int countMemorizedOfTypeCopy(int u, int path, int type) {
@@ -219,8 +238,8 @@ static int randomRitualCopy(int ritpow, int level) {
 }
 static int commanderKnowsRitualCopy(int c, int slot) {
     if (c < 0) return 0;
-    for (int i = 0; i < 64; i++) {
-        int known = (short)G16(RVA_COMMANDER_KNOWN_RITUALS + (size_t)c * COMMANDER_SIZE + (size_t)i * 2);
+    for (int i = 0; i < knownRitualsMax(); i++) {
+        int known = *knownRitualEntry(c, i);
         if (known < 1) return 0;
         if (known == slot) return 1;
     }
@@ -261,7 +280,7 @@ static int playerClassAbilityCopy(int player, int ability) {
 }
 static int copyIncomeBonusPercent(int player, int ability, int fx, unsigned long long terrainBit) {
     if (player < 0) return 0;
-    int total = GAME_FN(int (*)(int, int, int), RVA_PLAYER_ABILITY)(player, ability, 0);
+    int total = playerAbilityThroughSite(player, ability, 0);
     int mapW = G32(RVA_MAP_W), mapH = G32(RVA_MAP_H);
     long long effects = 0;
     for (int e = 0; e <= G32(RVA_LAST_ENCHANT); e++) {
@@ -409,11 +428,11 @@ static void teleportSquareCopy(int fromX, int fromY, int toX, int toY) {
 
 static int commanderLearnRitualCopy(int c, int slot) {
     if (c < 0) return 0;
-    for (int i = 0; i < 64; i++) {
-        size_t at = RVA_COMMANDER_KNOWN_RITUALS + (size_t)c * COMMANDER_SIZE + (size_t)i * 2;
-        if ((short)G16(at) > 0) continue;
-        G16(at) = (unsigned short)slot;
-        if (i + 1 < 64) G16(at + 2) = 0;
+    int max = knownRitualsMax();
+    for (int i = 0; i < max; i++) {
+        if (*knownRitualEntry(c, i) > 0) continue;
+        *knownRitualEntry(c, i) = (short)slot;
+        if (i + 1 < max) *knownRitualEntry(c, i + 1) = 0;
         return 1;
     }
     return 0;
@@ -431,7 +450,7 @@ static void unitAddXpCopy(int u, int xp) {
     if (gain > 0 && hp > 0) G16(RVA_UNIT_HP + (size_t)u * UNIT_SIZE) = (unsigned short)(hp + gain);
 }
 static void setSquareOwnerCopy(int x, int y, int player) {
-    if (x < 0 || y < 0 || x >= G32(RVA_MAP_W) || y >= G32(RVA_MAP_H) || player >= 32) return;
+    if (x < 0 || y < 0 || x >= G32(RVA_MAP_W) || y >= G32(RVA_MAP_H) || player >= playerSlotCount()) return;
     G8(RVA_SQUARE_RECORDS + ((size_t)x * MAP_COLUMN_SQUARES + (size_t)y) * SQUARE_SIZE + SQUARE_OWNER) = (unsigned char)player;
 }
 static int unitRemoveTempAbilityCopy(int u, int ability) {
@@ -535,7 +554,7 @@ static void removeBadFollowersCopy(void) {
     GAME_FN(void (*)(const char *, ...), RVA_TRACE)("removeallbadfollowers\n");
     for (int c = 0; c <= G32(RVA_LAST_COMMANDER); c++) {
         if (G32(RVA_COMMANDERS + (size_t)c * COMMANDER_SIZE) >= 0) {
-            GAME_FN(void (*)(int), RVA_CHECK_FOLLOWER_LINKS)(c);
+            ((void (*)(int))siteEntry(SITE_RELEASE_INVALID_FOLLOWERS, GAME_PTR(RVA_CHECK_FOLLOWER_LINKS)))(c);
             continue;
         }
         for (int u = 0; u <= G32(RVA_UNIT_COUNT); u++)
@@ -671,7 +690,7 @@ static int destroyGatewayCopy(int player, int x, int y, int flag) {
     int terrain = (short)G16(copySquareAt(x, y) + SQUARE_TERRAIN_TYPE), changed = 0;
     if (terrain < 0) return 0;
     if (terrain >= 201 && terrain <= 204) {
-        changed = GAME_FN(int (*)(int, int, int, int, int, int), RVA_ALTER_TERRAIN)(player, x, y, terrain, -1, 200);
+        changed = ((int (*)(int, int, int, int, int, int))siteEntry(SITE_ALTER_TERRAIN, GAME_PTR(RVA_ALTER_TERRAIN)))(player, x, y, terrain, -1, 200);
         if (!changed) return 0;
     }
     int number = (short)G16(copySquareAt(x, y) + SQUARE_PORTAL);
@@ -766,7 +785,7 @@ static void stormSpawnCopy(int x, int y) {
             if ((short)G16(RVA_UNIT_HP + at) <= 0 || G32(RVA_UNIT_X + at) != x || G32(RVA_UNIT_X + 4 + at) != y) continue;
             const unsigned char *monster = monsterRecord((short)G16(RVA_UNIT_MONSTER + at));
             if (!monster || strcmp((const char *)monster, gone[k])) continue;
-            GAME_FN(void (*)(int), RVA_REMOVE_UNIT)(u);
+            ((void (*)(int))siteEntry(SITE_REMOVE_UNIT, GAME_PTR(RVA_REMOVE_UNIT)))(u);
             if (++removed > 999) break;
         }
     }
@@ -777,7 +796,7 @@ static void trollForestSpawnCopy(int x, int y) {
     int terrain = (unsigned short)G16(sq + SQUARE_TERRAIN_TYPE), owner = copySquareOwner(x, y);
     if ((unsigned short)(terrain - 130) > 1) return;
     int forest = owner >= 0 && PSLOT16(RVA_SLOT_CLASS, owner, 2) == 14;
-    if (!forest && owner < 24) forest = GAME_FN(int (*)(int, int, int), RVA_PLAYER_ABILITY)(owner, 0x20a, 1) > 0;
+    if (!forest && owner < 24) forest = playerAbilityThroughSite(owner, 0x20a, 1) > 0;
     if (!forest) {
         if (copyRandom(100) >= 10 || !copyOnMapW(x, y)) return;
         if (terrain == 130 && G32(RVA_LAST_TERRAIN) >= 2) G16(sq + SQUARE_TERRAIN_TYPE) = 2;
@@ -862,7 +881,7 @@ static void groveReversionCopy(int x, int y) {
     if (onMap) owner = copySquareOwner(x, y);
     if (!(onMap && owner >= 0 && PSLOT16(RVA_SLOT_CLASS, owner, 2) == 24) && (unsigned)(terrain - 236) <= 2 &&
         copyRandom(100) < 10 && GAME_FN(int (*)(int, int), RVA_PLANE_AT)(x, y) != 7 &&
-        GAME_FN(int (*)(int, int, int), RVA_PLAYER_ABILITY)(owner, 0x223, 1) <= 0 && copyOnMapW(x, y) && G32(RVA_LAST_TERRAIN) >= 4)
+        playerAbilityThroughSite(owner, 0x223, 1) <= 0 && copyOnMapW(x, y) && G32(RVA_LAST_TERRAIN) >= 4)
         G16(sq + SQUARE_TERRAIN_TYPE) = 4;
     if (terrain == 314 && copyRandom(100) < 20 && copyOnMapW(x, y) && G32(RVA_LAST_TERRAIN) >= 4) G16(sq + SQUARE_TERRAIN_TYPE) = 4;
 }
@@ -919,39 +938,6 @@ static int revealTerrainOnPlaneCopy(int player, int plane, int code) {
 }
 
 // ---- The AI's turn ----------------------------------------------------------------------------------
-
-static void aiMakeDefendersCopy(int player) {
-    if (player < 0) return;
-    void (*trace)(const char *, ...) = GAME_FN(void (*)(const char *, ...), RVA_TRACE);
-    trace("ailog: makedefenders\n");
-    for (int y = 0; y < G32(RVA_MAP_H); y++) {
-#ifdef __APPLE__
-        int mode = !G8(RVA_AI_PROGRESS_MODE);
-#else
-        int mode = G32(RVA_AI_PROGRESS_MODE) != 0;
-#endif
-        GAME_FN(unsigned long long (*)(int, const char *, ...), RVA_PROGRESS_TEXT)(mode ? -1 : -2, "");
-        for (int x = 0; x < G32(RVA_MAP_DEPTH); x++) {
-            size_t sq = copySquareAt(x, y), cell = (size_t)x * MAP_COLUMN_SQUARES + (size_t)y;
-            if (!(G32(RVA_SQUARE_FLAGS + cell * SQUARE_SIZE) & 4) || (signed char)G8(sq + SQUARE_SEEN + (size_t)player) <= 0 || G16(RVA_SQUARE_ARMY + cell * 2) <= 0) continue;
-            int armyOwner = (short)G16(sq + SQUARE_ARMY_OWNER);
-            if (armyOwner >= 0 && armyOwner != player) continue;
-            int guards = 0;
-            for (int u = 0; u <= G32(RVA_UNIT_COUNT); u++) {
-                size_t at = (size_t)u * UNIT_SIZE;
-                if ((short)G16(RVA_UNIT_PLAYER + at) == player && (short)G16(RVA_UNIT_HP + at) > 0 && G32(RVA_UNIT_X + at) == x &&
-                    G32(RVA_UNIT_X + 4 + at) == y && (*(unsigned long long *)GAME_PTR(RVA_UNITS + at) & UNIT_AI_GUARD))
-                    guards++;
-            }
-            if (guards > 0) continue;
-            if (copyEnchantCount(player, 11, x, y) + copyEnchantCount(player, 10, x, y) + copyEnchantCount(player, 9, x, y) +
-                    copyEnchantCount(player, 6, x, y) <= 0)
-                continue;
-            trace("ailog:   creating aiguard at %s\n", GAME_FN(const char *(*)(int, int), RVA_SQUARE_TEXT)(x, y));
-            GAME_FN(void (*)(int, int, int, int), RVA_AI_MAKE_GUARDS_AT)(player, x, y, 1);
-        }
-    }
-}
 
 static int copyAbilityTotal(int u, int ability, int add) {
     return GAME_FN(int (*)(int, int, int, char *, int, int *), RVA_UNIT_ABILITY_TOTAL)(u, ability, add, NULL, 0, NULL);
@@ -1128,6 +1114,7 @@ static int copyFriendlyLocation(int player, int t1, int t2, int t3, int t4, int 
 static void heroArrivalCopy(int player) {
     if (G32(RVA_TURN) < 2) return;
     int kind = copyRandom(500) < 9 ? 1 : copyRandom(500) < 3 ? 2 : copyRandom(500) < 1 ? 3 : 0;
+    if (kind && randomEventGateIn(kind == 1 ? "hero" : kind == 2 ? "unexpectedhero" : "weaponmaster")) kind = 0;
     int cls = PSLOT16(RVA_SLOT_CLASS, player, 2);
     void (*exitGame)(const char *) = GAME_FN(void (*)(const char *), RVA_EXIT_GAME);
     if (cls < 0) exitGame("gch1");
@@ -1371,7 +1358,7 @@ static void runHatredsCopy(void) {
         size_t tat = (size_t)target * UNIT_SIZE;
         GAME_FN(void (*)(int, int, int, int, int, int, const char *, const char *, ...), RVA_ADD_MESSAGE)(
             -1, targetPlayer, G32(RVA_UNIT_X + tat), G32(RVA_UNIT_X + 4 + tat), 4, 0, "Internal Strife", "A %s got killed by an angry %s", killed, angry);
-        GAME_FN(void (*)(int, int), RVA_DAMAGE_UNIT)(target, 999);
+        ((void (*)(int, int))siteEntry(SITE_DAMAGE_UNIT, GAME_PTR(RVA_DAMAGE_UNIT)))(target, 999);
     }
 }
 #endif
@@ -1398,6 +1385,165 @@ static int nearestUnitAbilityIsCopy(int plane, int x, int y, int ability, int lo
     return best;
 }
 
+static int aiNearestTreqCopy(int code, int x, int y, int player, int *nearX, int *nearY) {
+    int (*match)(int, int, int) = GAME_FN(int (*)(int, int, int), RVA_TERRAIN_MATCH);
+    if (nearX) *nearX = -1;
+    if (nearY) *nearY = -1;
+    if (match(code, x, y)) {
+        if (nearX) *nearX = x;
+        if (nearY) *nearY = y;
+        return 0;
+    }
+    int best = 9999;
+    for (int sy = 1; sy < G32(RVA_MAP_H) - 1; sy++)
+        for (int sx = 1; sx < G32(RVA_MAP_DEPTH) - 1; sx++) {
+            if (player >= 0 && *playerSquareSeen(player, sx, sy) <= 0) continue;
+            if (!match(code, sx, sy)) continue;
+            int dx = sx > x ? sx - x : x - sx, dy = sy > y ? sy - y : y - sy, distance = dx > dy ? dx : dy;
+            if (distance >= best) continue;
+            best = distance;
+            if (nearX) *nearX = sx;
+            if (nearY) *nearY = sy;
+        }
+    return best;
+}
+static int readCopyRememberedStrength(int player, int x, int y) {
+    if (x < 0 || y < 0) return 0;
+    if (player < 0) return copySquareStrength(x, y);
+    int *memory = playerSquareAiStrength(player, x, y);
+    if (*memory < 0) *memory = copySquareStrength(x, y);
+    return *memory;
+}
+static int readCopyTeam(int p) { return *(const short *)playerSlotAddress(RVA_SLOT_TEAM, p, PLAYER_BLOCK_SIZE); }
+static int aiThreatNearCopy(int player, int x, int y, int comstr) {
+    for (int sx = x - 3; sx <= x + 3; sx++)
+        for (int sy = y - 3; sy <= y + 3; sy++) {
+            if (sx < 0 || sy < 0 || sx >= G32(RVA_MAP_DEPTH) || sy >= G32(RVA_MAP_H)) continue;
+            int owner = *(const short *)(const void *)(squareRecord(sx, sy) + SQUARE_ARMY_OWNER);
+            if (owner < 0) continue;
+            int enemy = player < 0 || owner >= playerSlotCount() || player >= playerSlotCount() ||
+                        (owner != player && (readCopyTeam(owner) < 1 || readCopyTeam(player) < 1 || readCopyTeam(owner) != readCopyTeam(player)));
+            if (enemy && owner < 24 && comstr * 15 < readCopyRememberedStrength(player, sx, sy) * 10) return 1;
+        }
+    return 0;
+}
+
+static void aiMakeDefendersCopy(int player) {
+    if (player < 0) return;
+    void (*trace)(const char *, ...) = GAME_FN(void (*)(const char *, ...), RVA_TRACE);
+    trace("ailog: makedefenders\n");
+    for (int y = 0; y < G32(RVA_MAP_H); y++) {
+        drawAiProgressFrame();
+        for (int x = 0; x < G32(RVA_MAP_DEPTH); x++) {
+            size_t cell = (size_t)x * MAP_COLUMN_SQUARES + (size_t)y;
+            if (!(G32(RVA_SQUARE_FLAGS + cell * SQUARE_SIZE) & 4) || *playerSquareSeen(player, x, y) <= 0 || G16(RVA_SQUARE_ARMY + cell * 2) <= 0) continue;
+            int armyOwner = *(const short *)(const void *)(squareRecord(x, y) + SQUARE_ARMY_OWNER);
+            if (armyOwner >= 0 && armyOwner != player) continue;
+            int guards = 0;
+            for (int u = 0; u <= G32(RVA_UNIT_COUNT); u++) {
+                size_t at = (size_t)u * UNIT_SIZE;
+                if ((short)G16(RVA_UNIT_PLAYER + at) == player && (short)G16(RVA_UNIT_HP + at) > 0 && G32(RVA_UNIT_X + at) == x &&
+                    G32(RVA_UNIT_X + 4 + at) == y && (*(unsigned long long *)GAME_PTR(RVA_UNITS + at) & UNIT_AI_GUARD))
+                    guards++;
+            }
+            if (guards > 0) continue;
+            int (*enchants)(int, int, int, int) = GAME_FN(int (*)(int, int, int, int), RVA_ENCHANT_COUNT);
+            if (enchants(player, 11, x, y) + enchants(player, 10, x, y) + enchants(player, 9, x, y) + enchants(player, 6, x, y) <= 0) continue;
+            trace("ailog:   creating aiguard at %s\n", GAME_FN(const char *(*)(int, int), RVA_SQUARE_TEXT)(x, y));
+            ((void (*)(int, int, int, int))siteEntry(SITE_AI_MAKE_GUARDS, GAME_PTR(RVA_AI_MAKE_GUARDS_AT)))(player, x, y, 1);
+        }
+    }
+}
+
+static int addScriptBlessing(int player, int id, int add, int cap);
+
+// ---- Calls that take a faction slot aside ---------------------------------------------------------
+
+static int revealPortalExitsCall(int player, int portal) {
+    if (!factionSlot(player)) return GAME_FN(int (*)(int, int), RVA_REVEAL_PORTAL_EXITS)(player, portal);
+    int revealed = 0;
+    for (int x = 0; x < G32(RVA_MAP_DEPTH); x++)
+        for (int y = 0; y < G32(RVA_MAP_H); y++) {
+            short there;
+            memcpy(&there, squareRecord(x, y) + SQUARE_PORTAL, 2);
+            signed char *seen = playerSquareSeen(player, x, y);
+            if (abs(there) == portal && *seen < 1) *seen = 1, revealed++;
+        }
+    return revealed;
+}
+
+static void aiUpdateStrengthMemoryCall(int player) {
+    if (!factionSlot(player)) {
+        GAME_FN(void (*)(int), RVA_AI_UPDATE_STRENGTH_MEMORY)(player);
+        return;
+    }
+    for (int x = 0; x < G32(RVA_MAP_DEPTH); x++)
+        for (int y = 0; y < G32(RVA_MAP_H); y++) {
+            int seen = *playerSquareSeen(player, x, y);
+            if (seen <= 0) continue;
+            if (seen > 1) *playerSquareAiStrength(player, x, y) = copySquareStrength(x, y);
+            else if (GAME_FN(int (*)(int), RVA_RANDOM)(100) < 5) *playerSquareAiStrength(player, x, y) = -1;
+            drawAiProgressFrame();
+        }
+}
+
+static int ritualHasValidSeenLocationCall(int c, int ritual) {
+    int (*valid)(int, int) = GAME_FN(int (*)(int, int), RVA_RITUAL_CASTABLE_ANYWHERE);
+    int player = commanderOwnerOf(c);
+    if (!factionSlot(player)) return valid(c, ritual);
+    signed char *marks = malloc(FACTION_SQUARES);
+    if (!marks) {
+        writeLogError("faction_sight_not_lent", "reason=out_of_memory player=%d", player);
+        return 0;
+    }
+    int w = G32(RVA_MAP_DEPTH), h = G32(RVA_MAP_H);
+    size_t at = SQUARE_SEEN + (size_t)player;
+    for (int x = 0; x < w; x++)
+        for (int y = 0; y < h; y++) {
+            signed char *mark = (signed char *)squareRecord(x, y) + at;
+            marks[x * MAP_COLUMN_SQUARES + y] = *mark, *mark = *playerSquareSeen(player, x, y);
+        }
+    int found = valid(c, ritual);
+    for (int x = 0; x < w; x++)
+        for (int y = 0; y < h; y++) squareRecord(x, y)[at] = (unsigned char)marks[x * MAP_COLUMN_SQUARES + y];
+    free(marks);
+    return found;
+}
+
+static int commanderUseItemsCall(int c) {
+#ifdef __APPLE__
+    int (*use)(int) = commanderUseItemsCopy;
+#else
+    int (*use)(int) = GAME_FN(int (*)(int), RVA_COMMANDER_USE_ITEMS);
+#endif
+    int player = commanderOwnerOf(c);
+    if (!factionSlot(player)) return use(c);
+    static signed char marks[FACTION_SQUARES];
+    int w = G32(RVA_MAP_DEPTH), h = G32(RVA_MAP_H);
+    size_t at = SQUARE_SEEN + (size_t)player;
+    for (int x = 0; x < w; x++)
+        for (int y = 0; y < h; y++) marks[x * MAP_COLUMN_SQUARES + y] = (signed char)squareRecord(x, y)[at];
+    int used = use(c);
+    for (int x = 0; x < w; x++)
+        for (int y = 0; y < h; y++) {
+            signed char *mark = (signed char *)squareRecord(x, y) + at, before = marks[x * MAP_COLUMN_SQUARES + y];
+            short portal;
+            memcpy(&portal, squareRecord(x, y) + SQUARE_PORTAL, 2);
+            if (*mark == 2 && before != 2 && portal) *mark = before, *playerSquareSeen(player, x, y) = 2;
+        }
+    return used;
+}
+
+// @platform-split unit_incapacitated_read: Mac's read makes the off-field test before the site's chain; Windows' chain ends in the function that makes it
+static int unitIncapacitatedThroughSite(int u) {
+#ifdef __APPLE__
+    if (!siteInstalled[SITE_UNIT_INCAPACITATED] || offBattlefield(G32(RVA_UNIT_X + (size_t)u * UNIT_SIZE))) return unitIncapacitatedCopy(u);
+    return ((int (*)(int))siteEntry(SITE_UNIT_INCAPACITATED, (void *)unitIncapacitatedStateMac))(u);
+#else
+    return unitNumberThroughSite(SITE_UNIT_INCAPACITATED, RVA_UNIT_INCAPACITATED, u);
+#endif
+}
+
 // @platform-split kill_unit_copy: Windows calls the game's RVA_KILL_UNIT_999; Mac makes its two RVA_DAMAGE_UNIT calls itself
 #ifdef __APPLE__
 static void killUnitDamage(int u) {
@@ -1408,11 +1554,13 @@ static void killUnitDamage(int u) {
 #endif
 static void noteClientUnitKill(int unit, int monster);
 static int turnFileReadPlayer(void);
+static int wholeKillUnit = -1;
 static void killUnitCopy(int u) {
     if (u < 0 || u > G32(RVA_UNIT_COUNT) || u >= UNIT_TABLE_MAX) return;
     size_t at = (size_t)u * UNIT_SIZE;
     if ((short)G16(RVA_UNIT_HP + at) <= 0) return;
-    int monster = (short)G16(RVA_UNIT_MONSTER + at);
+    int monster = (short)G16(RVA_UNIT_MONSTER + at), outer = wholeKillUnit;
+    wholeKillUnit = u;
 #ifdef __APPLE__
     int x = G32(RVA_UNIT_X + at), y = G32(RVA_UNIT_X + 4 + at);
     killUnitDamage(u);
@@ -1421,6 +1569,7 @@ static void killUnitCopy(int u) {
 #else
     GAME_FN(void (*)(int), RVA_KILL_UNIT_999)(u);
 #endif
+    wholeKillUnit = outer;
     if ((short)G16(RVA_UNIT_HP + at) <= 0 && netRoleNow() == NET_ROLE_CLIENT && netClientInTurn && !netReplayRunning()) noteClientUnitKill(u, monster);
 }
 

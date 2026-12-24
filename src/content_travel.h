@@ -110,6 +110,7 @@ static int undoPlayContentWrites(void) {
         free(w->bytes);
     }
     if (contentWrites.count > contentWrites.passCount) contentWrites.count = contentWrites.passCount;
+    if (undone) noteWallWordWritesUndone();
     return undone;
 }
 
@@ -184,6 +185,12 @@ static int contentBytesZero(const unsigned char *bytes, int width) {
     return 1;
 }
 
+static long long contentBytesValue(const unsigned char *bytes, int width) {
+    long long value = 0;
+    memcpy(&value, bytes, (size_t)width);
+    return width == 1 ? (signed char)value : width == 2 ? (short)value : width == 4 ? (int)value : value;
+}
+
 enum { CONTENT_PLACE_NONE, CONTENT_PLACE_BROKEN, CONTENT_PLACE_TAKES };
 
 static int contentValuePlace(const ContentWriteRead *e, int row) {
@@ -228,17 +235,45 @@ static int contentValuePlace(const ContentWriteRead *e, int row) {
 static const ContentWriteRead *contentReadEntries;
 static int contentReadCount;
 
-static int contentFinalWeaponInt(int weapon, int offset) {
+static long long contentFinalValue(int kind, int index, int offset, int width) {
+    long long value = 0;
     for (int i = contentReadCount - 1; contentReadEntries && i >= 0; i--) {
         const ContentWriteRead *o = &contentReadEntries[i];
-        if (o->kind == CONTENT_WEAPON && o->index == weapon && o->offset == offset && o->width == 4) {
-            int value;
-            memcpy(&value, o->bytes, sizeof value);
-            return value;
-        }
+        if (o->kind != kind || o->index != index || o->offset != offset || o->width != width) continue;
+        memcpy(&value, o->bytes, (size_t)width);
+        return value;
     }
-    const unsigned char *record = contentRecord(CONTENT_WEAPON, weapon);
-    return record ? *(const int *)(record + offset) : 0;
+    const unsigned char *record = contentRecord(kind, index);
+    if (record) memcpy(&value, record + offset, (size_t)width);
+    return value;
+}
+
+static const char *weaponEntryRefusal(const ContentWriteRead *e) {
+    const unsigned char *was = contentRecord(CONTENT_WEAPON, e->index);
+    unsigned char now[WEAPON_SIZE];
+    if (!was || (e->offset && e->offset != WEAPON_DMGTYPE && e->offset != WEAPON_DMG && e->offset != WEAPON_NEXT && e->offset != WEAPON_NEXT_DMG)) return NULL;
+    memcpy(now, was, sizeof now);
+    if (e->width > 0 && e->offset + e->width <= WEAPON_SIZE) memcpy(now + e->offset, e->bytes, (size_t)e->width);
+    int count = lastWeaponNumber() + 1, *nexts = contentReadEntries && e->offset == WEAPON_NEXT ? malloc((size_t)count * sizeof *nexts) : NULL;
+    for (int w = 0; nexts && w < count; w++) nexts[w] = weaponInt(contentRecord(CONTENT_WEAPON, w), WEAPON_NEXT);
+    for (int i = 0; contentReadEntries && i < contentReadCount; i++) {
+        const ContentWriteRead *o = &contentReadEntries[i];
+        if (o->kind != CONTENT_WEAPON || o->offset < 0 || o->width < 1 || o->width > WEAPON_SIZE - o->offset) continue;
+        if (o->index == e->index) memcpy(now + o->offset, o->bytes, (size_t)o->width);
+        if (nexts && o->offset == WEAPON_NEXT && o->width == 4 && o->index >= 0 && o->index < count) memcpy(&nexts[o->index], o->bytes, 4);
+    }
+    const char *reason = weaponWriteRefusal(e->index, was, now, nexts);
+    free(nexts);
+    return reason;
+}
+
+static int isAttackEntryHuge(const ContentWriteRead *e) {
+    long long at = (long long)e->offset - MONSTER_ATTACKS;
+    if (at < 0 || at >= MONSTER_ATTACK_MAX * MONSTER_ATTACK_SIZE || e->width != 8) return 0;
+    int row = e->offset - (int)(at % MONSTER_ATTACK_SIZE), field = (int)(at % MONSTER_ATTACK_SIZE);
+    long long own = contentBytesValue(e->bytes, 8), type = field ? contentFinalValue(CONTENT_MONSTER, e->index, row, 8) : own;
+    return type >= 1 && !isAttackValue(type, field == MONSTER_ATTACK_WEAPON ? own : contentFinalValue(CONTENT_MONSTER, e->index, row + MONSTER_ATTACK_WEAPON, 8),
+                                       field == MONSTER_ATTACK_VALUE ? own : contentFinalValue(CONTENT_MONSTER, e->index, row + MONSTER_ATTACK_VALUE, 8));
 }
 
 static const char *contentWriteEntryRefusal(const ContentWriteRead *e) {
@@ -252,9 +287,19 @@ static const char *contentWriteEntryRefusal(const ContentWriteRead *e) {
     if (e->kind == CONTENT_WEAPON && (e->offset == WEAPON_FLYMODE || e->offset == WEAPON_FLYLOOK) && e->width == 4) {
         int own;
         memcpy(&own, e->bytes, sizeof own);
-        int mode = e->offset == WEAPON_FLYMODE ? own : contentFinalWeaponInt(e->index, WEAPON_FLYMODE);
-        int look = e->offset == WEAPON_FLYLOOK ? own : contentFinalWeaponInt(e->index, WEAPON_FLYLOOK);
+        int mode = e->offset == WEAPON_FLYMODE ? own : (int)contentFinalValue(CONTENT_WEAPON, e->index, WEAPON_FLYMODE, 4);
+        int look = e->offset == WEAPON_FLYLOOK ? own : (int)contentFinalValue(CONTENT_WEAPON, e->index, WEAPON_FLYLOOK, 4);
         if (!isFlyPair(mode, look)) return "out_of_range";
+    }
+    const char *weapon = e->kind == CONTENT_WEAPON ? weaponEntryRefusal(e) : NULL;
+    if (weapon) return weapon;
+    if (e->kind == CONTENT_MONSTER && isAttackEntryHuge(e)) return "out_of_range";
+    if (e->kind == CONTENT_RITUAL && ((e->offset == RITUAL_LEVEL && e->width == 4) || (e->offset == RITUAL_FLAGS && e->width == 8))) {
+        long long own = contentBytesValue(e->bytes, e->width);
+        int level = (int)(e->offset == RITUAL_LEVEL ? own : contentFinalValue(CONTENT_RITUAL, e->index, RITUAL_LEVEL, 4));
+        const unsigned char *ritual = contentRecord(CONTENT_RITUAL, e->index);
+        if (ritual && !isRitualLevelWrite(ritual, level, (unsigned long long)(e->offset == RITUAL_FLAGS ? own : contentFinalValue(CONTENT_RITUAL, e->index, RITUAL_FLAGS, 8))))
+            return "out_of_range";
     }
     if (e->kind == CONTENT_CASTER_MAX_CAST)
         return e->offset || e->width != 2 ? "no_place" : contentBytesInRange(e->bytes, 2, 0, COMMANDER_CAST_MAX) ? NULL : "out_of_range";
@@ -280,7 +325,15 @@ static const char *contentWriteEntryRefusal(const ContentWriteRead *e) {
         if (e->width != row->size) continue;
         lua_Integer min, max;
         recordWordRange(e->kind, row, &min, &max);
+        const unsigned char *record = contentRecord(e->kind, e->index);
+        int level = e->kind == CONTENT_RITUAL && row->offset == RITUAL_LEVEL;
+        if (record && !level && !isRecordFieldNumber(e->kind, record, row, contentBytesValue(e->bytes, e->width), &(lua_Integer){0}, &(lua_Integer){0})) return "out_of_range";
         if (contentBytesInRange(e->bytes, e->width, min, max)) return NULL;
+        if (e->kind == CONTENT_WEAPON && row->offset == WEAPON_LOOK) {
+            int look;
+            memcpy(&look, e->bytes, sizeof look);
+            if (customLookOf(look)) return NULL;
+        }
         broken = 1;
     }
     if (e->kind == CONTENT_MONSTER || e->kind == CONTENT_ITEM || e->kind == CONTENT_CLASS || e->kind == CONTENT_TERRAIN || e->kind == CONTENT_RITUAL) {
@@ -290,15 +343,21 @@ static const char *contentWriteEntryRefusal(const ContentWriteRead *e) {
             long long id = 0;
             if (e->width == a.stride) memcpy(&id, e->bytes, (size_t)a.idWidth);
             if (e->width == a.stride && (a.idWidth == 8 ? id : (int)id) >= 1) {
-                int value;
-                memcpy(&value, e->bytes + a.valueAt, sizeof value);
-                if (e->kind == CONTENT_MONSTER && !isMonsterAbilityValue((int)id, e->index, value)) return "out_of_range";
+                if (!isRecordAbilityValue(e->kind, e->index, a.idWidth == 8 ? id : (int)id, contentBytesValue(e->bytes + a.valueAt, a.valueWidth), &(lua_Integer){0},
+                                          &(lua_Integer){0}))
+                    return "out_of_range";
                 if (a.valueWidth == 8 || contentBytesInRange(e->bytes + a.valueAt, 4, INT_MIN, INT_MAX)) return NULL;
             } else if (e->width == a.idWidth && contentBytesZero(e->bytes, e->width)) return NULL;
             broken = 1;
         }
     }
-    if (e->kind == CONTENT_WEAPON && e->offset == WEAPON_SOUND_PAIRS && e->width == (int)(2 * WEAPON_SOUND_PAIRS_MAX * sizeof(int))) return NULL;
+    if (e->kind == CONTENT_WEAPON && e->offset == WEAPON_SOUND_PAIRS && e->width == (int)(2 * WEAPON_SOUND_PAIRS_MAX * sizeof(int))) {
+        int pairs[2 * WEAPON_SOUND_PAIRS_MAX];
+        memcpy(pairs, e->bytes, sizeof pairs);
+        for (int i = 0; i < WEAPON_SOUND_PAIRS_MAX && pairs[2 * i]; i++)
+            if (pairs[2 * i] == weaponSoundPairKind("reloadsnd") && !isSoundNumber(pairs[2 * i + 1])) return "out_of_range";
+        return NULL;
+    }
     for (int row = 0; row < (int)(sizeof CONTENT_VALUES / sizeof CONTENT_VALUES[0]); row++) {
         int fares = contentValuePlace(e, row);
         if (fares == CONTENT_PLACE_TAKES) return NULL;
@@ -322,6 +381,7 @@ static void useContentWritesChunk(const SaveChunk *chunk, SaveFile kind) {
     }
     if (reason) writeLogWarning("content_writes_dropped", "file=save reason=%s", reason);
     contentReadEntries = e, contentReadCount = n;
+    contentWriteUnlisted = 0;
     for (int i = 0; i < n; i++) {
         const char *why = contentWriteEntryRefusal(&e[i]);
         if (!why) why = writeContent(e[i].kind, e[i].index, e[i].offset, e[i].bytes, e[i].width);

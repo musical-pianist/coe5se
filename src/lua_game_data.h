@@ -128,6 +128,7 @@ typedef struct { const char *name; int count3, stride3, list, nameBack; uintptr_
 #define FORT_PART_BITS 32
 #define RESOURCE_COUNT 14
 #define NAME_SIZE 100
+#define KNOWN_RITUALS_INDEXES 96
 #define COUNT_AT_CALL 0
 #define SQUARE_COLUMN_SIZE (MAP_COLUMN_SQUARES * SQUARE_SIZE)
 static const GameVar GAME_VARS[] = {
@@ -145,7 +146,7 @@ static const GameVar GAME_VARS[] = {
     {"commonCause",    RVA_COMMON_CAUSE,                  T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"scoreGraphs",    RVA_SCORE_GRAPHS,                  T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"battleReports",  RVA_BATTLE_REPORTS,                T_I16, 1, 0, 0, 1, 0, 0, 0},
-    {"startFlags",     RVA_START_FLAGS,                   T_I16, 1, 0, 0, 1, 0, 0, 0},
+    {"startPositionsFlags",     RVA_START_FLAGS,                   T_I16, 1, 0, 0, 1, 0, 0, 0},
     {"wilder",         RVA_WILDER,                        T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"mapWidth",           RVA_MAP_W,                         T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"mapHeight",           RVA_MAP_H,                         T_I32, 1, 0, 0, 1, 0, 0, 0},
@@ -154,9 +155,9 @@ static const GameVar GAME_VARS[] = {
     {"southPart",      RVA_SOUTH_PART,                    T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"playerController", RVA_SLOT_CONTROLLER,               T_I16, 32, 2, 0, 1, 0, 0, 0},
     {"playerClass",      RVA_SLOT_CLASS,                    T_I16, 32, 2, 0, 1, 0, 0, 0},
-    {"playerAi",         RVA_SLOT_AI,                       T_I16, 32, PLAYER_BLOCK_SIZE, 0, 1, 0, 0, 0},
+    {"playerAiLevel",         RVA_SLOT_AI,                       T_I16, 32, PLAYER_BLOCK_SIZE, 0, 1, 0, 0, 0},
     {"playerTeam",       RVA_SLOT_TEAM,                     T_I16, 32, PLAYER_BLOCK_SIZE, 0, 1, 0, 0, 0},
-    {"playerName",       RVA_SLOT_NAME,                     T_STR, 32, PLAYER_BLOCK_SIZE, 32, 1, 0, 0, 0},
+    {"playerName",       RVA_SLOT_NAME,                     T_STR, 32, PLAYER_BLOCK_SIZE, PLAYER_NAME_SIZE, 1, 0, 0, 0},
     {"playerColorRed",   RVA_SLOT_COLOUR,                   T_F32, 32, PLAYER_BLOCK_SIZE, 0, 1, 0, 0, 0},
     {"playerColorGreen", RVA_SLOT_COLOUR + 4,               T_F32, 32, PLAYER_BLOCK_SIZE, 0, 1, 0, 0, 0},
     {"playerColorBlue",  RVA_SLOT_COLOUR + 8,               T_F32, 32, PLAYER_BLOCK_SIZE, 0, 1, 0, 0, 0},
@@ -171,7 +172,7 @@ static const GameVar GAME_VARS[] = {
     {"launchMapHeight",        RVA_CLI_MAP_H,                     T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"launchSociety",     RVA_CLI_SOCIETY,                   T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"launchAllowSubSociety",     RVA_SUBSOC,                        INT_FLAG_TYPE, 1, 0, 0, 1, 0, 0, 0},
-    {"startDefault",   RVA_START_DEFAULT,                 T_I32, 1, 0, 0, 1, 0, 0, 0},
+    {"startPositionsDefault",   RVA_START_DEFAULT,                 T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"wilderDefault",  RVA_WILDER_DEFAULT,                WILDER_DEFAULT_TYPE, 1, 0, 0, 1, 0, 0, 0},
     {"setupNetwork",   RVA_SETUP_NETWORK,                 T_FLAG_I16, 1, 0, 0, 0, 0, 0, 0},
     {"aiLevelName",    RVA_AI_LEVEL_NAMES,                T_PTR_STR, AI_LEVEL_TABLE_MAX, 8, NAME_SIZE, 1, 0, 0, 0},
@@ -188,7 +189,7 @@ static const GameVar GAME_VARS[] = {
     {"uniqueRandomDefault", RVA_UNIQUE_RANDOM_DEFAULT,    INT_FLAG_TYPE, 1, 0, 0, 1, 0, 0, 0},
     {"playerFixedClass",      RVA_SLOT_LOCK_CLASS,           T_I16, 32, 2, 0, 1, 0, 0, 0},
     {"playerFixedController", RVA_SLOT_LOCK_CONTROLLER,      T_I16, 32, 2, 0, 1, 0, 0, 0},
-    {"playerFixedAi",         RVA_SLOT_LOCK_AI,              T_I16, 32, 2, 0, 1, 0, 0, 0},
+    {"playerFixedAiLevel",         RVA_SLOT_LOCK_AI,              T_I16, 32, 2, 0, 1, 0, 0, 0},
     {"playerFixedTeam",       RVA_SLOT_LOCK_TEAM,            T_I16, 32, 2, 0, 1, 0, 0, 0},
     {"eventVar",       RVA_EVENT_VARS,                    T_I32, EVENT_VAR_COUNT, 4, 0, 1, 0, 0, 0},
     {"modLastIndex",   RVA_MOD_LAST_INDEX,                T_I32, 1, 0, 0, 0, 0, 0, 0},
@@ -202,7 +203,7 @@ static const GameVar GAME_VARS[] = {
     {"itemName",       RVA_ITEM_TABLE,                    T_STR, ITEM_TABLE_MAX, ITEM_SIZE, NAME_SIZE, 1, 0, 0, 0},
     {"itemLastIndex",  RVA_ITEM_COUNT,                    T_I32, 1, 0, 0, 0, 0, 0, 0},
     {"className",      RVA_CLASS_TABLE,                   T_STR, CLASS_TABLE_MAX, CLASS_SIZE, NAME_SIZE, 1, 0, 0, 0},
-    {"classLeader",    RVA_CLASS_LEADERS,                 T_STR, CLASS_TABLE_MAX, CLASS_SIZE, NAME_SIZE, 1, 0, 0, 0},
+    {"classLeaderMonsterName",    RVA_CLASS_LEADERS,                 T_STR, CLASS_TABLE_MAX, CLASS_SIZE, NAME_SIZE, 1, 0, 0, 0},
     {"classLastIndex", RVA_CLASS_COUNT,                   T_I32, 1, 0, 0, 0, 0, 0, 0},
     {"terrainName",    RVA_TERRAIN_TABLE,                 T_STR, TERRAIN_TABLE_MAX, TERRAIN_SIZE, TERRAIN_NAME_SIZE, 1, 0, 0, 0},
     {"terrainLastIndex", RVA_LAST_TERRAIN,                T_I32, 1, 0, 0, 0, 0, 0, 0},
@@ -213,7 +214,7 @@ static const GameVar GAME_VARS[] = {
     {"incomeName",     RVA_INCOME_NAMES,                  T_PTR_STR, INCOME_NAME_COUNT, 8, NAME_SIZE, 1, 0, 0, 0},
     {"classRecruitName", RVA_CLASS_SIDE_A + RECRUIT_MONSTER_NAME, T_STR, CLASS_TABLE_MAX, CLASS_RECRUITS_SIZE, MONSTER_NAME_SIZE, 1, 0,
      CLASS_RECRUITS_MAX, CLASS_RECRUIT_SIZE},
-    {"classRecruitCount", RVA_CLASS_SIDE_A + RECRUIT_COUNT, T_I32, CLASS_TABLE_MAX, CLASS_RECRUITS_SIZE, 0, 1, 0,
+    {"classRecruitUnitCount", RVA_CLASS_SIDE_A + RECRUIT_COUNT, T_I32, CLASS_TABLE_MAX, CLASS_RECRUITS_SIZE, 0, 1, 0,
      CLASS_RECRUITS_MAX, CLASS_RECRUIT_SIZE},
     {"classStartArmy", RVA_CLASS_TABLE + CLASS_START_UNITS, T_STR, CLASS_TABLE_MAX, CLASS_SIZE, CLASS_START_UNIT_SIZE, 1, 0,
      CLASS_START_UNITS_MAX, CLASS_START_UNIT_SIZE},
@@ -234,7 +235,7 @@ static const GameVar GAME_VARS[] = {
     {"uiPointerY",     RVA_UI_MOUSE_Y,                    T_F32, 1, 0, 0, 1, 0, 0, 0},
     {"uiWheel",        0,                                 T_PREVIEW_WHEEL, 1, 0, 0, 1, 0, 0, 0},
     {"squareSeen",     RVA_SQUARE_RECORDS + SQUARE_SEEN,  T_U8, PLAYER_SLOTS, 1, 0, 1, 0, MAP_COLUMNS_MAX, SQUARE_COLUMN_SIZE},
-    {"squareArmy",     RVA_SQUARE_ARMY,                   T_I16, MAP_COLUMNS_MAX, MAP_COLUMN_SQUARES * 2, 0, 1, 0, MAP_COLUMN_SQUARES, 2},
+    {"squareArmySize",     RVA_SQUARE_ARMY,                   T_I16, MAP_COLUMNS_MAX, MAP_COLUMN_SQUARES * 2, 0, 1, 0, MAP_COLUMN_SQUARES, 2},
     {"squareArmyOwner", RVA_SQUARE_RECORDS + SQUARE_ARMY_OWNER, T_ARMY_OWNER, MAP_COLUMNS_MAX, SQUARE_COLUMN_SIZE, 0, 1, 0,
      MAP_COLUMN_SQUARES, SQUARE_SIZE},
     {"squareOwner",    RVA_SQUARE_RECORDS + SQUARE_OWNER, T_I8, MAP_COLUMNS_MAX, SQUARE_COLUMN_SIZE, 0, 1, 0, MAP_COLUMN_SQUARES, SQUARE_SIZE},
@@ -253,7 +254,7 @@ static const GameVar GAME_VARS[] = {
     {"selectedCommander", RVA_SELECTED_COMMANDER,         T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"commanderUnit",  RVA_COMMANDERS,                    T_I32, COMMANDER_TABLE_MAX, COMMANDER_SIZE, 0, 1, 0, 0, 0},
     {"commanderRitual", RVA_COMMANDER_KNOWN_RITUALS,      T_I16, COMMANDER_TABLE_MAX, COMMANDER_SIZE, 0, 1, 0,
-     COMMANDER_KNOWN_RITUALS_MAX, 2},
+     KNOWN_RITUALS_INDEXES, 2},
     {"commanderCostOnHand", RVA_COMMANDERS,            T_COMMANDER_COST, COMMANDER_TABLE_MAX, COMMANDER_SIZE, 0, 0, 0,
      INCOME_NAME_COUNT, 0},
     {"commanderAiTargetX", RVA_COMMANDER_AI_TARGET_X,     T_I16, COMMANDER_TABLE_MAX, 2, 0, 1, 0, 0, 0},
@@ -276,7 +277,7 @@ static const GameVar GAME_VARS[] = {
     {"ritualSummons",  RVA_RITUAL_TABLE + RITUAL_FX,      T_RITUAL_SUMMONS, COUNT_AT_CALL, RITUAL_SIZE, 0, 1, 0, 0, 0},
     {"ritualString",   RVA_RITUAL_TABLE + RITUAL_STRINGS, T_STR, COUNT_AT_CALL, RITUAL_SIZE, RITUAL_STRING_SIZE, 1, 0,
      RITUAL_STRINGS_MAX, RITUAL_STRING_SIZE},
-    {"ritualRitpow",   RVA_RITUAL_TABLE + RITUAL_RITPOW,  T_I32, COUNT_AT_CALL, RITUAL_SIZE, 0, 1, 0, 0, 0},
+    {"ritualSchool",   RVA_RITUAL_TABLE + RITUAL_RITPOW,  T_I32, COUNT_AT_CALL, RITUAL_SIZE, 0, 1, 0, 0, 0},
     {"ritualLevel",    RVA_RITUAL_TABLE + RITUAL_LEVEL,   T_I32, COUNT_AT_CALL, RITUAL_SIZE, 0, 1, 0, 0, 0},
     {"ritualCostType", RVA_RITUAL_TABLE + RITUAL_COSTS,   T_I32, COUNT_AT_CALL, RITUAL_SIZE, 0, 1, 0, RITUAL_COSTS_MAX, RITUAL_COST_SIZE},
     {"ritualCost",     RVA_RITUAL_TABLE + RITUAL_COSTS + 4, T_I32, COUNT_AT_CALL, RITUAL_SIZE, 0, 1, 0, RITUAL_COSTS_MAX,
@@ -319,15 +320,15 @@ static const GameVar GAME_VARS[] = {
     {"battleUnderground", RVA_BATTLE_PLANE_3_OR_4, INT_FLAG_TYPE, 1, 0, 0, 1, 0, 0, 0},
     {"battleSpoilsGold", RVA_BATTLE_SPOILS_GOLD, T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"battleSpoilsIron", RVA_BATTLE_SPOILS_IRON, T_I32, 1, 0, 0, 1, 0, 0, 0},
-    {"worldNorthPart",   RVA_WORLD_NORTH_PART, T_I32, 1, 0, 0, 1, 0, 0, 0},
-    {"worldSouthPart",   RVA_WORLD_SOUTH_PART, T_I32, 1, 0, 0, 1, 0, 0, 0},
+    {"genNorthPercent",   RVA_WORLD_NORTH_PART, T_I32, 1, 0, 0, 1, 0, 0, 0},
+    {"genSouthPercent",   RVA_WORLD_SOUTH_PART, T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"genRuinTempleShare", RVA_GEN_RUIN_TEMPLE_SHARE, T_I16, 1, 0, 0, 1, 0, 0, 0},
     {"genDeadForestChance", RVA_GEN_DEAD_FOREST_CHANCE, T_I16, 1, 0, 0, 1, 0, 0, 0},
     {"genAncientForestRate", RVA_GEN_ANCIENT_FOREST_RATE, T_I16, 1, 0, 0, 1, 0, 0, 0},
     {"genSwampChance",   RVA_GEN_SWAMP_CHANCE, T_I16, 1, 0, 0, 1, 0, 0, 0},
-    {"genBattlefieldShare", RVA_GEN_BATTLEFIELD_SHARE, T_I16, 1, 0, 0, 1, 0, 0, 0},
+    {"genOldBattlefieldShare", RVA_GEN_BATTLEFIELD_SHARE, T_I16, 1, 0, 0, 1, 0, 0, 0},
     {"genCastleChance",  RVA_GEN_CASTLE_CHANCE, T_I16, 1, 0, 0, 1, 0, 0, 0},
-    {"genFordChance",    RVA_GEN_FORD_CHANCE, T_I16, 1, 0, 0, 1, 0, 0, 0},
+    {"genFordPercent",    RVA_GEN_FORD_CHANCE, T_I16, 1, 0, 0, 1, 0, 0, 0},
     {"genSkyFeatureChance", RVA_GEN_SKY_FEATURE_CHANCE, T_I16, 1, 0, 0, 1, 0, 0, 0},
     {"genRareChance",    RVA_GEN_RARE_CHANCE, T_I16, 1, 0, 0, 1, 0, 0, 0},
     {"genMineChance",    RVA_GEN_MINE_CHANCE, T_I16, 1, 0, 0, 1, 0, 0, 0},
@@ -362,9 +363,9 @@ static const GameVar GAME_VARS[] = {
     {"routeNoSky",              RVA_PATH_NO_SKY, T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"stepTargetX",            RVA_STEP_TARGET_X, T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"stepTargetY",            RVA_STEP_TARGET_Y, T_I32, 1, 0, 0, 1, 0, 0, 0},
-    {"freeTroopsCount",        RVA_FREE_TROOPS_COUNT, T_I32, 1, 0, 0, 1, 0, 0, 0},
+    {"aiFreeTroopsCount",        RVA_FREE_TROOPS_COUNT, T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"battleDelay",            RVA_BATTLE_DELAY, T_I32, 1, 0, 0, 1, 0, 0, 0},
-    {"battleOver",             RVA_BATTLE_OVER, INT_BYTE_TYPE, 1, 0, 0, 1, 0, 0, 0},
+    {"battleStopRequested",             RVA_BATTLE_OVER, INT_BYTE_TYPE, 1, 0, 0, 1, 0, 0, 0},
     {"battleSkipSiege",        RVA_BATTLE_NOT_A_SIEGE, INT_BYTE_TYPE, 1, 0, 0, 1, 0, 0, 0},
     {"mapVersion",             RVA_MAP_VERSION, T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"mapPlaneIndex",          RVA_MAP_PLANE_INDEX, T_I32, 1, 0, 0, 1, 0, 0, 0},
@@ -411,7 +412,7 @@ static const GameVar GAME_VARS[] = {
     {"unitVisibleTo",  0,                                 T_UNIT_VISIBLE, UNIT_TABLE_MAX, 0, 0, 0, 0, PLAYER_SLOTS, 0},
     {"monsterAttackType", RVA_MONSTER_TABLE + MONSTER_ATTACKS, T_MONSTER_ATTACK, MONSTER_TABLE_MAX, MONSTER_SIZE,
      0, 1, 0, MONSTER_ATTACK_MAX, MONSTER_ATTACK_SIZE},
-    {"monsterAttackWeapon", RVA_MONSTER_TABLE + MONSTER_ATTACKS + MONSTER_ATTACK_WEAPON, T_MONSTER_ATTACK,
+    {"monsterAttackWeaponOrPath", RVA_MONSTER_TABLE + MONSTER_ATTACKS + MONSTER_ATTACK_WEAPON, T_MONSTER_ATTACK,
      MONSTER_TABLE_MAX, MONSTER_SIZE, 0, 1, 0, MONSTER_ATTACK_MAX, MONSTER_ATTACK_SIZE},
     {"monsterAttackValue", RVA_MONSTER_TABLE + MONSTER_ATTACKS + MONSTER_ATTACK_VALUE, T_MONSTER_ATTACK,
      MONSTER_TABLE_MAX, MONSTER_SIZE, 0, 1, 0, MONSTER_ATTACK_MAX, MONSTER_ATTACK_SIZE},
@@ -428,7 +429,7 @@ static const GameVar GAME_VARS[] = {
      0, 1, 0, 0, 0},
     {"monsterHp",      RVA_MONSTER_TABLE + MONSTER_HP, T_I16, MONSTER_TABLE_MAX, MONSTER_SIZE, 0, 1, 0, 0, 0},
     {"commanderMoveFlags", RVA_COMMANDERS,                T_COMMANDER_MOVE_FLAGS, COMMANDER_TABLE_MAX, COMMANDER_SIZE, 0, 0, 0, 0, 0},
-    {"commanderRitpow", RVA_COMMANDERS,                   T_COMMANDER_RITPOW, COMMANDER_TABLE_MAX, COMMANDER_SIZE, 0, 0, 0, 0, 0},
+    {"commanderRitualSchool", RVA_COMMANDERS,                   T_COMMANDER_RITPOW, COMMANDER_TABLE_MAX, COMMANDER_SIZE, 0, 0, 0, 0, 0},
     {"commanderRitualLevel", RVA_COMMANDERS,              T_COMMANDER_RITUAL_LEVEL, COMMANDER_TABLE_MAX, COMMANDER_SIZE, 0, 0, 0, 0, 0},
     {"commanderSpellLevel", RVA_COMMANDERS,               T_COMMANDER_SPELL_LEVEL, COMMANDER_TABLE_MAX, COMMANDER_SIZE, 0, 0, 0, 0, 0},
     {"terrainFlags",   RVA_TERRAIN_TABLE + TERRAIN_FLAGS, T_I64, TERRAIN_TABLE_MAX, TERRAIN_SIZE, 0, 1, 0, 0, 0},
@@ -504,7 +505,7 @@ static const GameVar GAME_VARS[] = {
     {"aiMoveDelay",    RVA_AI_MOVE_DELAY,                 T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"aiGathersHands", RVA_AI_WANTS_HANDS,                T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"aiGathersHerbs", RVA_AI_WANTS_HERBS,                T_I32, 1, 0, 0, 1, 0, 0, 0},
-    {"aiGathersFungus", RVA_AI_WANTS_FUNGUS,              T_I32, 1, 0, 0, 1, 0, 0, 0},
+    {"aiFungusWeight", RVA_AI_WANTS_FUNGUS,              T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"aiGathersSacrifices", RVA_AI_WANTS_SACRIFICES,      T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"aiGathersWeed",  RVA_AI_WANTS_WEED,                 T_I32, 1, 0, 0, 1, 0, 0, 0},
     {"aiGathersGems",  RVA_AI_WANTS_GEMS,                 T_I32, 1, 0, 0, 1, 0, 0, 0},
@@ -525,7 +526,7 @@ static const GameVar GAME_VARS[] = {
 };
 static const GameVarShape GAME_VAR_SHAPES[] = {
     {"classRecruitName", 0, 0, LIST_TO_EMPTY_NAME, RECRUIT_MONSTER_NAME, 0, 0},
-    {"classRecruitCount", 0, 0, LIST_TO_EMPTY_NAME, RECRUIT_COUNT, 0, 0},
+    {"classRecruitUnitCount", 0, 0, LIST_TO_EMPTY_NAME, RECRUIT_COUNT, 0, 0},
     {"classStartArmy", 0, 0, LIST_TO_EMPTY_NAME, 0, 0, 0},
     {"squareSeen", MAP_COLUMN_SQUARES, SQUARE_SIZE, LIST_NONE, 0, 0, 0},
     {"commanderRitual", 0, 0, LIST_TO_BELOW_ONE, 0, 0, 0},
@@ -662,9 +663,11 @@ static unsigned char *gameVarAddress(lua_State *L, const GameVar **out, int *arg
                          : inPlayerTable ? playerTableAddress(v->addr)
                          : gameBase + (isRitualTable ? ritualTableRva() + (v->addr - RVA_RITUAL_TABLE) : v->addr);
     if (shape.lastAt && index > G32(shape.lastAt)) return NULL;
+    int knownRitual = v->addr == RVA_COMMANDER_KNOWN_RITUALS;
+    if (knownRitual && index2 >= knownRitualsMax()) return NULL;
     unsigned char *entries = table + (size_t)index * v->stride;
     for (lua_Integer k = 0; shape.list != LIST_NONE && k <= index2 - forWrite; k++) {
-        const unsigned char *entry = entries - shape.nameBack + (size_t)k * v->stride2;
+        const unsigned char *entry = knownRitual ? (const unsigned char *)knownRitualEntry((int)index, (int)k) : entries - shape.nameBack + (size_t)k * v->stride2;
         int ended = shape.list == LIST_TO_BELOW_ONE       ? *(const short *)entry < 1
                     : shape.list == LIST_TO_BELOW_ONE_I32  ? *(const int *)entry < 1
                     : shape.list == LIST_TO_BELOW_ZERO_I32 ? *(const int *)entry < 0
@@ -672,6 +675,7 @@ static unsigned char *gameVarAddress(lua_State *L, const GameVar **out, int *arg
                                                            : !*entry;
         if (ended) return NULL;
     }
+    if (knownRitual) return (unsigned char *)knownRitualEntry((int)index, (int)index2);
     return entries + (size_t)index2 * v->stride2 + (size_t)index3 * shape.stride3;
 }
 
@@ -741,11 +745,17 @@ static int ritualTerrainAt(int code, int x, int y) {
     return -1;
 }
 
+#define TERRAIN_MATCH_NOT 10000
+static int isTerrainMatchCode(long long code) {
+    if (code >= TERRAIN_MATCH_NOT + TERRAIN_MATCH_CODE_MIN) code -= TERRAIN_MATCH_NOT;
+    return code >= TERRAIN_MATCH_CODE_MIN && code < TERRAIN_TABLE_MAX;
+}
+
 static int ritualNearbyRule(const unsigned char *fx, int *code) {
     int rule = *(const int *)fx - RITUAL_FX_NONEARBY1REQ;
     if (rule < 0 || rule >= 10) return -1;
     long long value = *(const long long *)(fx + RITUAL_FX_VALUE);
-    if (!((value >= TERRAIN_MATCH_CODE_MIN && value < TERRAIN_TABLE_MAX) || (value >= 8001 && value <= 11999))) return -1;
+    if (!isTerrainMatchCode(value)) return -1;
     *code = (int)value;
     return rule;
 }
@@ -756,7 +766,7 @@ static int unitAbilityTotal(int unit, int ability, int add) {
     return GAME_FN(int (*)(int, int, int, char *, int, int *), RVA_UNIT_ABILITY_TOTAL)(unit, ability, add, NULL, 0, NULL);
 }
 
-static int commanderStrength(int commander) {
+static int commanderMoveStrength(int commander) {
 #ifdef __APPLE__
     return GAME_FN(int (*)(int), RVA_COMMANDER_STRENGTH)(commander);
 #else
@@ -764,8 +774,19 @@ static int commanderStrength(int commander) {
 #endif
 }
 
+static int commanderStrength(int commander) {
+#ifdef __APPLE__
+    return ((int (*)(int))siteEntry(SITE_COMMANDER_BATTLE_STRENGTH, GAME_PTR(RVA_COMMANDER_STRENGTH)))(commander);
+#else
+    return ((int (*)(int, int))siteEntry(SITE_COMMANDER_BATTLE_STRENGTH, GAME_PTR(RVA_COMMANDER_FLAGGED_STRENGTH)))(commander, 0);
+#endif
+}
+
 static int strengthQuery(int team, int x, int y);
-static int squareStrength(int team, int x, int y) { return strengthQuery(team, x, y); }
+static int squareStrength(int team, int x, int y) {
+    return siteInstalled[SITE_SQUARE_BATTLE_STRENGTH] ? ((int (*)(int, int, int))siteEntry(SITE_SQUARE_BATTLE_STRENGTH, NULL))(team, x, y)
+                                                      : strengthQuery(team, x, y);
+}
 
 static int unitAliveAt(int u, int x, int y);
 
@@ -811,7 +832,7 @@ static int unitAliveInTable(int u) {
 static int unitStrengthFor(int player, int unit) {
     if (!unitAliveInTable(unit)) return 0;
     size_t at = (size_t)unit * UNIT_SIZE;
-    int (*core)(int, int, int) = GAME_FN(int (*)(int, int, int), RVA_UNIT_STRENGTH_CORE);
+    int (*core)(int, int, int) = (int (*)(int, int, int))siteEntry(SITE_UNIT_BATTLE_STRENGTH, GAME_PTR(RVA_UNIT_STRENGTH_CORE));
     short hp = (short)G16(RVA_UNIT_HP + at);
     if ((short)G16(RVA_UNIT_PLAYER + at) == player) return core(unit, -1, hp);
     int monster = (short)G16(RVA_UNIT_MONSTER + at);
@@ -824,9 +845,12 @@ static int unitStrengthFor(int player, int unit) {
     return core(-1, monster, hp >= most ? most : hp);
 }
 
-static int unitArmorNow(int unit) {
-    if (!unitAliveInTable(unit)) return -1;
-    return GAME_FN(int (*)(int), RVA_UNIT_ARMOR)(unit);
+// ---- Reads through a site: the number the game uses now -------------------------------------------
+
+static int unitArmorNow(int unit, int *armor) {
+    if (!unitAliveInTable(unit)) return 0;
+    *armor = unitNumberThroughSite(SITE_UNIT_ARMOR, RVA_UNIT_ARMOR, unit);
+    return 1;
 }
 
 static int unitStrNow(int unit, int *str) {
@@ -838,21 +862,33 @@ static int unitStrNow(int unit, int *str) {
     return 1;
 }
 
+static int unitMoraleThroughSite(int unit) { return unitNumberThroughSite(SITE_UNIT_MORALE, RVA_UNIT_MORALE, unit); }
+static int unitMrThroughSite(int unit) { return unitNumberThroughSite(SITE_UNIT_MR, RVA_UNIT_MR, unit); }
+static int unitBattleRankThroughSite(int unit) { return unitNumberThroughSite(SITE_UNIT_BATTLE_RANK, RVA_UNIT_BATTLE_RANK, unit); }
+static int unitFireResistanceThroughSite(int unit) { return unitNumberThroughSite(SITE_UNIT_FIRE_RESISTANCE, RVA_UNIT_RESISTANCE_1D1280, unit); }
+
 static int unitStateFlagsNow(int unit, unsigned long long *flags) {
     if (!unitAliveInTable(unit)) return 0;
-    *flags = GAME_FN(unsigned long long (*)(int), RVA_UNIT_STATE_FLAGS)(unit);
+    *flags = unitStateThroughSite(unit);
     return 1;
 }
 
+static int playerCitadelsNow(int player) { return ((int (*)(int))siteEntry(SITE_AI_COUNT_CITADELS, GAME_PTR(RVA_AI_COUNT_CITADELS)))(player); }
+
+static int unitAskedByScript = -1;
 static int unitReturnsNow(int unit) {
     if (unit < 0 || unit >= UNIT_TABLE_MAX || unit > G32(RVA_UNIT_COUNT) || (short)G16(RVA_UNIT_MONSTER + (size_t)unit * UNIT_SIZE) < 0) return -1;
-    return GAME_FN(int (*)(int), RVA_UNIT_RETURNS)(unit) != 0;
+    int askedBefore = unitAskedByScript;
+    if ((short)G16(RVA_UNIT_HP + (size_t)unit * UNIT_SIZE) <= 0) unitAskedByScript = unit;
+    int returns = unitNumberThroughSite(SITE_UNIT_RETURNS, RVA_UNIT_RETURNS, unit) != 0;
+    unitAskedByScript = askedBefore;
+    return returns;
 }
 
 static int unitVisibleToNow(int unit, int player) {
     if (!unitAliveInTable(unit)) return 0;
     size_t at = (size_t)unit * UNIT_SIZE;
-    return GAME_FN(int (*)(int, int, int, int), RVA_UNIT_VISIBLE_TO)(player, unit, G32(RVA_UNIT_X + at), G32(RVA_UNIT_X + 4 + at)) != 0;
+    return unitVisibleThroughSite(player, unit, G32(RVA_UNIT_X + at), G32(RVA_UNIT_X + 4 + at)) != 0;
 }
 
 static int monsterAttackField(const unsigned char *rows, int row, int field, long long *value) {

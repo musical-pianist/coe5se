@@ -12,6 +12,7 @@ static void noteGraphicsVendorAtMenu(void);
 #include "settings_files.h"
 
 static int userDirFollowsGame = -1;
+static int gameDataUntrusted;
 static const char *userDir(void) {
     if (userDirFollowsGame < 0) {
         HMODULE loader = GetModuleHandleA(LOADER_DLL_NAME);
@@ -22,11 +23,12 @@ static const char *userDir(void) {
         if (dir && dir[0]) snprintf(userDirPath, sizeof userDirPath, "%s", dir);
         else if (!legacyUserDir(userDirPath, sizeof userDirPath)) snprintf(userDirPath, sizeof userDirPath, "%s", USER_DIR_FALLBACK);
     }
-    const char *game = gameBase ? (const char *)GAME_PTR(RVA_USER_DIR) : "";
+    const char *game = gameBase && !gameDataUntrusted ? (const char *)GAME_PTR(RVA_USER_DIR) : "";
     if (userDirFollowsGame && game[0]) return game;
     return userDirPath;
 }
 #include "c5m_words.h"
+#include "unseen_text.h"
 #include "setting_rules.h"
 #include "mod_order.h"
 #include <limits.h>
@@ -49,7 +51,12 @@ static PRINTF_FORMAT(4, 5) void appendText(char *text, size_t size, size_t *n, c
     if (wrote > 0) *n = *n + (size_t)wrote < size - 1 ? *n + (size_t)wrote : size - 1;
 }
 
+static int isTextOnly(void);
 static int okBox(const char *title, const char *text) {
+    if (isTextOnly()) {
+        writeLogWarning("box_not_shown", "reason=text_only title=%s", title);
+        return 0;
+    }
     return messageBox(title, text, "Ok", "", 0, UI_KEY_ENTER, 0);
 }
 static void okBoxOrLog(const char *title, const char *text);
@@ -77,8 +84,11 @@ static int isScriptObserver(const void *fn);
 static void showLuaNotices(void);
 static void logHeaderEnd(void);
 
+static int refusalsQuiet;
+
 static void logRefusal(const char *event, const char *call, const char *modField, const char *mod,
                        const char *reason, const char *fmt, va_list ap) {
+    if (refusalsQuiet) return;
     char fields[512], line[768];
     vsnprintf(fields, sizeof fields, fmt, ap);
     snprintf(line, sizeof line, "call=%s %s=%s reason=%s %s", call, modField, mod, reason, fields);
@@ -140,13 +150,14 @@ static void coe5sePageScreen(void);
 static void readUnreadSettingsFiles(void);
 static unsigned int settingsPassCount(void);
 static void rereadSettingsWithoutPass(unsigned int before);
-static void popupSettingErrors(void);
+static void popupModErrors(void);
 static void noteModLine(const char *mod, int level);
 static int startsC5mBlock(const char *line, size_t len);
 static int refusedRitualLine(const char *line, size_t len, int mod, int level);
 static void popupRitualsLeftOut(void);
 static void drawRitualsLeftOut(void);
 static int refusedTableLine(const char *line, size_t len, int mod, int level);
+static void endTableRefusals(void);
 static void popupTablesLeftOut(void);
 static void drawTablesLeftOut(void);
 static int spellLineHook(const char *line, size_t len, int mod, int level);
@@ -156,6 +167,7 @@ static void contentOriginsBeforePass(int level);
 static void resetContentOriginPaths(void);
 static void noteContentOriginPath(int path, int mod, int created);
 static void noteContentOriginSpell(int spell, int mod, int created);
+static void noteContentOriginSpellShipped(int spell);
 static int healArmyLineHook(const char *line, size_t len, const char *args, int mod, int level);
 static void healArmyReset(void);
 static void healArmyBlockStored(int slot);
@@ -171,8 +183,17 @@ static int setItemSpellPath(int item, int level, int path);
 static void itemSpellPathsBeforePass(int level);
 static void itemSpellPathsCopy(int source, int target);
 static void itemSpellPathsClear(int item);
+static void itemTaughtPathsBeforePass(int level);
+static void itemTaughtPathsCopy(int source, int target);
+static void itemTaughtPathsClear(int item);
+static int rateItemPathUse(int unit, int item, int rating);
+static int taughtPathItemLine(const char *line, size_t len, int mod, int level);
 static void keptItemsBefore(int unit, short kept[20]);
 static void keptItemsAfter(int unit, const short kept[20]);
+static const char *taughtPathRitualLine(const char *line, size_t len, int mod, int level);
+static int taughtPathEventLine(const char *line, int level, const char *mod);
+static void resolveTaughtPathKeys(int level);
+static int unitHasSpellAttackHook(int unit);
 static const char *spellPathLineHook(const char *line, size_t len, int mod, int level);
 static const char *offsetNameLineHook(const char *line, size_t len, int mod, int level);
 static int declinedOffsetNameLine(const char *line, size_t len, int level);
@@ -194,19 +215,25 @@ static void applyLoadedSaveFactions(int level);
 static const char *factionNameLineHook(const char *line, size_t len, int mod, int level);
 static const char *factionNameEventLine(const char *line, int level, const char *mod);
 static int declinedFactionNameLine(const char *line, size_t len);
+static void checkEventOptionsLine(const char *line, int level, const char *mod);
+static int portalEventLine(const char *line, int level, const char *mod);
+static const char *eventPortalWord(const char *line);
 static void factionNamesBeforePass(int level);
 static void resolveFactionNames(int level);
 static void clearLuaPlaneTints(int level);
 static const char *terrainLooksLineHook(const char *line, size_t len, int mod, int level);
 static const char *spritePackLineHook(const char *line, size_t len, int mod, int level);
 static int declinedSpritePackLine(const char *line, size_t len, int mod, int level);
-static int declinedTerrainLooksLine(const char *line, size_t len, int mod, int level);
+static void noteGroundUnder(int x0, int y0, int w, int h);
+static void clearGroundUnderEditor(void);
+static void ruinSquareOnGround(int player, int x, int y);
+static u64 swapSquaresWithGround(int x1, int y1, int x2, int y2);
+static int swapGroundUnder(int x, int y, int under);
 static void terrainLooksBeforePass(int level);
 static void terrainLooksAfterPass(int level);
 static void forestWordsBeforePass(int level);
 static void forestWordsAfterPass(int level);
 static const char *battleMapLineHook(const char *line, size_t len, int mod, int level);
-static int declinedBattleMapLine(const char *line, size_t len, int mod, int level);
 static void battleMapsBeforePass(int level);
 static void battleMapsAfterPass(int level);
 static void transportsAfterPass(int level);
@@ -214,7 +241,6 @@ static int unitBattleCell(int unit, int *x, int *y);
 static unsigned char *battleCell(int x, int y);
 static const char *moveUnitBattleCell(int unit, int x, int y);
 static const char *writeUnitItem(int unit, int position, int item);
-static void popupMissingPlanes(void);
 static int settingLineHook(const char *line, size_t len, int mod, int level);
 static int eventLogicLine(const char *line, int level);
 static void eventLogicAfterLine(const char *line, int level);
@@ -222,6 +248,7 @@ static int isEventLogicWord(const char *line);
 static int declinedSpellPathLine(const char *word, int mod, int level);
 static int declinedSpellLine(const char *word, int mod, int level);
 static int flagOffLineHook(const char *line, size_t len, int mod, int level);
+static void clearKillWordRules(int weapon, const char *line, size_t len);
 static int weaponTraitLineHook(const char *line, size_t len, int level);
 static void weaponTraitsBeforePass(int level);
 static int copystatsCarrySource(const char *line, int level);
@@ -231,19 +258,52 @@ static void carryCopiedItemWords(int source, int mod);
 static int copyMonsterFactionRefs(int source, int target);
 static int copyMonsterReformBanishRefs(int source, int target);
 static int copyItemReformBanishRefs(int source, int target);
+static int isHomePlaneNameLine(const char *line, size_t len);
+static int homePlaneNameLineHook(const char *line, size_t len, int mod, int level);
 static void reformBanishBeforePass(int level);
 static void findReformBanishSlots(void);
 static void resolveReformBanishPlanes(int planesKnown);
 static unsigned reformPlaneCardLine(int unit);
+static void tripleEntitiesBeforePass(int level);
+static void tripleEntitiesAfterPass(int level);
+static void clearMonsterTripleEntity(int monster);
+static int copyMonsterTripleEntity(int source, int target);
+static void noteWallWordLine(const char *word, int ability, int mod, int level);
+static int copyMonsterWallWords(int source, int target);
+static int copyItemWallWords(int source, int target);
+static void clearMonsterWallWords(int monster);
+static void clearItemWallWords(int item);
+static void wallWordsBeforePass(int level);
+static void wallWordsAfterPass(int level);
+static void setWallWords(void);
+static void noteWallWordWrite(int kind, int index, int offset, const void *bytes, int width);
+static void noteWallWordWritesUndone(void);
+static void noteWallWordGiven(int ability);
+static void noteWallWordBlessings(void);
 static const char *growthLineHook(const char *line, size_t len, int mod, int level);
+static const char *splitLineHook(const char *line, size_t len, int mod, int level);
+static void splitWordsBeforePass(int level);
+static void splitWordsAfterPass(int level);
+static void clearMonsterSplit(int monster);
+static int copyMonsterSplit(int source, int target);
+static int unitStepLands(int unit, int ability, long long value);
+static void monsterStepLine(const char *line, size_t len, int mod, int level);
+static int isWholePictureFile(const char *path);
+static int isDrawableModPicture(const char *path);
+static int hasLostPicture(int mod, const char *line);
+static const char *modPictureLineHook(const char *line, size_t len, int mod, int level);
+static void modPicturesBeforePass(int level);
+static void monsterStepsBeforePass(int level);
+static void monsterStepsAfterPass(int level);
 static void growthWordsBeforePass(int level);
 static void clearMonsterGrowth(int monster);
 static int copyMonsterGrowth(int source, int target);
 static int copyritualCarrySource(const char *line, int level);
 static void carryCopiedRitualWords(int source, int mod);
+static void clearritspecLineHook(const char *line, int level);
 static void clearspecLineHook(const char *line, int level);
+static void clearTerrainForestWords(int terrain);
 static int itemWordLineHook(const char *line, size_t len, int mod, int level);
-static int declinedItemWordLine(const char *line, size_t len, int mod, int level);
 static int itemSpellPathLine(const char *line, size_t len, int mod, int level);
 static void battleTokenLineHook(const char *line, size_t len, int level);
 static int battlesizeWidth(int monster);
@@ -252,19 +312,32 @@ static int battleTokenReach(void);
 static void battleTokenSizesBeforePass(int level);
 static void battleTokenSizesAfterPass(int level);
 static void ritualWordsAfterPass(int level);
+static int isNamedEnchantLine(const char *line, size_t len, int level);
+static int enchantNameLineHook(const char *line, size_t len, int mod, int level);
+static void enchantWordsBeforePass(int level);
+static void enchantWordsAfterPass(int level);
+static int itemGroupLine(int item, const char *word, const char *args, int mod);
 static void itemScryBeforePass(int level);
 static void itemScryAfterPass(int level);
 static const char *corpseWordLineHook(const char *line, size_t len, int mod, int level);
-static int corpseEventLine(const char *line, int level);
+static int corpseBlockLineHook(const char *line, size_t len, int mod, int level);
+static int corpseEventLine(const char *line, int level, const char *mod);
+static void partlyReadBeforePass(int level);
+static void drawPartlyReadLines(void);
 static void corpseWordsBeforePass(int level);
 static const char *afflictionWordLineHook(const char *line, size_t len, int mod, int level);
 static int afflictionEventLine(const char *line, int level, const char *mod);
 static void afflictionWordsBeforePass(int level);
+static void afflictionOutcomesAfterPass(int level);
 static int declinedAfflictionLine(const char *line, size_t len, int mod, int level);
 static int isNamedAfflictionEventLine(const char *line);
 static void copyAffresRules(int item, int source, int target);
 static const char *blessPoolLineHook(const char *line, size_t len, int mod, int level);
-static int declinedBlessPoolLine(const char *line, size_t len);
+static int declinedBlessPoolLine(const char *line, size_t len, int mod, int level);
+static void copyBlessMarks(int source, int target);
+static void clearItemBlessMarks(int item);
+static void copyItemBlessMarks(int source, int target);
+static void clearMonsterBlessMarks(int monster);
 static void blessPoolsBeforePass(int level);
 static void blessPoolsAfterPass(int level);
 static void clearAffresRules(int item, int record);
@@ -278,6 +351,9 @@ static void itemSlotsBeforePass(int level);
 static void keepWeaponsBeforePass(int level);
 static void copyMonsterKeepsWeapons(int source, int target);
 static void clearMonsterKeepsWeapons(int monster);
+static void keepPathsBeforePass(int level);
+static void copyMonsterKeepsPaths(int source, int target);
+static void clearMonsterKeepsPaths(int monster);
 static void carryWordsBeforePass(int level);
 static void copyMonsterCarryWords(int source, int target);
 static void clearMonsterCarryWords(int monster);
@@ -300,6 +376,9 @@ static void transportWordsBeforePass(int level);
 static void copyTransportWords(int source, int target);
 static void clearTransportWords(int monster);
 static void corpseWordsAfterPass(int level);
+static void secondLineHook(const char *line, size_t len, int mod, int level);
+static void secondLinesBeforePass(int level);
+static void secondLinesAfterPass(int level);
 static const char *killWordLineHook(const char *line, size_t len, int mod, int level);
 static void killWordsBeforePass(int level);
 static void killWordsAfterPass(int level);
@@ -309,8 +388,17 @@ static void aiClassBeforePass(int level);
 static void aiClassAfterPass(int level);
 static void classWordsBeforePass(int level);
 static void classWordsAfterPass(int level);
+static void variantunitLineHook(const char *line, size_t len, int level);
+static void classVariantsLineHook(const char *line, size_t len, int level);
+static void classVariantsBeforePass(int level);
+static void classVariantsAfterPass(int level);
 static void aiClassInit(void);
 static const char *classNameLineHook(const char *line, size_t len, int mod, int level);
+static void disableEventsBeforePass(int level);
+static void disableEventsAfterPass(int level);
+static void forcedSocietyBeforePass(int level);
+static int knownRitualsMax(void);
+static short *knownRitualEntry(int c, int i);
 static void noExplodeAfterPass(int level);
 static void noExplodeBeforePass(int level);
 static void beamWidthBeforePass(int level);
@@ -323,26 +411,39 @@ static void chainBeforePass(int level);
 static void chainTextLine(int weapon);
 static int chainOf(int weapon);
 static void clearChainWords(int weapon);
+static void clearMinRange(int weapon);
+static void clearBeamWidth(int weapon);
+static void clearLookColors(int weapon);
 static int chainFieldOf(int weapon, int field);
 static int setChainField(int weapon, int field, int value);
 static int chainFieldInRange(int field, long long value);
 static int chainWordField(const char *word, int *value);
+static void customLooksBeforePass(int level);
+static void finishLookBlock(void);
+static int declinedLookLine(const char *line, size_t len, int mod, int level);
+static const char *customLookLineHook(const char *line, size_t len, int mod, int level);
 static void lookColorBeforePass(int level);
 static int beamFlyDraws(int index);
 static void recBonusLineHook(const char *line, size_t len, int mod, int level);
+static int terrainRecLineHook(const char *line, size_t len, int mod, int level);
 static void recBonusBeforePass(int level);
 static int terrainRecruitLineHook(const char *line, size_t len, int mod, int level);
 static int recFlagLineHook(const char *line, size_t len, int mod, int level);
 static void terrainRecruitsBeforePass(int level);
+static int mixedRecruitLineHook(const char *line, size_t len, int mod, int level);
+static void mixedRecruitsBeforePass(int level);
+static void mixedRecruitsAfterPass(int level);
+static int gameOfferFlags(int flags);
+static int mixedRecruitRollCount(const unsigned char *record);
+static void mixedRecruitAfterRoll(int player, const unsigned char *record, int entryBefore);
+static void restoreMixedRecruitCounts(int player);
+static void addMixedRecruits(int player, int entry, int x, int y, int commander, int shown);
 static int declinedTerrainRecruitLine(const char *line, size_t len, int mod, int level);
 static int recBonusOfferCopy(int player, const unsigned char *record, unsigned char *copy);
 static struct RecBonusRoll { const unsigned char *record, *rolled; int unitsTried, unitsHooked; } recBonusRoll;
 static void recBonusAfterRoll(int player, const unsigned char *record, const unsigned char *copy, int entryBefore);
-static int declinedFlagOffLine(const char *line);
 static void finishSpellBlock(void);
 static unsigned int spellPassCount(void);
-static void drawSpellProblems(void);
-static void popupSpellProblems(void);
 static void spellsAfterPass(int level, unsigned int passesBefore);
 static void spellsAfterModsScreen(unsigned int passesBefore);
 static void dropSpellsOfDisabledMods(void);
@@ -350,6 +451,7 @@ static void modDisplayName(const char *mod, char *out, size_t size);
 static void readLoadOrder(int logIt);
 static void drawModRequirements(void);
 static void drawCustomPlaneProblems(void);
+static void drawEventVariableReports(void);
 static const char *pluginModVersion(const char *pluginPath);
 static void warnModsMissingPlugins(void);
 static void offerStubUpdate(void);
@@ -383,7 +485,7 @@ static MainButton *mainButtons;
 static int mainButtonCount, mainButtonCapacity;
 
 static int addMainMenuButtonFor(void *caller, const char *label, void (*onClick)(void), int lua, int afterId) {
-    if (!label || !label[0]) {
+    if (!label || !textDraws(label, strlen(label))) {
         refuseApiCall(caller, "addMainMenuButton", "no_label", "after=%d", afterId);
         return 0;
     }
@@ -552,11 +654,11 @@ static int drawMenuButton(int id, float x, float y, float fade, const char *text
     else translateText(text, label, sizeof label);
 #ifdef __APPLE__
     int hint = G32(RVA_GUI_NEXT_SLOT);
-    CALL_WITH_TEXT_LOOKED_UP(((DrawButtonFn)(gameBase + RVA_DRAW_BUTTON))(id, x, y, MENU_LABEL_SIZE, 0.0f, 0.0f, 0.0f, fade, "%s", label));
+    CALL_WITH_TEXT_LOOKED_UP(((DrawButtonFn)(gameBase + RVA_DRAW_BUTTON))(id, x, y, MENU_LABEL_SIZE, 0.0f, 0.0f, 0.0f, fade, "%s", shownText(label)));
     return G32(RVA_GUI_NEXT_SLOT) != hint ? G32(RVA_GUI_NEXT_SLOT) - 1 : -1;
 #else
     int slot;
-    CALL_WITH_TEXT_LOOKED_UP(slot = (int)(long long)((DrawButtonFn)(gameBase + RVA_DRAW_BUTTON))(id, x, y, MENU_LABEL_SIZE, 0.0f, 0.0f, 0.0f, fade, "%s", label));
+    CALL_WITH_TEXT_LOOKED_UP(slot = (int)(long long)((DrawButtonFn)(gameBase + RVA_DRAW_BUTTON))(id, x, y, MENU_LABEL_SIZE, 0.0f, 0.0f, 0.0f, fade, "%s", shownText(label)));
     return slot;
 #endif
 }
@@ -627,6 +729,7 @@ static void drawMenuColumn(MenuColumn *col) {
 #ifdef __APPLE__
 static long paddingLeft(void);
 static long helperLeft(void);
+static long ritualRoomLeft(void);
 #endif
 static void takeStubLogTail(void) {
     char dir[MAX_PATH], gameLog[MAX_PATH];
@@ -654,7 +757,7 @@ static void finishStartup(void) {
     refuseUnknownFactionPlanes();
     logAllWrapOrders();
 #ifdef __APPLE__
-    writeLog("header_padding_left", "bytes=%ld stub_helper=%ld", paddingLeft(), helperLeft());
+    writeLog("header_padding_left", "bytes=%ld stub_helper=%ld old_rituals=%ld", paddingLeft(), helperLeft(), ritualRoomLeft());
 #endif
     logHeaderEnd();
     startupFinished = 1;
@@ -693,8 +796,10 @@ static int menuNoticesDue(int clicked) {
 
 static int terrainDumpDue(void);
 #define MAIN_MENU_MAP_EDITOR_ID 5
+static void dropStoppedConsoleRows(void);
 static int menuWaitHook(int a, int b) {
     MenuColumn col;
+    dropStoppedConsoleRows();
     drawMenuColumn(&col);
     if (menuFrames == 0) onFirstMenuFrame(&col);
     menuFrames++;
@@ -716,12 +821,10 @@ static int menuWaitHook(int a, int b) {
     if (button) return 0;
     int quiet = menuNoticesDue(clicked);
     if (quiet) showLaunchNotices();
-    if (quiet) popupSettingErrors();
     finishSpellBlock();
-    if (quiet) popupSpellProblems();
+    if (quiet) popupModErrors();
     if (quiet) popupRitualsLeftOut();
     if (quiet) popupTablesLeftOut();
-    if (quiet) popupMissingPlanes();
     if (quiet) showLuaNotices();
     return clicked;
 }
@@ -768,6 +871,10 @@ static unsigned char *siteKeepThunk(CallSite site) {
 static StubData *siteStubData(CallSite site) { return (StubData *)(stubPage + STUB_PAGES_BYTES) + site; }
 
 static uintptr_t siteCallerSp(CallSite site) { return siteStubData(site)->rsp + 8; }
+
+static int siteCalledFrom(CallSite site, unsigned int callRva) {
+    return *(const uintptr_t *)siteStubData(site)->rsp == (uintptr_t)(gameBase + callRva + 5);
+}
 
 static unsigned char *allocStubPages(unsigned char *target) {
     unsigned char *pages = allocNearBytes(target, STUB_PAGES_BYTES + STUB_DATA_BYTES);
@@ -821,7 +928,7 @@ static unsigned char *siteCallTarget(CallSite site) {
     if (site == SITE_BANISH_DESTINATION) return (unsigned char *)banishDestinationAsGame;
     if (site == SITE_IMMORTAL_REFORM) return (unsigned char *)immortalReformAsGame;
     if (site == SITE_UNIT_HEAL_RATE) return (unsigned char *)unitHealRateAsGame;
-    if (site == SITE_ATTACK_INIT) return (unsigned char *)attackInitAsGame;
+    if (site == SITE_BATTLE_ATTACK_INITIATIVE) return (unsigned char *)attackInitAsGame;
     if (site == SITE_MODS_READ) return (unsigned char *)modsReadAsGame;
     if (site == SITE_RITUAL_CAN_CAST) return (unsigned char *)ritualCanCastAsGame;
     if (!SITES[site].targetRva) return NULL;
@@ -844,7 +951,7 @@ static int siteRunByCoe5se(CallSite site) {
            site == SITE_BATTLE_TARGET_CHECK || site == SITE_SQUARE_PANEL_LINE_BREAK || site == SITE_UNIT_TRAIT_FLAGS ||
            site == SITE_UNIT_MOVE_FLAGS || site == SITE_UNIT_MAX_HP || site == SITE_MODS_READ || site == SITE_RITUAL_CAN_CAST ||
            site == SITE_UNIT_BANISHABLE || site == SITE_BANISH_DESTINATION || site == SITE_IMMORTAL_REFORM || site == SITE_UNIT_HEAL_RATE ||
-           site == SITE_ATTACK_INIT;
+           site == SITE_BATTLE_ATTACK_INITIATIVE;
 }
 
 static int installKeepThunk(CallSite site, const unsigned char *stub) {
@@ -1027,18 +1134,18 @@ static void *makeGate(void *hook, void *next, GateKind kind) {
     X(SITE_GAME_START) X(SITE_MONTH_START) X(SITE_PLAYER_TURN_START) X(SITE_HUMAN_TURN) X(SITE_AI_TURN) \
     X(SITE_PLAYER_TURN_END) X(SITE_GAME_OVER) X(SITE_GAME_SAVE) X(SITE_GAME_LOAD) \
     X(SITE_AFTER_GAME_TURN) X(SITE_DO_ALL_FIGHTS) X(SITE_MOVE_ALL_INDEPENDENTS) X(SITE_CONQUER_SQUARE) \
-    X(SITE_FIGHT_THE_FIGHT) X(SITE_BATTLE_ROUND) X(SITE_DAMAGE_UNIT) X(SITE_EXECUTE_RITUAL) \
-    X(SITE_NEW_UNIT) X(SITE_REMOVE_UNIT) X(SITE_TURN_UNIT_UPKEEP) X(SITE_SQUARE_UPKEEP) X(SITE_RECRUIT_BUY) X(SITE_PROMOTE_UNIT) \
-    X(SITE_MASTERY_TRANSFORM) X(SITE_BATTLE_SETUP) X(SITE_BATTLE_SETUP_SIDE) X(SITE_BATTLE_SETUP_AMBUSH) X(SITE_BATTLE_TURN_EFFECTS) \
-    X(SITE_BATTLE_TRANSFORM) X(SITE_FOUND_ITEM) X(SITE_REMOVE_DEAD_PLAYERS) X(SITE_CREATE_CITADEL) X(SITE_INQUISITION_SPAWN) X(SITE_ANIMAL_SUMMONING) X(SITE_ORDER_SLAVE_HUNT) X(SITE_ORDER_EAT_VILLAGE) \
-    X(SITE_UPDATE_VOID) X(SITE_VOID_SHUFFLE) X(SITE_PLANESHIFT_UNIT) X(SITE_NEW_PORTAL_PAIR) X(SITE_PLANE_DISCOVERED_PASS) X(SITE_MOVE_INFERNO_PLAYER) X(SITE_MOVE_HADES_PLAYER) X(SITE_MOVE_CELESTIAL_PLAYER) X(SITE_POPULATE_CELESTIAL) X(SITE_POPULATE_SKY) X(SITE_POPULATE_AGARTHA) X(SITE_POPULATE_INFERNO) X(SITE_POPULATE_HADES) X(SITE_POPULATE_AZTLAN) X(SITE_POPULATE_PRIMAL) X(SITE_POPULATE_ELEMENTAL) X(SITE_PLANE_RISE_TO_ELYSIUM) X(SITE_ENLARGE_PLANE) X(SITE_GEN_FLOOD_PLANE) X(SITE_PLACE_PLANE) X(SITE_LOAD_MAP_PLANE) X(SITE_UNIT_ADD_XP) X(SITE_USE_SPECIAL_LOCATION) X(SITE_LONER_STEP) X(SITE_BATTLE_REMOVE_TEMP_UNITS) X(SITE_MOVE_WANDERING_MONSTERS) X(SITE_MOVE_PLAYER_STUPIDS) X(SITE_OVERRUN_CHECK) X(SITE_KILL_UNIT) X(SITE_SUBTRACT_UNIT_HP) X(SITE_CONTINUE_MOVE_ORDERS) X(SITE_HUMAN_MULTI_MOVE) X(SITE_GROUP_MOVE) X(SITE_MOVE_ORDER_ROUTE) X(SITE_UNIT_REMOVE_ITEM) X(SITE_MEMORIZE_SPELL) X(SITE_LEARN_RANDOM_SPELL) X(SITE_GET_START_RITUALS) X(SITE_COMMANDER_LEARN_RITUAL) X(SITE_PLAYER_RANDOM_BLESSING) X(SITE_ADD_PLAYER_BLESSING) X(SITE_REMOVE_ENCHANT) X(SITE_RITUAL_PAY_COSTS) X(SITE_RITUAL_FAR_SUMMON_UNITS) X(SITE_VOICE_OF_EL_FREE_UNITS) X(SITE_EVENT_KILL_SQUARE) X(SITE_GIVE_ITEM_BY_NAME) X(SITE_TAKE_ITEM_BY_NAME) X(SITE_GIVE_RANDOM_ITEM) X(SITE_SQUAREEVENT_START) X(SITE_TERRAIN_PRESENT_RESCAN) X(SITE_SHOP_OFFER_MESSAGE) X(SITE_WORLD_FIRE_UPDATE) X(SITE_EVENT_VAR_CHANGED) X(SITE_CONSCRIPTION) X(SITE_GAME_STATISTICS) X(SITE_ALTER_TERRAIN) X(SITE_RUIN_SQUARE) X(SITE_DESTROY_GATEWAY) X(SITE_DIG_TUNNEL_SQUARE) X(SITE_MONTH_SQUARE_RESET) X(SITE_ROLL_CLASS) X(SITE_RESET_INCOME_CACHES) \
-    X(SITE_TEAM_START_LOCATIONS) X(SITE_TRIM_TEAM_LOCATIONS) X(SITE_SWAP_TEAM_LOCATIONS) X(SITE_CREATE_CITADELS_STEP) X(SITE_FIX_PORTALS) X(SITE_VOID_FLUCTUATIONS) X(SITE_PLANESHIFT_COMMANDER) X(SITE_MIST_SPREAD) X(SITE_TEMPERATURE_CHANGE) X(SITE_ELEMENTAL_ANOMALY_SPAWN) X(SITE_UNIT_SWALLOW) X(SITE_UNIT_UNSWALLOW) X(SITE_LIFEFORCE_DRAIN_UNIT) X(SITE_UNIT_CATCH_FIRE) X(SITE_UNIT_CRUSH) X(SITE_REMOVE_BAD_FOLLOWERS) X(SITE_OVERPOP_CULL) X(SITE_MIRROR_CLOAKING) X(SITE_RECYCLE_UNITS) X(SITE_RANDOM_TELEPORT) X(SITE_POP_HORRORS) X(SITE_BATTLE_REMOVE_TERRAIN_UNITS) X(SITE_BATTLE_REMOVE_SUNKEN_SHIPS) X(SITE_CREATE_BOATS) X(SITE_BATTLE_TRAPS) X(SITE_BATTLE_ENCHANT_TRAPS) X(SITE_BATTLE_SUMMON_STRING) X(SITE_PAY_SPELL_LIFEFORCE) X(SITE_WORLD_NEWS) X(SITE_SEASON_NEWS) X(SITE_CHECK_GAME_WON) X(SITE_SPY_CAUGHT) X(SITE_TOGGLE_AUTO_RECRUIT) X(SITE_UNITS_TURN_TO_HADES) \
-    X(SITE_VOID_SPREAD) X(SITE_RESPAWN_VOID) X(SITE_BATTLE_SIEGE_UNIT) X(SITE_GATHER_SHIPS) X(SITE_ADVANCE_SHIPS) X(SITE_MOVE_ENCHANTS) X(SITE_MOVE_GEMS) X(SITE_TAINTED_RITUAL_EFFECT) X(SITE_LOCATION_SWAP) X(SITE_BHUTA_POSSESSION) X(SITE_RITUAL_ASK_DIRECTION) X(SITE_GET_TITHES) X(SITE_ELIMINATE_PLAYER) X(SITE_FIND_START_SQUARE) X(SITE_TROLL_FOREST_SPAWN) \
-    X(SITE_AI_MAKE_DEFENDERS) X(SITE_AI_REDISTRIBUTE_ITEMS) X(SITE_AI_SHIPS) X(SITE_AI_SHIP_DROP_CREW) X(SITE_AI_SHIP_TAKE_BOAT) X(SITE_AI_SHIP_TAKE_CREW) X(SITE_CHECK_FOLLOWER_LINKS) X(SITE_STEP_BURN_FOREST) X(SITE_ORDER_BURN_FOREST) X(SITE_ORDER_CHOP_FOREST) X(SITE_LIFEFORCE_DRAIN_SQUARE) X(SITE_SPEND_ALL_AP_AT) X(SITE_SWAP_SQUARES) X(SITE_TELEPORT_UNIT) X(SITE_UNIT_CLEAR_BENEFITS) X(SITE_GAME_MENU) X(SITE_ARMY_COMMANDS_MENU) X(SITE_CEREMONY_SCREEN) X(SITE_INCOME_DETAIL_SCREEN) X(SITE_BATTLE_CREATE_TREES) X(SITE_BATTLE_DEPLOY) X(SITE_BATTLE_FIGHT_MOVE) X(SITE_BATTLE_FLY_MOVE) X(SITE_BATTLE_FLEE) X(SITE_BATTLE_FEAR_CHECK) X(SITE_BATTLE_CLOUD_STEP) X(SITE_BATTLE_ENSNARE_CHECK) X(SITE_BATTLE_ENSNARE_RELEASE) X(SITE_BATTLE_WALL_ENCHANTS) X(SITE_BATTLE_WALL_EFFECTS) X(SITE_BATTLE_START_SETUP) X(SITE_BATTLE_TUNNEL_MOVE) X(SITE_BATTLE_BANISH) X(SITE_BATTLE_DEPLOY_UNIT) X(SITE_BATTLE_AFTER_FIGHT_UPKEEP) X(SITE_BATTLE_AFTERMATH_RETURN) X(SITE_BATTLE_MR_ROLL) X(SITE_BATTLE_SUMMON_WEAPON) X(SITE_BATTLE_GATE_SWAP) X(SITE_BATTLE_SPREAD_COLLAPSE) X(SITE_UNIT_CURE_AFFLICTION) X(SITE_UNIT_HP_SHAPE_CHANGE) X(SITE_BERSERK_END) \
-    X(SITE_UNIT_RANDOM_AFFLICTION) X(SITE_REVEAL_TERRAIN_ON_PLANE) X(SITE_NEAR_TERRAIN_SQUARE) X(SITE_PLAY_SAMPLE) X(SITE_GROVE_REVERSION) X(SITE_PUT_RARE_SQUARE) X(SITE_RANDOM_ITEM_PICK) \
-    X(SITE_CREATE_RANDOM_MAP) X(SITE_WORLD_PART_TERRAIN) X(SITE_GEN_REMOVE_SMALL_ISLANDS) X(SITE_GEN_RIVER_CROSSINGS) X(SITE_GEN_ANCIENT_FOREST) X(SITE_GEN_CLEAR_AREA) X(SITE_GEN_ADJUST_TEMPERATURE) X(SITE_MARK_RIVER) X(SITE_GEN_DIAGONAL_FIX) X(SITE_GEN_UPDATE_MOIST_WALLS) X(SITE_GEN_TERRAIN_BLOB) X(SITE_CREATE_CELESTIAL_PLANE) X(SITE_CREATE_SKY_PLANE) X(SITE_CREATE_AGARTHA_PLANE) X(SITE_CREATE_INFERNO_PLANE) X(SITE_CREATE_HADES_PLANE) X(SITE_CREATE_ELEMENTAL_PLANE) X(SITE_LOAD_AZTLAN_PLANE) X(SITE_LOAD_PRIMAL_PLANE) X(SITE_AUTO_RECRUIT) X(SITE_USE_LIBRARY) X(SITE_ADD_GROUND_ITEMS) X(SITE_VOID_INSANITY) X(SITE_WANDERER_PICK_TARGET) X(SITE_WANDERER_PICK_UP) X(SITE_SET_HOLDIT) \
+    X(SITE_BATTLE_RESOLVE) X(SITE_BATTLE_ROUND) X(SITE_DAMAGE_UNIT) X(SITE_EXECUTE_RITUAL) \
+    X(SITE_NEW_UNIT) X(SITE_REMOVE_UNIT) X(SITE_PLAYER_TURN_UNIT_UPKEEP) X(SITE_SQUARE_UPKEEP) X(SITE_RECRUIT_BUY) X(SITE_PROMOTE_UNIT) \
+    X(SITE_MASTERY_TRANSFORM) X(SITE_BATTLE_BUILD_FIELD) X(SITE_BATTLE_DEPLOY_SIDE) X(SITE_BATTLE_DEPLOY_AMBUSH_SIDE) X(SITE_BATTLE_TURN_EFFECTS) \
+    X(SITE_BATTLE_TRANSFORM) X(SITE_GIVE_ITEM_TO_RANDOM_COMMANDER) X(SITE_REMOVE_DEAD_PLAYERS) X(SITE_GEN_PLACE_EXTRA_START_TERRAIN) X(SITE_INQUISITION_SPAWN) X(SITE_ANIMAL_SUMMONING) X(SITE_ORDER_SLAVE_HUNT) X(SITE_ORDER_EAT_VILLAGE) \
+    X(SITE_UPDATE_VOID) X(SITE_VOID_SHUFFLE) X(SITE_PLANESHIFT_UNIT) X(SITE_NEW_PORTAL_PAIR) X(SITE_PLANE_DISCOVERED_PASS) X(SITE_MOVE_INFERNO_PLAYER) X(SITE_MOVE_HADES_PLAYER) X(SITE_MOVE_CELESTIAL_PLAYER) X(SITE_POPULATE_CELESTIAL) X(SITE_POPULATE_SKY) X(SITE_POPULATE_AGARTHA) X(SITE_POPULATE_INFERNO) X(SITE_POPULATE_HADES) X(SITE_POPULATE_AZTLAN) X(SITE_POPULATE_PRIMAL) X(SITE_POPULATE_ELEMENTAL) X(SITE_PLANE_RISE_TO_ELYSIUM) X(SITE_ENLARGE_PLANE) X(SITE_GEN_FLOOD_PLANE) X(SITE_PLACE_PLANE) X(SITE_LOAD_MAP_PLANE) X(SITE_UNIT_ADD_XP) X(SITE_USE_SPECIAL_LOCATION) X(SITE_LONER_STEP) X(SITE_BATTLE_REMOVE_TEMP_UNITS) X(SITE_MOVE_WANDERING_MONSTERS) X(SITE_MOVE_STUPID_UNITS) X(SITE_OVERRUN_CHECK) X(SITE_KILL_UNIT) X(SITE_SUBTRACT_UNIT_HP) X(SITE_CONTINUE_MOVE_ORDERS) X(SITE_HUMAN_MULTI_MOVE) X(SITE_GROUP_MOVE) X(SITE_MOVE_ORDER_ROUTE) X(SITE_UNIT_REMOVE_ITEM) X(SITE_MEMORIZE_SPELL) X(SITE_LEARN_RANDOM_SPELL) X(SITE_LEARN_START_RITUALS) X(SITE_COMMANDER_LEARN_RITUAL) X(SITE_PLAYER_RANDOM_BLESSING) X(SITE_ADD_PLAYER_BLESSING) X(SITE_REMOVE_ENCHANT) X(SITE_RITUAL_PAY_COSTS) X(SITE_RITUAL_FAR_SUMMON_UNITS) X(SITE_VOICE_OF_EL_FREE_UNITS) X(SITE_EVENT_KILL_SQUARE) X(SITE_GIVE_ITEM_BY_NAME) X(SITE_TAKE_ITEM_BY_NAME) X(SITE_GIVE_RANDOM_ITEM) X(SITE_SQUAREEVENT_START) X(SITE_TERRAIN_PRESENT_RESCAN) X(SITE_SHOP_OFFER_MESSAGE) X(SITE_WORLD_FIRE_UPDATE) X(SITE_RITUAL_WRITE_EVENT_VAR) X(SITE_CONSCRIPTION) X(SITE_GAME_STATISTICS) X(SITE_ALTER_TERRAIN) X(SITE_RUIN_SQUARE) X(SITE_DESTROY_GATEWAY) X(SITE_DIG_TUNNEL_SQUARE) X(SITE_MONTH_CLEAR_SQUARE_RECRUITED_FLAGS) X(SITE_ROLL_CLASS) X(SITE_RESET_INCOME_CACHES) \
+    X(SITE_GEN_PICK_TEAM_STARTS) X(SITE_GEN_SPREAD_TEAM_STARTS) X(SITE_GEN_SWAP_TEAM_STARTS) X(SITE_GEN_PICK_RANDOM_START) X(SITE_FIX_PORTALS) X(SITE_VOID_FLUCTUATIONS) X(SITE_PLANESHIFT_COMMANDER) X(SITE_MIST_SPREAD) X(SITE_TEMPERATURE_CHANGE) X(SITE_ELEMENTAL_ANOMALY_SPAWN) X(SITE_UNIT_SWALLOW) X(SITE_UNIT_UNSWALLOW) X(SITE_BATTLE_DRAIN_UNIT_LIFEFORCE) X(SITE_BATTLE_CELL_CATCH_FIRE) X(SITE_BATTLE_CRUSH) X(SITE_REMOVE_BAD_FOLLOWERS) X(SITE_OVERPOP_CULL) X(SITE_MIRROR_CLOAKING) X(SITE_RECYCLE_UNITS) X(SITE_RANDOM_TELEPORT) X(SITE_POP_HORRORS) X(SITE_BATTLE_REMOVE_TERRAIN_UNITS) X(SITE_BATTLE_REMOVE_SUNKEN_SHIPS) X(SITE_BATTLE_CREATE_BOATS) X(SITE_BATTLE_TRAPS) X(SITE_BATTLE_ENCHANT_TRAPS) X(SITE_BATTLE_SUMMON_FROM_ITEM) X(SITE_BATTLE_PAY_SPELL_LIFEFORCE) X(SITE_WORLD_NEWS) X(SITE_SEASON_NEWS) X(SITE_GAME_RESULT_NEWS_AFTER_ELIMINATION) X(SITE_SPY_CAUGHT) X(SITE_TOGGLE_AUTO_RECRUIT) X(SITE_UNITS_TURN_TO_HADES) \
+    X(SITE_VOID_SPREAD) X(SITE_RESPAWN_VOID) X(SITE_BATTLE_SIEGE_UNIT) X(SITE_BATTLE_SHIPS_CLOSE_FOR_BOARDING) X(SITE_BATTLE_ADVANCE_SHIPS) X(SITE_MOVE_ENCHANTS) X(SITE_MOVE_GEMS) X(SITE_TAINTED_RITUAL_EFFECT) X(SITE_SWAP_SQUARE_UNITS) X(SITE_BHUTA_POSSESSION) X(SITE_RITUAL_ASK_DIRECTION) X(SITE_GET_TITHES) X(SITE_ELIMINATE_PLAYER) X(SITE_GEN_PICK_WEST_EAST_START) X(SITE_TROLL_FOREST_SPAWN) \
+    X(SITE_AI_MAKE_DEFENDERS) X(SITE_AI_REDISTRIBUTE_ITEMS) X(SITE_AI_SHIPS) X(SITE_AI_SHIP_DROP_CREW) X(SITE_AI_TAKE_SHIP) X(SITE_AI_SHIP_TAKE_CREW) X(SITE_RELEASE_INVALID_FOLLOWERS) X(SITE_STEP_BURN_FOREST) X(SITE_ORDER_BURN_FOREST) X(SITE_ORDER_CHOP_FOREST) X(SITE_LIFEFORCE_DRAIN_SQUARE) X(SITE_SPEND_ALL_AP_AT) X(SITE_SWAP_SQUARES) X(SITE_TELEPORT_UNIT) X(SITE_UNIT_CLEAR_COMBAT_EFFECTS) X(SITE_GAME_MENU) X(SITE_ARMY_COMMANDS_MENU) X(SITE_CEREMONY_SCREEN) X(SITE_INCOME_DETAIL_SCREEN) X(SITE_BATTLE_CREATE_TREES) X(SITE_BATTLE_DEPLOY) X(SITE_BATTLE_FIGHT_MOVE) X(SITE_BATTLE_FLY_MOVE) X(SITE_BATTLE_FLEE) X(SITE_BATTLE_FEAR_CHECK) X(SITE_BATTLE_CLOUD_STEP) X(SITE_BATTLE_ENSNARE_CHECK) X(SITE_BATTLE_ENSNARE_RELEASE) X(SITE_BATTLE_WALL_ENCHANTS) X(SITE_BATTLE_WALL_EFFECTS) X(SITE_BATTLE_START_EFFECTS) X(SITE_BATTLE_TUNNEL_MOVE) X(SITE_BATTLE_BANISH) X(SITE_BATTLE_DEPLOY_UNIT) X(SITE_BATTLE_AFTER_FIGHT_UPKEEP) X(SITE_BATTLE_AFTERMATH_RETURN) X(SITE_BATTLE_MR_ROLL) X(SITE_BATTLE_SUMMON_WEAPON) X(SITE_BATTLE_GATE_SWAP) X(SITE_BATTLE_SPREAD_COLLAPSE) X(SITE_UNIT_CURE_AFFLICTION) X(SITE_UNIT_HP_SHAPE_CHANGE) X(SITE_SET_UNIT_BERSERK) \
+    X(SITE_UNIT_RANDOM_AFFLICTION) X(SITE_REVEAL_TERRAIN_ON_PLANE) X(SITE_NEAR_TERRAIN_SQUARE) X(SITE_PLAY_SAMPLE) X(SITE_SQUARE_SPAWNS_AND_GROVE_REVERSION) X(SITE_GEN_RARE_SQUARE) X(SITE_RANDOM_ITEM_PICK) \
+    X(SITE_GEN_RANDOM_MAP) X(SITE_GEN_NORTH_SOUTH_TERRAIN) X(SITE_GEN_REMOVE_SMALL_ISLANDS) X(SITE_GEN_RIVER_CROSSINGS) X(SITE_GEN_ANCIENT_FOREST) X(SITE_GEN_CLEAR_AREA) X(SITE_GEN_ADJUST_TEMPERATURE) X(SITE_GEN_MARK_RIVER) X(SITE_GEN_DIAGONAL_FIX) X(SITE_GEN_UPDATE_MOIST_WALLS) X(SITE_GEN_TERRAIN_BLOB) X(SITE_CREATE_CELESTIAL_PLANE) X(SITE_CREATE_SKY_PLANE) X(SITE_CREATE_AGARTHA_PLANE) X(SITE_CREATE_INFERNO_PLANE) X(SITE_CREATE_HADES_PLANE) X(SITE_CREATE_ELEMENTAL_PLANE) X(SITE_LOAD_AZTLAN_PLANE) X(SITE_LOAD_PRIMAL_PLANE) X(SITE_AUTO_RECRUIT) X(SITE_USE_LIBRARY) X(SITE_ADD_GROUND_ITEMS) X(SITE_VOID_INSANITY) X(SITE_WANDERER_PICK_TARGET) X(SITE_WANDERER_PICK_UP) X(SITE_SET_UNITS_TO_HOLD) \
     X(SITE_LIBRARY_SCREEN) X(SITE_CHOP_BURN_SCREEN) X(SITE_SLAVE_HUNT_SCREEN) X(SITE_UNIT_STATS_SCREEN) X(SITE_ITEM_INFO_SCREEN) X(SITE_WEAPON_INFO_SCREEN) X(SITE_PLANE_INFO_SCREEN) X(SITE_BATTLE_INTRO_SCREEN) X(SITE_COMMANDER_SET_DONE) X(SITE_SELECT_NEXT_COMMANDER) X(SITE_SELECT_PREV_COMMANDER) \
-    X(SITE_RUN_HATREDS) X(SITE_SANDSTORM_CLOUD_UPDATE) X(SITE_TAINTED_MAGIC_PASS) X(SITE_HERO_ARRIVAL) X(SITE_CLEAN_SQUARE) X(SITE_ADJUST_FOR_SNOW) X(SITE_START_TUNE) X(SITE_SQUARE_SET_OWNER) X(SITE_TEAMLESS_OWN_TEAM) X(SITE_ADD_BENEFIT) X(SITE_SOCIETY_PRESETS) X(SITE_MOVE_STEP_AFTER) X(SITE_NUMBER_BOX) \
+    X(SITE_RUN_HATREDS) X(SITE_SANDSTORM_CLOUD_UPDATE) X(SITE_TAINTED_MAGIC_PASS) X(SITE_HERO_ARRIVAL) X(SITE_CLEAN_SQUARE) X(SITE_ADJUST_FOR_SNOW) X(SITE_START_TUNE) X(SITE_SQUARE_SET_OWNER) X(SITE_TEAMLESS_OWN_TEAM) X(SITE_ADD_BENEFIT) X(SITE_GEN_APPLY_SOCIETY_SETTINGS) X(SITE_MOVE_STEP_AFTER) X(SITE_NUMBER_BOX) \
     X(SITE_ENCHANTS_DESTROYED_AT) X(SITE_STORM_SPAWN) X(SITE_WILD_SPAWN) X(SITE_REVELS_SPAWN) X(SITE_HORROR_LORD_PICK) X(SITE_CLIENT_TURN) X(SITE_MODS_READ) \
     X(SITE_PLAYER_GOLD_INCOME) X(SITE_PLAYER_IRON_INCOME) X(SITE_PLAYER_HERBS_INCOME) X(SITE_PLAYER_FUNGUS_INCOME) \
     X(SITE_PLAYER_SACRIFICES_INCOME) X(SITE_PLAYER_HANDS_INCOME) X(SITE_PLAYER_WEED_INCOME) X(SITE_PLAYER_TRADE_INCOME) \
@@ -1343,6 +1450,14 @@ static int isTextOnly(void) {
 #endif
 }
 
+static int commandLineSwitchOn(uintptr_t rva) {
+#ifdef __APPLE__
+    return G8(rva) != 0;
+#else
+    return G32(rva) != 0;
+#endif
+}
+
 #define NET_ROLE_OFFICIAL 3
 typedef int NetRole;
 
@@ -1531,6 +1646,8 @@ static int sendMessageAt(void *caller, int player, const char *title, const char
     if (!(player == MESSAGE_EVERY_HUMAN || (player >= 0 && player < PLAYER_SLOTS)))
         return REFUSE_API(MESSAGE_NOT_ADDED, "sendMessage", "bad_player", "player=%d title=%s", player, title);
     if (netShutsGameCalls()) return REFUSE_API(MESSAGE_NOT_ADDED, "sendMessage", "network_game", "player=%d title=%s", player, title);
+    title = textToDraw(title);
+    text = textToDraw(text);
     char shortTitle[100];
     size_t titleLength = textCutLength(title, sizeof shortTitle - 1);
     memcpy(shortTitle, title, titleLength);
@@ -1563,7 +1680,7 @@ static uintptr_t apiCallerRsp(CallSite site) {
     return siteCallerSp(site);
 }
 
-static int apiSetupAutomated(void) { return setupIsAutomated; }
+static int apiSetupAutomated(void) { return setupIsAutomated || commandLineSwitchOn(RVA_AUTORUN); }
 static void apiSetSetupAutomated(int on) {
     if (on == setupIsAutomated) return;
     setupIsAutomated = on;
@@ -1662,28 +1779,6 @@ static void identifyGameBuild(void) {
 #endif
     checkGameCode();
     if (gameBuild) setBuildOffList(gameBuild->offFeatures, gameBuild->gameVersion);
-}
-
-#define OFFICIAL_BLOCK_PROMPT_LINE "Multiplayer on Illwinter servers not blocked on this version."
-
-static void unknownGamePrompt(char *text, size_t size, int blockFound) {
-    snprintf(text, size, "This CoE5SE was made for CoE5 %s, not this version. Load mods anyway?%s%s",
-             KNOWN_BUILDS[KNOWN_BUILD_COUNT - 1].gameVersion, blockFound ? "" : "\n\n", blockFound ? "" : OFFICIAL_BLOCK_PROMPT_LINE);
-}
-
-static int askLoadOnUnknownGame(int blockFound) {
-    char text[256];
-    unknownGamePrompt(text, sizeof text, blockFound);
-#ifdef __APPLE__
-    CFStringRef message = CFStringCreateWithCString(NULL, text, kCFStringEncodingUTF8);
-    CFOptionFlags response = kCFUserNotificationDefaultResponse;
-    CFUserNotificationDisplayAlert(0, kCFUserNotificationCautionAlertLevel, NULL, NULL, NULL,
-                                   CFSTR("CoE5SE: Unknown game version"), message, CFSTR("No"), CFSTR("Yes"), NULL, &response);
-    if (message) CFRelease(message);
-    return response == kCFUserNotificationAlternateResponse;
-#else
-    return MessageBoxA(NULL, text, "CoE5SE: Unknown game version", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND) == IDYES;
-#endif
 }
 
 #include "official_mode.h"
@@ -1804,25 +1899,6 @@ static SettingEntry *drawnPluginEntry(int j) {
     return NULL;
 }
 
-#define SETTING_LEFT_OUT_TIP_FORMAT(log) "In %.200s. Logged in " log "."
-#define SETTING_LEFT_OUT_TIP_SIZE        400
-
-static void drawPluginRejections(const char *mod, int *open) {
-    char tip[SETTING_LEFT_OUT_TIP_SIZE];
-    for (int i = 0; i < entryCount; i++) {
-        const SettingEntry *e = entries[i];
-        if (e->type != ENTRY_LEFT_OUT || _stricmp(e->mod, mod)) continue;
-        if (!*open) {
-            sectionBegin();
-            sectionHeader("Settings left out");
-            *open = 1;
-        }
-        textButton(0, e->problem);
-        snprintf(tip, sizeof tip, SETTING_LEFT_OUT_TIP_FORMAT(LOG_SHOWN_PATH), e->section);
-        tooltip(tip);
-    }
-}
-
 static void apiSettingsPluginDraw(int plugin) {
     int first = 0;
     if (plugin < 0 || plugin >= settingsPluginGroup(plugin, &first)) {
@@ -1862,6 +1938,7 @@ static int apiSettingsPluginClick(int id) {
 #include "mod_languages.h"
 #include "mod_settings_declare.h"
 #include "mod_settings_ini_sidecar.h"
+#include "mod_settings_selects.h"
 #include "mod_settings_reading.h"
 #include "mod_settings_screen.h"
 #include "preview_results.h"
@@ -1963,10 +2040,11 @@ static void coe5sePageScreen(void) {
         drawModsMissingPlugins(missing);
         sectionEnd();
         drawModRequirements();
-        drawSpellProblems();
+        drawPartlyReadLines();
         drawRitualsLeftOut();
         drawTablesLeftOut();
         drawCustomPlaneProblems();
+        drawEventVariableReports();
 
         finishReading();
         int settingCount = settingsOfModPage(COE5SE_MOD, &page, &pageCapacity);
@@ -1998,7 +2076,9 @@ static void coe5sePageScreen(void) {
 
 typedef u64 (*MessageBoxFn)(u64, u64, u64, u64, u64, u64, u64, u64);
 static MessageBoxFn nextModErrorDialog;
+static int consoleTakesModError(const char *text);
 static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8) {
+    if (consoleTakesModError(text ? (const char *)text : "")) return 0;
     char line[512];
     snprintf(line, sizeof line, "%.500s", text ? (const char *)text : "");
     for (char *c = line; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
@@ -2011,9 +2091,11 @@ static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u6
 #include "stub_update.h"
 #include "title_version.h"
 #include "ritual_expansion.h"
+#include "site_reads.h"
 #include "spell_path_expansion.h"
 #include "sidecar.h"
 #define VANILLA_SPELL_COUNT 1029
+#include "second_lines.h"
 #include "spell_table_move.h"
 #include "plane_table_move.h"
 #include "player_table_move.h"
@@ -2021,6 +2103,7 @@ static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u6
 #include "mac_site_stubs.h"
 #include "table_move.h"
 #include "spell_table.h"
+#include "partly_read_lines.h"
 #include "spell_paths.h"
 #include "content_origin.h"
 #include "offset_names.h"
@@ -2050,12 +2133,14 @@ static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u6
 #include "code_check.h"
 #include "corpse_kinds.h"
 #include "commander_casts.h"
+#include "entity_unification.h"
 #include "item_slots.h"
 #include "item_slot_stats.h"
 #include "kill_transforms.h"
 #include "weapon_traits.h"
 #include "unique_groups.h"
 #include "heal_army.h"
+#include "custom_looks.h"
 #include "look_color.h"
 #include "beam_width.h"
 #include "weapon_min_range.h"
@@ -2076,6 +2161,7 @@ static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u6
 #include "lua_determinism.h"
 #include "lua_game_data.h"
 #include "content_writes.h"
+#include "content_numbers.h"
 #include "lua_get_set.h"
 #include "strength_index.h"
 #include "lua_sites.h"
@@ -2089,6 +2175,8 @@ static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u6
 #include "stored_text.h"
 #include "text_wrap.h"
 #include "random_events.h"
+#include "known_rituals.h"
+#include "watched_battle_reports.h"
 #include "mod_events.h"
 #include "game_events.h"
 #include "trait_lines.h"
@@ -2099,9 +2187,14 @@ static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u6
 #include "battle_report_seat.h"
 #include "shop_offers.h"
 #include "rec_bonus.h"
+#include "shop_chances.h"
 #include "rec_flags.h"
+#include "mixed_recruits.h"
+#include "recruit_variants.h"
 #include "terrain_recruits.h"
+#include "event_variable_check.h"
 #include "class_shop_heroes.h"
+#include "class_start_variants.h"
 #include "lua_units.h"
 #include "lua_content_origin.h"
 #include "lua_data_files.h"
@@ -2134,19 +2227,25 @@ static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u6
 #include "lua_test_field_scenery.h"
 #endif
 #include "lua_loading.h"
+#include "lua_console.h"
+#include "lua_console_busy.h"
 #include "game_data.h"
 #include "content_travel.h"
 #include "plane_words.h"
 #include "class_names.h"
 #include "language_records.h"
 #include "ai_class.h"
+#include "forced_society.h"
 #include "plane_pieces.h"
 #include "preview_lines.h"
 #include "terrain_looks.h"
 #include "terrain_scatter.h"
 #include "forest_words.h"
+#include "terrain_under.h"
 #include "tree_starter.h"
 #include "terrain_dump.h"
+#include "look_pictures.h"
+#include "mod_pictures.h"
 #include "battle_maps.h"
 #ifndef __APPLE__
 #include "lua_test_field_environment.h"
@@ -2169,29 +2268,51 @@ static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u6
 #include "item_slot_card.h"
 #include "attack_init.h"
 #include "item_slot_battle.h"
+#include "taught_paths.h"
+#include "taught_path_notices.h"
+#include "taught_path_items.h"
 #include "item_slot_weapons.h"
 #include "lua_test_field_loadout.h"
 #include "item_slot_net.h"
 #include "item_slot_replay.h"
 #include "battle_replays.h"
 #include "monster_growth.h"
+#include "monster_split.h"
+#include "monster_steps.h"
 #include "custom_afflictions.h"
 #include "affliction_words.h"
 #include "item_indestructible.h"
 #include "item_spell_paths.h"
+#include "taught_path_saves.h"
+#include "taught_path_words.h"
+#include "enchant_words.h"
 #include "item_scry.h"
 #include "affliction_effects.h"
+#include "affliction_outcomes.h"
 #include "bless_effects.h"
 #include "bless_pools.h"
 #include "bless_draws.h"
+#include "bless_card.h"
+#include "wall_words.h"
 #include "lan_join_notice.h"
 #include "faction_words.h"
+#include "mod_errors.h"
 #include "faction_movers.h"
 #include "faction_saves.h"
 #include "faction_names.h"
+#include "event_options.h"
+#include "event_portals.h"
+#include "game_imports.h"
+#include "declined_lines.h"
+#include "data_anchors.h"
+#include "left_out_mods.h"
+#include "unknown_game.h"
 #include "ritual_menus.h"
 #include "copied_ritual.h"
 #include "reform_banish_planes.h"
+#include "console_words.h"
+#include "console_commands.h"
+#include "console_completion.h"
 
 static void logHeaderEnd(void) {
     static char order[16384];
@@ -2238,14 +2359,9 @@ static void startCoe5se(const char *via) {
     writeVersionLog();
     if (!gameBuild) {
         int blockFound = findOfficialLobbyCall();
-        pluginsDeclined = !askLoadOnUnknownGame(blockFound);
-        writeLog("unknown_game_answer", "load=%d", !pluginsDeclined);
+        pluginsDeclined = !chooseUnknownGameLoad(blockFound);
         if (pluginsDeclined) {
             installOfficialBlock();
-            int modCommand = wrapSite(SITE_MOD_COMMAND, (void *)declinedModCommandHook, (void **)&nextModCommand);
-            writeResultLog(modCommand, "mod_command_hook_installed", "ok=%d declined=1", modCommand);
-            int eventLine = wrapSite(SITE_EVENT_LINE, (void *)declinedEventLineHook, (void **)&nextEventLine);
-            writeResultLog(eventLine, "event_line_hook_installed", "ok=%d declined=1", eventLine);
             return;
         }
     }
@@ -2255,6 +2371,7 @@ static void startCoe5se(const char *via) {
     if (featureOn(FEATURE_STRENGTH_INDEX)) strengthIndexInit();
     if (featureOn(FEATURE_DROWN_SEARCH)) drownSearchInit();
     if (featureOn(FEATURE_FAR_SUMMON_COUNT)) farSummonCountInit();
+    if (featureOn(FEATURE_EVENT_OPTIONS)) eventOptionsInit();
 #ifndef __APPLE__
     if (featureOn(FEATURE_TRACE_LOG_FILE)) traceLogFileInit();
     if (featureOn(FEATURE_STACK_COOKIE)) installStackCookieHook();
@@ -2282,6 +2399,7 @@ static void startCoe5se(const char *via) {
     if (featureOn(FEATURE_KEY_ACTIONS)) keyRebindInit();
     if (featureOn(FEATURE_FONT_FALLBACK)) fontFallbackInit();
     int textWrapIn = featureOn(FEATURE_TEXT_WRAP) && textWrapInit();
+    textWithoutUnseen = textToDraw;
     if (featureOn(FEATURE_DRAWN_TEXT)) drawnTextInit(textWrapIn);
     if (drawnText.installed) storedTextInit();
     if (featureOn(FEATURE_NEEDS_WORD)) needsCoe5seInit();
@@ -2309,22 +2427,30 @@ static void startCoe5se(const char *via) {
     if (featureOn(FEATURE_MONSTER_FLAGS)) monsterFlagWordsInit();
     if (featureOn(FEATURE_HATES)) hatesWordsInit();
     if (featureOn(FEATURE_ABILITY_WORDS)) abilityWordsInit();
+    if (featureOn(FEATURE_ABILITY_WORDS)) wallWordsInit();
     if (featureOn(FEATURE_PLANE_WORDS)) reformBanishWordsInit();
     if (featureOn(FEATURE_UNIQUE_GROUPS)) uniqueGroupsInit();
     if (featureOn(FEATURE_RITUAL_WORDS)) ritualWordsInit();
     if (featureOn(FEATURE_RITUAL_WORDS)) itemScryInit();
+    if (featureOn(FEATURE_RITUAL_WORDS)) unificationInit();
+    if (featureOn(FEATURE_ENCHANT_WORDS)) enchantWordsInit();
     if (featureOn(FEATURE_CORPSE_KINDS)) corpseKindsInit();
     if (featureOn(FEATURE_CORPSE_KINDS)) killTransformsInit();
     if (featureOn(FEATURE_RITUAL_WORDS)) commanderCastsInit();
+    consoleFightsInit();
     if (featureOn(FEATURE_RITUAL_WORDS)) installRitualMenus();
     if (featureOn(FEATURE_ITEM_SLOTS)) itemSlotsInit();
     carrierWordsInit();
     transportWordsInit();
     if (featureOn(FEATURE_CUSTOM_AFFLICTIONS)) customAfflictionsInit();
+    if (featureOn(FEATURE_TAUGHT_PATHS)) taughtPathsInit();
     if (featureOn(FEATURE_BLESS_POOLS)) blessPoolsInit();
     if (featureOn(FEATURE_WEAPON_TRAITS)) weaponTraitsInit();
     if (featureOn(FEATURE_SPELL_WORDS)) healArmyInit();
     if (featureOn(FEATURE_GROWTH)) growthInit();
+    if (featureOn(FEATURE_SPLIT_NAMES)) splitNamesInit();
+    if (featureOn(FEATURE_MONSTER_STEPS)) monsterStepsInit();
+    if (featureOn(FEATURE_MOD_PICTURES)) modPicturesInit();
     if (featureOn(FEATURE_BATTLE_TOKENS)) battleTokenWordsInit();
     if (featureOn(FEATURE_WEAPON_TRAITS)) beamWidthInit();
     if (featureOn(FEATURE_WEAPON_TRAITS)) minRangeInit();
@@ -2333,9 +2459,13 @@ static void startCoe5se(const char *via) {
     if (featureOn(FEATURE_WEAPON_TRAITS)) traitLinesInit();
     if (featureOn(FEATURE_NO_EXPLODE)) noExplodeInit();
     if (featureOn(FEATURE_RANDOM_EVENTS)) randomEventsInit();
+    if (featureOn(FEATURE_FORCED_SOCIETY)) forcedSocietyInit();
+    if (featureOn(FEATURE_KNOWN_RITUALS)) knownRitualsInit();
+    if (featureOn(FEATURE_WATCHED_REPORTS)) watchedBattleReportsInit();
     if (featureOn(FEATURE_NAME_LISTS)) nameListsInit();
     if (featureOn(FEATURE_AI_CLASS)) aiClassInit();
     if (featureOn(FEATURE_AI_CLASS)) classWordsInit();
+    if (featureOn(FEATURE_START_VARIANTS)) startVariantsInit();
     if (featureOn(FEATURE_MAXDATA)) maxdataWordInit();
     if (featureOn(FEATURE_PERSONALMOD)) modKindWordsInit();
     if (featureOn(FEATURE_LAN_SCRIPTS)) lanScriptsInit();
@@ -2352,6 +2482,7 @@ static void startCoe5se(const char *via) {
     if (featureOn(FEATURE_MAP_RENDERING)) coe5seGraphicsMacHost(&graphicsHost);
 #endif
     if (featureOn(FEATURE_MAP_RENDERING)) { applySavedGraphicsVendor(); coe5seGraphicsInit(&API, userDir()); }
+    if (featureOn(FEATURE_WEAPON_TRAITS)) lookPicturesInit();
     if (featureOn(FEATURE_STEAM_RELAY)) steamRelayInit();
 #ifdef COE5SE_EXTRA_START
     COE5SE_EXTRA_START();
