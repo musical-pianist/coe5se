@@ -1087,7 +1087,8 @@ static int recordAbilityOf(int kind, const unsigned char *record, long long id, 
 static int isRecordAbilityValue(int kind, int index, long long id, long long value, lua_Integer *min, lua_Integer *max) {
     const unsigned char *record = contentRecord(kind, index);
     long long held, low, high;
-    if (recordAbilityOf(kind, record, id, &held) && held == value) return 1;
+    int isPrivate = kind == RECORD_RITUAL && isNearbyEffect(id) && isTerrainRuleNumber(value);
+    if (!isPrivate && recordAbilityOf(kind, record, id, &held) && held == value) return 1;
     int takes = isAbilityNumber(kind, id, value, &low, &high);
     *min = low, *max = high;
     if (!takes) return 0;
@@ -2082,6 +2083,13 @@ static int setContentValue(lua_State *L, const GameVar *v, unsigned char *p, int
     if (kind == CONTENT_RITUAL && ((offset == RITUAL_LEVEL && !isRitualLevelWrite(record, value, *(const unsigned long long *)(record + RITUAL_FLAGS))) ||
                                    (offset == RITUAL_FLAGS && !isRitualLevelWrite(record, *(const int *)(record + RITUAL_LEVEL), (unsigned long long)value))))
         return refuseContentWrite(L, "bad_level", v, index, value);
+    if (!strcmp(v->name, "ritualEffectValue") && isNearbyEffect(*(const int *)(p - RITUAL_FX_VALUE)) && isTerrainRuleNumber(value))
+        return refuseSetValue(L, "out_of_range", v, value, RITUAL_TERRAIN_RULE + 1, max);
+    if (!strcmp(v->name, "ritualEffect") && isNearbyEffect(*(const int *)p) != isNearbyEffect(value) && isTerrainRuleNumber(*(const long long *)(p + RITUAL_FX_VALUE))) {
+        long long none = 0;
+        reason = isNearbyEffect(value) ? "bad_terrain" : writeContent(kind, index, offset + RITUAL_FX_VALUE, &none, (int)sizeof none);
+        if (reason) return refuseContentWrite(L, reason, v, index, value);
+    }
     if (v->type == T_STR) {
         const char *text = luaL_checkstring(L, arg);
         int size = CONTENT_VALUES[row].nameSize;

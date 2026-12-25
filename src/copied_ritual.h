@@ -18,10 +18,13 @@ static void carryCopiedRitualWords(int source, int mod) {
     ok &= copyRandomEquipLines(source, target);
     ok &= copyItemScryRitual(source, target);
     ok &= copyCasterMaxCast(source, target);
+    ok &= copyResurrect(source, target);
     ok &= copyRitualMenu(source, target);
+    ok &= copyDisenchantRitual(source, target);
     ok &= copyFactionRefs(FACTION_REF_RITUAL, source, target);
     ok &= copyPlaneRefs(source, target);
     ok &= copyAfflictionRitualLines(source, target);
+    ok &= copyEnchantAfflictions(source, target);
     if (!ok) refuseC5mLine("copyritual", spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
 }
 

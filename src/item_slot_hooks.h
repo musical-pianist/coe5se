@@ -321,7 +321,7 @@ static void battleLoadOthersHook(void) {
 }
 
 static void itemSlotsNewUnitBefore(const CallInfo *call) {
-    clearFreedTaughtPathSlots((int)call->args[4]);
+    clearFreedTaughtPathSlots(testFieldMakesSecondUnique(call) ? -1 : (int)call->args[4]);
     newUnitWatch = 1, newUnitLent = -1;
 }
 static void itemSlotsNewUnitAfter(const CallInfo *call) {
@@ -330,6 +330,7 @@ static void itemSlotsNewUnitAfter(const CallInfo *call) {
     if (unit >= 0) lendAfflictionSlot(unit);
     if (unit >= 0) lendTaughtPathSlot(unit), giveSimulacrumTaughtPaths(unit), noteWornStartItems(unit);
     newUnitWatch = 0, newUnitLent = -1;
+    if (unit >= 0) giveStartAfflictions(unit, (int)call->args[3]);
 }
 
 static u64 (*nextItemSlotsNewWorld)(u64);

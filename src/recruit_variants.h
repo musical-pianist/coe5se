@@ -54,7 +54,7 @@ static RecruitOfferKey recruitKeyOf(int player, int entry, const MixedOffer *o) 
     return key;
 }
 
-static unsigned recruitVariantGives(const MixedOffer *o, int variant) { return addMixedGroupHash(2166136261u, o, variant + 1); }
+static unsigned recruitVariantGives(const MixedOffer *o, int variant) { return addMixedVariantHash(2166136261u, o, variant); }
 
 static int recruitOfferReaches(int player, const MixedOffer *o) { return o->cls == REC_BONUS_TERRAIN_LIST || o->cls == PSLOT16(RVA_SLOT_CLASS, player, 2); }
 

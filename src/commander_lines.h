@@ -21,6 +21,8 @@ typedef struct {
     int lua;
     int coloured;
     float colour[4];
+    const char *(*ownLabel)(void);
+    void (*ownClick)(void);
 } CommanderLine;
 static CommanderLine *commanderLines;
 static int commanderLineCount, commanderLineCapacity;
@@ -40,6 +42,13 @@ static int commanderLineIndex(int id) {
     return id - COMMANDER_LINE_FIRST_ID;
 }
 
+static const char *commanderLineLabel(const CommanderLine *line) {
+    const char *own = line->ownLabel ? line->ownLabel() : NULL;
+    return own ? own : line->label;
+}
+
+static int isCommanderLineShown(const CommanderLine *line) { return line->ownLabel ? line->ownLabel() != NULL : runLuaVisible(line->lua); }
+
 static void drawCommanderLine(const CommanderLine *line, int id, float x, float y, float scale) {
     float size = COMMANDER_TEXT_SIZE * scale, iconX = x + COMMANDER_ICON_INSET;
     if (line->icon != COMMANDER_LINE_NO_ICON) {
@@ -56,7 +65,7 @@ static void drawCommanderLine(const CommanderLine *line, int id, float x, float 
     float *textColour = (float *)GAME_PTR(RVA_TEXT_COLOUR), saved[4] = {0};
     if (line->coloured) memcpy(saved, textColour, sizeof saved), memcpy(textColour, line->colour, sizeof saved);
     CALL_WITH_TEXT_LOOKED_UP(GAME_FN(void (*)(int, float, float, float, const char *, ...), RVA_DRAW_BUTTON_PLAIN)(
-        id, iconX + COMMANDER_LABEL_INSET * scale, y, size, "%s", shownText(translatedText(line->label))));
+        id, iconX + COMMANDER_LABEL_INSET * scale, y, size, "%s", shownText(translatedText(commanderLineLabel(line)))));
     if (line->coloured) memcpy(textColour, saved, sizeof saved);
     if (line->tip[0]) CALL_WITH_TEXT_LOOKED_UP(GAME_FN(GameTextFn, RVA_TEXT)("%s", shownText(translatedText(line->tip))));
 }
@@ -87,7 +96,7 @@ static int shownCommanderLines(void) {
     if (!growList((void **)&shownLines, &shownLineCapacity, commanderLineCount, sizeof shownLines[0])) return 0;
     int n = 0;
     for (int i = 0; i < commanderLineCount; i++)
-        if (runLuaVisible(commanderLines[i].lua)) shownLines[n++] = i;
+        if (isCommanderLineShown(&commanderLines[i])) shownLines[n++] = i;
     return n;
 }
 
@@ -153,9 +162,10 @@ static int dispatchCommanderLineClick(int id) {
         return 1;
     }
     int i = commanderLineIndex(id);
-    if (i < 0 || G32(RVA_SELECTED_COMMANDER) < 0 || !runLuaVisible(commanderLines[i].lua)) return 0;
-    writeLog("commander_line_clicked", "label=%s id=%d commander=%d", commanderLines[i].label, id, G32(RVA_SELECTED_COMMANDER));
-    runLuaCallback(commanderLines[i].lua, 0, 0);
+    if (i < 0 || G32(RVA_SELECTED_COMMANDER) < 0 || !isCommanderLineShown(&commanderLines[i])) return 0;
+    writeLog("commander_line_clicked", "label=%s id=%d commander=%d", commanderLineLabel(&commanderLines[i]), id, G32(RVA_SELECTED_COMMANDER));
+    if (commanderLines[i].ownClick) commanderLines[i].ownClick();
+    else runLuaCallback(commanderLines[i].lua, 0, 0);
     return 1;
 }
 
@@ -206,11 +216,31 @@ static int addCommanderLineFor(void *caller, const char *label, const char *tip,
     snprintf(line->tip, sizeof line->tip, "%.255s", tip ? tip : "");
     line->icon = icon;
     line->lua = lua;
+    line->ownLabel = NULL;
+    line->ownClick = NULL;
     line->coloured = colour != NULL;
     if (colour) memcpy(line->colour, colour, sizeof line->colour);
     char owner[MAX_PATH];
     const char *ownerField = apiCallerName(caller, owner, sizeof owner);
     writeLog("commander_line_added", "%s=%s label=%s id=%d icon=%d", ownerField, owner, line->label, id, icon);
+    return id;
+}
+
+static int addOwnCommanderLine(const char *(*label)(void), void (*click)(void), const char *tip, int icon) {
+    int id = commanderLineId(commanderLineCount);
+    const char *reason = !commanderLineSite ? "site_unavailable" : id < 0 ? "no_free_id"
+        : !growList((void **)&commanderLines, &commanderLineCapacity, commanderLineCount + 1, sizeof commanderLines[0]) ? "out_of_memory" : NULL;
+    if (reason) {
+        writeLogWarning("own_commander_line_missing", "reason=%s icon=%d", reason, icon);
+        return -1;
+    }
+    CommanderLine *line = &commanderLines[commanderLineCount++];
+    memset(line, 0, sizeof *line);
+    snprintf(line->tip, sizeof line->tip, "%.255s", tip);
+    line->icon = icon;
+    line->lua = -1;
+    line->ownLabel = label;
+    line->ownClick = click;
     return id;
 }
 

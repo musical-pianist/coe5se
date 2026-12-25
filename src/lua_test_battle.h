@@ -582,9 +582,7 @@ static int makeTestFieldGroups(int player, int commander, const TestFieldSide *s
     int n = 0;
     for (int g = 0; g < side->groupCount; g++)
         for (long long i = 0; i < side->groups[g].count; i++) {
-            int unit = n < UNIT_TABLE_MAX ? GAME_FN(int (*)(int, int, int, int, int), RVA_NEW_UNIT)(testField.x, testField.y, player, commander,
-                                                                                                      side->groups[g].monster)
-                                          : -1;
+            int unit = n < UNIT_TABLE_MAX ? makeDirectUnit(testField.x, testField.y, player, commander, side->groups[g].monster) : -1;
             if (unit < 0) {
                 for (int k = 0; k < n; k++) *(short *)GAME_PTR(RVA_UNIT_HP + (size_t)made[k] * UNIT_SIZE) = 0;
                 return -1;

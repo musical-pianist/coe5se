@@ -1,6 +1,6 @@
 #pragma once
 
-#define ENTRY_HOOK_COUNT 105
+#define ENTRY_HOOK_COUNT 108
 #ifndef __APPLE__
 static const EntryHookSite ENTRY_HOOK_SITES[ENTRY_HOOK_COUNT] = {
     {"find_all_mods", 0x1c9640, 5, 0, {{0, 0}}},
@@ -103,11 +103,14 @@ static const EntryHookSite ENTRY_HOOK_SITES[ENTRY_HOOK_COUNT] = {
     {"unit_fit_terrain", 0x114e50, 8, 1, {{4, 0x115a23}}},
     {"unit_counts_as_monster", 0x1d9010, 6, 0, {{0, 0}}},
     {"terrain_match", 0x2c40c0, 5, 0, {{0, 0}}},
+    {"ai_ritual_bad_time", 0x06d290, 6, 0, {{0, 0}}},
     {"progress_text", 0x089740, 7, 0, {{0, 0}}},
     {"message_box", 0x041f50, 5, 0, {{0, 0}}},
     {"confirm", 0x042b30, 5, 0, {{0, 0}}},
     {"text_entry_box", 0x042340, 5, 0, {{0, 0}}},
     {"wait_for_click", 0x23ec30, 5, 0, {{0, 0}}},
+    {"summon_to_unit", 0x2d5db0, 5, 0, {{0, 0}}},
+    {"summon_at_square", 0x2d7210, 5, 0, {{0, 0}}},
 };
 #else
 static const EntryHookSite ENTRY_HOOK_SITES[ENTRY_HOOK_COUNT] = {
@@ -211,10 +214,13 @@ static const EntryHookSite ENTRY_HOOK_SITES[ENTRY_HOOK_COUNT] = {
     {"unit_fit_terrain", 0x467450, 16, 0, {{0, 0}}},
     {"unit_counts_as_monster", 0x520f94, 16, 0, {{0, 0}}},
     {"terrain_match", 0x554f18, 16, 0, {{0, 0}}},
+    {"ai_ritual_bad_time", 0x4df230, 16, 0, {{0, 0}}},
     {"progress_text", 0x4901c8, 16, 0, {{0, 0}}},
     {"message_box", 0x34940c, 16, 0, {{0, 0}}},
     {"confirm", 0x3483ec, 16, 0, {{0, 0}}},
     {"text_entry_box", 0x348ec0, 16, 0, {{0, 0}}},
     {"wait_for_click", 0x485000, 16, 0, {{0, 0}}},
+    {"summon_to_unit", 0x357d34, 16, 0, {{0, 0}}},
+    {"summon_at_square", 0x356dd0, 16, 0, {{0, 0}}},
 };
 #endif

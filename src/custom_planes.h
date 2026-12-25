@@ -624,12 +624,14 @@ static int pointCustomPlaneCall(unsigned int callRva, unsigned int targetRva, vo
 }
 #else
 static int pointCustomPlaneCall(unsigned int callRva, unsigned int targetRva, void *hook, const char *name) {
-    if (blTarget(gameBase + callRva) != gameBase + targetRva) {
+    int tailJump = bTarget(gameBase + callRva) == gameBase + targetRva;
+    if (!tailJump && blTarget(gameBase + callRva) != gameBase + targetRva) {
         writeLog("hook_skipped", "site=%s reason=not_the_expected_call va=0x%llx", name, callRva + 0x100000000ULL);
         return 0;
     }
     unsigned char *trampoline = newTrampoline(hook);
     uint32_t word = trampoline ? blTo(gameBase + callRva, trampoline) : 0;
+    if (tailJump) word &= 0x7fffffffu;
     if (trampoline && writeGameCode(gameBase + callRva, &word, 4)) return 1;
     writeLog("hook_skipped", "site=%s reason=%s", name, trampoline ? "code_unwritable" : "no_padding");
     return 0;

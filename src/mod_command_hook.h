@@ -153,7 +153,9 @@ static void runModCommandLineBody(const char *line, int mod, int level) {
     int copySource = copystatsCarrySource(line, level);
     int copyItemSource = copystatsItemCarrySource(line, level), copyRitualSource = copyritualCarrySource(line, level);
     if (featureOn(FEATURE_MONSTER_STEPS)) monsterStepLine(line, len, mod, level);
+    if (featureOn(FEATURE_RITUAL_TERRAINS)) ritualTerrainBeforeLine(level);
     nextModCommand(line, mod, level);
+    if (featureOn(FEATURE_RITUAL_TERRAINS)) ritualTerrainAfterLine(line, len, mod, level);
     if (copySource >= 0) carryCopiedMonsterWords(copySource, mod);
     if (copyItemSource >= 0) carryCopiedItemWords(copyItemSource, mod);
     if (copyRitualSource >= 0) carryCopiedRitualWords(copyRitualSource, mod);

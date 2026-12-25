@@ -268,6 +268,11 @@ static void tripleEntitiesBeforePass(int level);
 static void tripleEntitiesAfterPass(int level);
 static void clearMonsterTripleEntity(int monster);
 static int copyMonsterTripleEntity(int source, int target);
+static void disenchantNamesBeforePass(int level);
+static void clearDisenchantName(int holder, int record);
+static int copyDisenchantName(int holder, int source, int target);
+static int copyDisenchantRitual(int source, int target);
+static void disenchantWordsAfterPass(int level);
 static void noteWallWordLine(const char *word, int ability, int mod, int level);
 static int copyMonsterWallWords(int source, int target);
 static int copyItemWallWords(int source, int target);
@@ -341,11 +346,26 @@ static void clearMonsterBlessMarks(int monster);
 static void blessPoolsBeforePass(int level);
 static void blessPoolsAfterPass(int level);
 static void clearAffresRules(int item, int record);
+static void giveStartAfflictions(int unit, int commander);
+static void settleCastBirths(void);
+static void clearStartAfflictions(int monster);
+static int copyStartAfflictions(int source, int target);
+static int copyEnchantAfflictions(int source, int target);
+static void afflictionSourcesBeforePass(int level);
+static void afflictionSourcesAfterPass(int level);
 static void copyMonsterUniqueGroup(int source, int target);
 static void clearMonsterUniqueGroup(int monster);
 static void uniqueGroupsBeforePass(int level);
 static int countsAsNamedUnique(int monster, const unsigned char *record, const char *name);
 static void commanderCastsBeforePass(int level);
+static void resurrectBeforePass(int level);
+static void ritualTerrainsBeforePass(int level);
+static void ritualTerrainBeforeLine(int level);
+static void ritualTerrainAfterLine(const char *line, size_t len, int mod, int level);
+static int isTerrainRule(long long code);
+static int matchTerrainRule(int code, int x, int y);
+static void readTerrainRuleText(int code, int isShown, char *out, size_t size);
+static const char *shownTerrainRuleText(const char *text);
 static void ritualMenusBeforePass(int level);
 static void itemSlotsBeforePass(int level);
 static void keepWeaponsBeforePass(int level);
@@ -437,7 +457,6 @@ static int gameOfferFlags(int flags);
 static int mixedRecruitRollCount(const unsigned char *record);
 static void mixedRecruitAfterRoll(int player, const unsigned char *record, int entryBefore);
 static void restoreMixedRecruitCounts(int player);
-static void addMixedRecruits(int player, int entry, int x, int y, int commander, int shown);
 static int declinedTerrainRecruitLine(const char *line, size_t len, int mod, int level);
 static int recBonusOfferCopy(int player, const unsigned char *record, unsigned char *copy);
 static struct RecBonusRoll { const unsigned char *record, *rolled; int unitsTried, unitsHooked; } recBonusRoll;
@@ -1489,6 +1508,19 @@ static void notifyObservers(CallSite site, const CallInfo *call, int after) {
     }
 }
 
+static int makeDirectUnit(int x, int y, int player, int commander, int monster) {
+    CallInfo call = {{(u64)x, (u64)y, (u64)player, (u64)commander, (u64)monster}, 0};
+    for (int after = 0; after < 2; after++) {
+        for (int i = 0; i < observers[SITE_NEW_UNIT].count; i++) {
+            const Observer *o = &observers[SITE_NEW_UNIT].list[i];
+            ObserverFn fn = after ? o->after : o->before;
+            if (fn && !o->scripts && isCoe5seCode((const void *)fn)) fn(&call);
+        }
+        if (!after) call.result = (u64)GAME_FN(int (*)(int, int, int, int, int), RVA_NEW_UNIT)(x, y, player, commander, monster);
+    }
+    return (int)call.result;
+}
+
 #ifndef __APPLE__
 static _Thread_local uintptr_t observedNewUnitCaller;
 #endif
@@ -2279,16 +2311,20 @@ static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u6
 #include "monster_growth.h"
 #include "monster_split.h"
 #include "monster_steps.h"
+#include "ritual_terrains.h"
 #include "custom_afflictions.h"
 #include "affliction_words.h"
 #include "item_indestructible.h"
+#include "resurrect.h"
 #include "item_spell_paths.h"
 #include "taught_path_saves.h"
 #include "taught_path_words.h"
 #include "enchant_words.h"
+#include "disenchant_order.h"
 #include "item_scry.h"
 #include "affliction_effects.h"
 #include "affliction_outcomes.h"
+#include "affliction_sources.h"
 #include "bless_effects.h"
 #include "bless_pools.h"
 #include "bless_draws.h"
@@ -2434,15 +2470,18 @@ static void startCoe5se(const char *via) {
     if (featureOn(FEATURE_RITUAL_WORDS)) itemScryInit();
     if (featureOn(FEATURE_RITUAL_WORDS)) unificationInit();
     if (featureOn(FEATURE_ENCHANT_WORDS)) enchantWordsInit();
+    if (featureOn(FEATURE_DISENCHANT_ORDER)) disenchantOrderInit();
     if (featureOn(FEATURE_CORPSE_KINDS)) corpseKindsInit();
     if (featureOn(FEATURE_CORPSE_KINDS)) killTransformsInit();
     if (featureOn(FEATURE_RITUAL_WORDS)) commanderCastsInit();
+    if (featureOn(FEATURE_RITUAL_WORDS)) resurrectInit();
     consoleFightsInit();
     if (featureOn(FEATURE_RITUAL_WORDS)) installRitualMenus();
     if (featureOn(FEATURE_ITEM_SLOTS)) itemSlotsInit();
     carrierWordsInit();
     transportWordsInit();
     if (featureOn(FEATURE_CUSTOM_AFFLICTIONS)) customAfflictionsInit();
+    if (featureOn(FEATURE_CUSTOM_AFFLICTIONS)) afflictionSourcesInit();
     if (featureOn(FEATURE_TAUGHT_PATHS)) taughtPathsInit();
     if (featureOn(FEATURE_BLESS_POOLS)) blessPoolsInit();
     if (featureOn(FEATURE_WEAPON_TRAITS)) weaponTraitsInit();
@@ -2450,6 +2489,7 @@ static void startCoe5se(const char *via) {
     if (featureOn(FEATURE_GROWTH)) growthInit();
     if (featureOn(FEATURE_SPLIT_NAMES)) splitNamesInit();
     if (featureOn(FEATURE_MONSTER_STEPS)) monsterStepsInit();
+    if (featureOn(FEATURE_RITUAL_TERRAINS)) ritualTerrainsInit();
     if (featureOn(FEATURE_MOD_PICTURES)) modPicturesInit();
     if (featureOn(FEATURE_BATTLE_TOKENS)) battleTokenWordsInit();
     if (featureOn(FEATURE_WEAPON_TRAITS)) beamWidthInit();

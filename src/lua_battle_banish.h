@@ -48,6 +48,15 @@ static BanishRecord *banishRecordOf(int unit) {
     return NULL;
 }
 
+static void moveBanishRecords(int from, int to) {
+    for (int i = 0; i < banishRecords.count; i++) {
+        BanishRecord *r = &banishRecords.list[i];
+        if (r->used) continue;
+        if (r->unit == from) r->unit = to;
+        if (r->attacker == from) r->attacker = to;
+    }
+}
+
 static void battleBanishFightsBegin(const CallInfo *call) { (void)call, banishFightsDepth++; }
 
 static void battleBanishFightsEnd(const CallInfo *call) {

@@ -3117,12 +3117,12 @@ function coe5.aiRandomEnemy(player) end
 
 ---Whether square (x, y) counts for a terrain code, as the game checks a ritual's terrain
 ---(ritualTerrainAt): -1 any terrain, 0 to 1999 a terrain type by name, or -2 to -1500 a terrain group
----(see Terrain codes in coe5.lua). Takes no negated codes (8500 to 11999; write `not coe5.terrainMatch(-2, x, y)`
+---(see Terrain codes in coe5.lua), or the number ritualTerrain gives for a ritual with orterr or andterr lines. Takes no negated codes (8500 to 11999; write `not coe5.terrainMatch(-2, x, y)`
 ---for "not temples") and refuses nothing: an unsupported code returns nil with no log line.
 ---@param code integer
 ---@param x integer
 ---@param y integer
----@return boolean|nil counts false for a square off the world; nil for an unsupported code (below -1500, or 2000 and up) with no log line
+---@return boolean|nil counts false for a square off the world; nil for an unsupported code (any other below -1500, or 2000 and up) with no log line
 function coe5.terrainMatch(code, x, y) end
 
 ---Keeps only some of the game's debug trace lines (log.txt in the game folder on Windows, standard

@@ -17,7 +17,7 @@
     X(ITEM_SLOT_STATS, "item_slot_stats") X(MAP_RENDERING, "map_rendering") X(FONT_FALLBACK, "font_fallback") \
     X(STEAM_RELAY, "steam_relay") X(TEXT_WRAP, "text_wrap") X(DRAWN_TEXT, "drawn_text") X(GROWTH, "growth") X(BATTLE_TOKENS, "battle_tokens") \
     X(FOREST_WORDS, "forest_words") X(ABILITY_WORDS, "ability_words") X(BLESS_POOLS, "bless_pools") X(FORCED_SOCIETY, "forced_society") X(SPLIT_NAMES, "split_names") \
-    X(ENCHANT_WORDS, "enchant_words") X(TAUGHT_PATHS, "taught_paths") X(MONSTER_STEPS, "monster_steps") X(KNOWN_RITUALS, "known_rituals") X(MOD_PICTURES, "mod_pictures")
+    X(ENCHANT_WORDS, "enchant_words") X(DISENCHANT_ORDER, "disenchant_order") X(TAUGHT_PATHS, "taught_paths") X(MONSTER_STEPS, "monster_steps") X(RITUAL_TERRAINS, "ritual_terrains") X(KNOWN_RITUALS, "known_rituals") X(MOD_PICTURES, "mod_pictures")
 
 typedef enum {
 #define FEATURE_ENUM(id, name) FEATURE_##id,

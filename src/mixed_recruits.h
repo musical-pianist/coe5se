@@ -1,9 +1,9 @@
-// ---- Mixed recruits: recxunits, recxcom, recname and recvariant ------------------------------------
+// ---- Mixed recruits: recxunits, recxcom, recname, recvariant and recnobase -------------------------
 #pragma once
 
-enum { MX_UNITS, MX_COM, MX_NAME, MX_VARIANT, MX_WORDS };
+enum { MX_UNITS, MX_COM, MX_NAME, MX_VARIANT, MX_NO_BASE, MX_WORDS };
 
-static const char *const mixedRecruitWords[MX_WORDS] = {"recxunits", "recxcom", "recname", "recvariant"};
+static const char *const mixedRecruitWords[MX_WORDS] = {"recxunits", "recxcom", "recname", "recvariant", "recnobase"};
 
 #define MIXED_FLAG_TERRAIN_LIST  0x200000u
 #define MIXED_FLAG_MARK_SHIFT    22
@@ -41,9 +41,14 @@ typedef struct {
     int count, capacity;
     char (*variants)[MONSTER_NAME_SIZE];
     int variantCount, variantCapacity;
+    signed char *variantNoBase;
+    int variantNoBaseCapacity;
+    int noBase;
+    int noBaseMod, noBaseLine;
     int open;
     int mod, line;
     int nameless;
+    int emptyTold;
 } MixedOffer;
 
 static struct {
@@ -77,6 +82,7 @@ static const char *mixedPlainName(const char *name) {
 static void dropMixedOffer(MixedOffer *o) {
     free(o->units);
     free(o->variants);
+    free(o->variantNoBase);
     *o = mixedRecruits.list[--mixedRecruits.count];
 }
 
@@ -117,6 +123,14 @@ static int countMixedGroup(const MixedOffer *o, int group) {
     return lines;
 }
 
+static int mixedNoBaseWord(const MixedOffer *o, int variant) {
+    return variant < 0 || o->variantNoBase[variant] < 0 ? o->noBase : o->variantNoBase[variant];
+}
+
+static int mixedLeavesBaseOut(const MixedOffer *o, int variant) {
+    return mixedNoBaseWord(o, variant) && (nextMixedUnits(o, -1, 0) >= 0 || (variant >= 0 && nextMixedUnits(o, -1, variant + 1) >= 0));
+}
+
 static int compareMixedGroup(const MixedOffer *a, const MixedOffer *b, int group) {
     for (int i = -1, k = -1;;) {
         i = nextMixedUnits(a, i, group), k = nextMixedUnits(b, k, group);
@@ -133,11 +147,13 @@ static int compareMixedGifts(const MixedOffer *a, const MixedOffer *b) {
     int d = _stricmp(mixedLeadName(a), mixedLeadName(b));
     if (!d) d = (mixedLeadCount(a) > mixedLeadCount(b)) - (mixedLeadCount(a) < mixedLeadCount(b));
     if (!d) d = strcmp(a->name, b->name);
+    if (!d) d = a->noBase - b->noBase;
     if (!d) d = countMixedGroup(a, 0) - countMixedGroup(b, 0);
     if (!d) d = compareMixedGroup(a, b, 0);
     if (!d) d = a->variantCount - b->variantCount;
     for (int i = 0; !d && i < a->variantCount; i++) d = strcmp(a->variants[i], b->variants[i]);
     for (int i = 0; !d && i < a->variantCount; i++) d = compareMixedGroup(a, b, i + 1);
+    for (int i = 0; !d && i < a->variantCount; i++) d = mixedNoBaseWord(a, i) - mixedNoBaseWord(b, i);
     return d;
 }
 static int compareMixedMarking(const void *a, const void *b) {
@@ -154,12 +170,17 @@ static unsigned addMixedGroupHash(unsigned hash, const MixedOffer *o, int group)
     for (int i = -1; (i = nextMixedUnits(o, i, group)) >= 0;) hash = addMixedHash(hash, o->units[i].monster, o->units[i].count * 2 + o->units[i].commander);
     return hash;
 }
+static unsigned addMixedVariantHash(unsigned hash, const MixedOffer *o, int variant) {
+    hash = addMixedGroupHash(hash, o, variant + 1);
+    return mixedNoBaseWord(o, variant) == o->noBase ? hash : addMixedHash(hash, mixedRecruitWords[MX_NO_BASE], mixedNoBaseWord(o, variant));
+}
 static unsigned hashMixedMark(const MixedOffer *o) {
-    return addMixedGroupHash(addMixedHash(addMixedHash(2166136261u, mixedLeadName(o), mixedLeadCount(o)), o->name, countMixedGroup(o, 0)), o, 0);
+    unsigned hash = addMixedGroupHash(addMixedHash(addMixedHash(2166136261u, mixedLeadName(o), mixedLeadCount(o)), o->name, countMixedGroup(o, 0)), o, 0);
+    return o->noBase ? addMixedHash(hash, mixedRecruitWords[MX_NO_BASE], 1) : hash;
 }
 static unsigned hashMixedGifts(const MixedOffer *o, int whole) {
     unsigned hash = addMixedHash(hashMixedMark(o), "", o->cls == REC_BONUS_TERRAIN_LIST);
-    for (int i = 0; whole && i < o->variantCount; i++) hash = addMixedGroupHash(addMixedHash(hash, o->variants[i], countMixedGroup(o, i + 1)), o, i + 1);
+    for (int i = 0; whole && i < o->variantCount; i++) hash = addMixedVariantHash(addMixedHash(hash, o->variants[i], countMixedGroup(o, i + 1)), o, i);
     return hash;
 }
 static int mixedMarkOfHash(unsigned hash) { return (int)((hash ^ hash >> 16) % MIXED_MARKS) + 1; }
@@ -174,6 +195,7 @@ static int mixedOfferIsNameless(const MixedOffer *o) { return o->count && !o->na
 
 static int isConsolePasteOpen(void);
 static int sayConsoleMixedNameless(const char *word, const char *monster);
+static int sayConsoleMixedEmpty(const char *word, const char *monster);
 static void refuseNamelessMixedOffers(void) {
     if (isConsolePasteOpen()) return;
     for (int i = 0; i < mixedRecruits.count; i++) {
@@ -185,9 +207,28 @@ static void refuseNamelessMixedOffers(void) {
     }
 }
 
+static int emptyMixedVariant(const MixedOffer *o) {
+    for (int v = o->variantCount ? 0 : -1; v < o->variantCount; v++)
+        if (mixedNoBaseWord(o, v) && !mixedLeavesBaseOut(o, v)) return v;
+    return -2;
+}
+
+static void refuseEmptyMixedOffers(void) {
+    if (isConsolePasteOpen()) return;
+    for (int i = 0; i < mixedRecruits.count; i++) {
+        MixedOffer *o = &mixedRecruits.list[i];
+        int variant = emptyMixedVariant(o), told = o->emptyTold;
+        o->emptyTold = variant >= -1;
+        if (!o->emptyTold || told || o->nameless || sayConsoleMixedEmpty(mixedRecruitWords[MX_NO_BASE], mixedLeadName(o))) continue;
+        refuseC5mLine(mixedRecruitWords[MX_NO_BASE], spellModName(o->noBaseMod), "no_units", "line=%d monster=%.48s variant=%.47s", o->noBaseLine, mixedLeadName(o),
+                      variant >= 0 ? o->variants[variant] : "");
+    }
+}
+
 static void mixedRecruitsAfterPass(int level) {
     if (level != 2 || !mixedRecruits.count) return;
     refuseNamelessMixedOffers();
+    refuseEmptyMixedOffers();
     static MixedOffer **sorted;
     static int capacity;
     if (!growList((void **)&sorted, &capacity, mixedRecruits.count, sizeof *sorted)) {
@@ -242,7 +283,32 @@ static MixedOffer *mixedOfferFor(int cls, int offer) {
     return o;
 }
 
+static void readMixedNoBaseWord(const char *args, int cls, int offer, int mod) {
+    const char *call = mixedRecruitWords[MX_NO_BASE];
+    int on = readOnOff(args);
+    if (on < 0) {
+        refuseC5mLine(call, spellModName(mod), "bad_value", "line=%d text=%.60s", G32(RVA_MOD_LINE), args);
+        return;
+    }
+    if (!installMixedRecruitHooks()) {
+        refuseC5mLine(call, spellModName(mod), "site_unavailable", "line=%d", G32(RVA_MOD_LINE));
+        return;
+    }
+    MixedOffer *o = mixedOfferFor(cls, offer);
+    if (!o) {
+        refuseC5mLine(call, spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
+        return;
+    }
+    if (o->open) o->variantNoBase[o->open - 1] = (signed char)on;
+    else o->noBase = on;
+    if (on) o->noBaseMod = mod, o->noBaseLine = G32(RVA_MOD_LINE);
+}
+
 static void readMixedRecruitWord(int word, const char *args, int cls, int offer, int mod) {
+    if (word == MX_NO_BASE) {
+        readMixedNoBaseWord(args, cls, offer, mod);
+        return;
+    }
     const char *call = mixedRecruitWords[word];
     char text[MONSTER_NAME_SIZE + 1] = "";
     const char *p = readMixedText(args, text, sizeof text);
@@ -265,14 +331,19 @@ static void readMixedRecruitWord(int word, const char *args, int cls, int offer,
     MixedOffer *o = mixedOfferFor(cls, offer);
     int variant = word == MX_VARIANT ? recruitVariantNamed(o, text) : 0;
     if (!o || (!named && !growList((void **)&o->units, &o->capacity, o->count + 1, sizeof *o->units)) ||
-        (variant < 0 && !growList((void **)&o->variants, &o->variantCapacity, o->variantCount + 1, sizeof *o->variants))) {
+        (variant < 0 && !growList((void **)&o->variants, &o->variantCapacity, o->variantCount + 1, sizeof *o->variants)) ||
+        (variant < 0 && !growList((void **)&o->variantNoBase, &o->variantNoBaseCapacity, o->variantCount + 1, sizeof *o->variantNoBase))) {
         refuseC5mLine(call, spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
         return;
     }
     if (word == MX_NAME) {
         snprintf(o->name, sizeof o->name, "%s", text);
     } else if (word == MX_VARIANT) {
-        if (variant < 0) snprintf(o->variants[variant = o->variantCount++], sizeof *o->variants, "%s", text);
+        if (variant < 0) {
+            variant = o->variantCount++;
+            snprintf(o->variants[variant], sizeof *o->variants, "%s", text);
+            o->variantNoBase[variant] = -1;
+        }
         o->open = variant + 1;
     } else {
         if (!o->count) o->mod = mod, o->line = G32(RVA_MOD_LINE);
@@ -404,6 +475,21 @@ static void gameMixedRemove(int unit) { ((u64 (*)(u64))siteEntry(SITE_REMOVE_UNI
 static void gameMixedSend(int player, int count, const int *units) {
     if (isNetworkClient()) GAME_FN(void (*)(int, int, const int *), RVA_NET_SEND_UNITS)(player, count, units);
 }
+static int gameMixedUpgrade(int player, int x, int y, const char *limiter, int monster, int commander, int lead, int ai) {
+    int unit = GAME_FN(int (*)(int, int, int, const char *), RVA_FIND_UPGRADE_UNIT)(player, x, y, limiter);
+    if (unit < 0 || unit >= UNIT_TABLE_MAX) return -1;
+    int is = commanderOfUnit(unit);
+    if (!lead || is >= 0) {
+        upgradeUnitInPlace(unit, monster, ai && !lead);
+        if (!lead && is < 0 && commander >= 0) G32(RVA_UNIT_LEADER + (size_t)unit * UNIT_SIZE) = commander;
+        return lead ? is : unit;
+    }
+    int made = GAME_FN(int (*)(int, int, int, int), RVA_NEW_COMMANDER)(x, y, player, monster);
+    if (made < 0 || made >= COMMANDER_TABLE_MAX) return -1;
+    upgradeUnitInPlace(unit, monster, 1);
+    giveCommanderUnit(made, unit);
+    return made;
+}
 static struct {
     int (*monster)(const char *name);
     int (*unit)(int x, int y, int player, int commander, int monster);
@@ -411,27 +497,83 @@ static struct {
     void (*done)(int player, int x, int y);
     void (*send)(int player, int count, const int *units);
     void (*remove)(int unit);
-} mixedCalls = {gameMixedMonster, gameMixedUnit, gameMixedCommander, gameMixedDone, gameMixedSend, gameMixedRemove};
+    int (*upgrade)(int player, int x, int y, const char *limiter, int monster, int commander, int lead, int ai);
+} mixedCalls = {gameMixedMonster, gameMixedUnit, gameMixedCommander, gameMixedDone, gameMixedSend, gameMixedRemove, gameMixedUpgrade};
 
-static void addMixedUnits(const MixedOffer *o, int variant, int player, int entry, int x, int y, int commander) {
-    int send[MIXED_SEND_UNITS_MAX], sending = 0, made = 0, commanders = 0, full = 0, first = commander;
+typedef struct {
+    const MixedOffer *offer;
+    int player, entry, variant, ai;
+    int noBase;
+    int gameLine;
+    int upgrades;
+    int monster, count;
+    char name[SHOP_OFFER_TEXT_SIZE], limiter[SHOP_OFFER_TEXT_SIZE + 1];
+} MixedBuy;
+
+static char *mixedEntryName(int player, int entry) { return (char *)playerSlotAddress(RVA_SHOP_OFFER_NAMES + (size_t)entry * SHOP_OFFER_TEXT_SIZE, player, PLAYER_BLOCK_SIZE); }
+
+static int firstMixedLine(const MixedOffer *o, int variant) {
+    for (int i = 0; i < o->count; i++)
+        if (mixedUnitsIn(&o->units[i], variant)) return i;
+    return -1;
+}
+
+static MixedBuy startMixedBuy(const MixedOffer *o, int player, int entry, int variant, int ai) {
+    MixedBuy b = {.offer = o, .player = player, .entry = entry, .variant = variant, .ai = ai, .gameLine = -1};
+    if (!o || !mixedLeavesBaseOut(o, variant)) return b;
+    int *monster = &PSLOT32(RVA_SHOP_OFFERS + (size_t)entry * 4, player, PLAYER_BLOCK_SIZE), *count = &PSLOT32(RVA_SHOP_OFFER_COUNTS + (size_t)entry * 4, player, PLAYER_BLOCK_SIZE);
+    b.noBase = 1, b.monster = *monster, b.count = *count;
+    memcpy(b.name, mixedEntryName(player, entry), sizeof b.name);
+    memcpy(b.limiter, playerSlotAddress(RVA_SHOP_OFFER_LIMITS + (size_t)entry * SHOP_OFFER_TEXT_SIZE, player, PLAYER_BLOCK_SIZE), SHOP_OFFER_TEXT_SIZE);
+    b.upgrades = b.limiter[0] ? b.count : 0;
+    int first = firstMixedLine(o, variant);
+    const MixedUnits *u = &o->units[first];
+    *mixedEntryName(player, entry) = 0, *count = 0;
+    if (!ai || u->commander || u->number < 0 || (b.limiter[0] && u->count > b.count)) return b;
+    *monster = u->number, *count = u->count;
+    b.gameLine = first;
+    if (b.limiter[0]) b.upgrades -= u->count;
+    return b;
+}
+
+static void endMixedBuy(const MixedBuy *b) {
+    if (!b->noBase) return;
+    PSLOT32(RVA_SHOP_OFFERS + (size_t)b->entry * 4, b->player, PLAYER_BLOCK_SIZE) = b->monster;
+    if (b->ai || !(PSLOT32(RVA_SHOP_OFFER_FLAGS + (size_t)b->entry * 4, b->player, PLAYER_BLOCK_SIZE) & SHOP_FLAG_ONCE)) PSLOT32(RVA_SHOP_OFFER_COUNTS + (size_t)b->entry * 4, b->player, PLAYER_BLOCK_SIZE) = b->count;
+    memcpy(mixedEntryName(b->player, b->entry), b->name, sizeof b->name);
+}
+
+static int makeMixedUnit(MixedBuy *b, const MixedUnits *u, int monster, int x, int y, int commander, int *full) {
+    int made = -1;
+    if (b->upgrades > 0) {
+        b->upgrades--;
+        made = mixedCalls.upgrade(b->player, x, y, b->limiter, monster, commander, u->commander, b->ai);
+        if (made >= 0 || !b->ai) return made;
+    }
+    made = u->commander ? mixedCalls.commander(x, y, b->player, monster) : mixedCalls.unit(x, y, b->player, commander, monster);
+    *full = made < 0 || (u->commander && made >= COMMANDER_TABLE_MAX);
+    return *full ? -1 : made;
+}
+
+static int addMixedUnits(MixedBuy *b, int x, int y, int commander) {
+    const MixedOffer *o = b->offer;
+    int player = b->player, send[MIXED_SEND_UNITS_MAX], sending = 0, made = 0, commanders = 0, full = 0, leader = commander, first = -1;
+    int gave = b->gameLine >= 0 ? o->units[b->gameLine].count : 0;
     for (int i = 0; i < o->count && !full; i++) {
         const MixedUnits *u = &o->units[i];
-        if (!mixedUnitsIn(u, variant)) continue;
+        if (!mixedUnitsIn(u, b->variant) || i == b->gameLine) continue;
         for (int n = 0; n < u->count && !full; n++) {
-            int monster = mixedCalls.monster(u->monster), unit = -1;
+            int monster = mixedCalls.monster(u->monster);
             if (monster < 0) {
                 writeLogWarning("mixed_recruit_no_monster", "reason=unknown_monster player=%d monster=%s", player, u->monster);
                 break;
             }
+            int unit = makeMixedUnit(b, u, monster, x, y, commander, &full);
+            if (unit < 0) continue;
             if (u->commander) {
-                int c = mixedCalls.commander(x, y, player, monster);
-                if (c >= 0 && c < COMMANDER_TABLE_MAX) commander = c, commanders++, unit = G32(RVA_COMMANDERS + (size_t)c * COMMANDER_SIZE);
-            } else {
-                unit = mixedCalls.unit(x, y, player, commander, monster);
+                commander = unit, unit = G32(RVA_COMMANDERS + (size_t)unit * COMMANDER_SIZE);
+                if (!commanders++) first = commander;
             }
-            full = unit < 0;
-            if (full) continue;
             made++;
             send[sending++] = unit;
             if (sending < MIXED_SEND_UNITS_MAX) continue;
@@ -441,18 +583,31 @@ static void addMixedUnits(const MixedOffer *o, int variant, int player, int entr
     }
     if (sending) mixedCalls.send(player, sending, send);
     if (made) mixedCalls.done(player, x, y);
-    if (full) writeLogWarning("mixed_recruit_cut", "reason=no_free_slot player=%d entry=%d", player, entry);
-    writeLog("mixed_recruit_bought", "player=%d entry=%d x=%d y=%d leader=%d added=%d commanders=%d name=%s variant=%s", player, entry, x, y, first, made, commanders, o->name,
-             variant >= 0 ? o->variants[variant] : "");
+    if (full) writeLogWarning("mixed_recruit_cut", "reason=no_free_slot player=%d entry=%d", player, b->entry);
+    writeLog("mixed_recruit_bought", "player=%d entry=%d x=%d y=%d leader=%d added=%d commanders=%d recnobase=%d name=%s variant=%s", player, b->entry, x, y, leader, made + gave,
+             commanders, b->noBase, o->name, b->variant >= 0 ? o->variants[b->variant] : "");
+    return first;
 }
 
 static int recruitVariantOfAi(const MixedOffer *o);
 static int pickedRecruitVariant(int player, int entry, const MixedOffer *o);
 static int recruitVariantOfBuy(int player, int entry, int x, int y, const MixedOffer *o);
 
-static void addMixedRecruits(int player, int entry, int x, int y, int commander, int shown) {
+static MixedBuy mixedAiBuy;
+
+static int startMixedRecruits(int player, int entry, int shown) {
     const MixedOffer *o = mixedOfferOfEntry(player, entry, 1);
-    if (o && o->count) addMixedUnits(o, shown ? pickedRecruitVariant(player, entry, o) : recruitVariantOfAi(o), player, entry, x, y, commander);
+    if (o && !o->count) o = NULL;
+    mixedAiBuy = startMixedBuy(o, player, entry, !o ? -1 : shown ? pickedRecruitVariant(player, entry, o) : recruitVariantOfAi(o), 1);
+    return mixedAiBuy.noBase;
+}
+
+static int endMixedRecruits(int x, int y, int commander, int sold) {
+    MixedBuy b = mixedAiBuy;
+    mixedAiBuy.offer = NULL;
+    endMixedBuy(&b);
+    int first = b.offer && sold ? addMixedUnits(&b, x, y, commander) : -1;
+    return b.noBase ? first : commander;
 }
 
 static struct {
@@ -497,23 +652,46 @@ static int (*nextMixedRecruitBuy)(int player, int offer, int x, int y);
 static int mixedRecruitBuyHook(int player, int offer, int x, int y) {
     const MixedOffer *o = mixedOfferOfEntry(player, offer, 1);
     if (!o || !o->count) return nextMixedRecruitBuy(player, offer, x, y);
-    int commander = entrySellsCommander(player, offer), variant = recruitVariantOfBuy(player, offer, x, y, o);
+    MixedBuy b = startMixedBuy(o, player, offer, recruitVariantOfBuy(player, offer, x, y, o), 0);
+    int commander = entrySellsCommander(player, offer);
     if (commander) noteCommandersBeforeBuy();
     int r = nextMixedRecruitBuy(player, offer, x, y);
-    addMixedUnits(o, variant, player, offer, x, y, commander ? commanderOfBuy(player, x, y) : -1);
+    endMixedBuy(&b);
+    addMixedUnits(&b, x, y, commander ? commanderOfBuy(player, x, y) : -1);
     return r;
+}
+
+static int buyMixedForScript(const AiRecruitCalls *g, int player, int entry, int x, int y, int shown, int *commander) {
+    MixedBuy outer = mixedAiBuy;
+    int sells = entrySellsCommander(player, entry), noBase = startMixedRecruits(player, entry, shown), made = -1;
+    if (sells && !noBase) {
+        made = g->buyCommander(player, entry, x, y);
+        g->makeSpawnbooster(made);
+    } else {
+        g->buyTroops(player, entry, x, y);
+    }
+    int brought = !sells || noBase || made >= 0;
+    made = endMixedRecruits(x, y, made, brought);
+    mixedAiBuy = outer;
+    if (sells && noBase) g->makeSpawnbooster(made);
+    *commander = sells ? made : -1;
+    return brought;
 }
 
 // @platform-split mixed_recruit_ai_buy: Windows points the two buy calls at hooks; Mac copied the buys into ai_move, so a step hook notes the commanders at their start and another adds the units where both copies end
 #ifndef __APPLE__
 static void mixedAiBuyTroops(int player, int offer, int x, int y) {
+    startMixedRecruits(player, offer, 0);
     GAME_FN(void (*)(int, int, int, int), RVA_AI_BUY_TROOPS)(player, offer, x, y);
-    addMixedRecruits(player, offer, x, y, -1, 0);
+    endMixedRecruits(x, y, -1, 1);
 }
 static int mixedAiBuyCommander(int player, int offer, int x, int y) {
+    if (startMixedRecruits(player, offer, 0)) {
+        GAME_FN(void (*)(int, int, int, int), RVA_AI_BUY_TROOPS)(player, offer, x, y);
+        return endMixedRecruits(x, y, -1, 1);
+    }
     int commander = GAME_FN(int (*)(int, int, int, int), RVA_AI_BUY_COMMANDER)(player, offer, x, y);
-    if (commander >= 0) addMixedRecruits(player, offer, x, y, commander, 0);
-    return commander;
+    return endMixedRecruits(x, y, commander, commander >= 0);
 }
 static int installMixedAiBuys(void) {
     return pointCustomPlaneCall(RVA_AI_RECRUIT_TROOPS_CALL, RVA_AI_BUY_TROOPS, (void *)mixedAiBuyTroops, "mixed_ai_buy_troops") &&
@@ -529,15 +707,17 @@ static int mixedEntryOfFlags(int player, const unsigned char *flags) {
 static void mixedAiBuyStart(StepContext *ctx, const StepHook *hook) {
     (void)hook;
     int player = (int)ctx->x[19], entry = mixedEntryOfFlags(player, *(unsigned char *const *)(uintptr_t)(ctx->sp + FRAME_AI_RECRUIT_FLAGS_AT));
-    if (mixedOfferOfEntry(player, entry, 0)) noteCommandersBeforeBuy();
+    startMixedRecruits(player, entry, 0);
+    if (mixedAiBuy.offer && entrySellsCommander(player, entry)) noteCommandersBeforeBuy();
 }
 static void mixedAiBuyEnd(StepContext *ctx, const StepHook *hook) {
     (void)hook;
     int player = (int)ctx->x[19], entry = mixedEntryOfFlags(player, *(unsigned char *const *)(uintptr_t)(ctx->sp + FRAME_AI_RECRUIT_FLAGS_AT));
-    if (!mixedOfferOfEntry(player, entry, 1)) return;
+    if (!mixedAiBuy.offer) return;
     int x = *(const int *)(uintptr_t)(ctx->sp + FRAME_AI_RECRUIT_X), y = *(const int *)(uintptr_t)(ctx->sp + FRAME_AI_RECRUIT_Y);
-    int sells = entrySellsCommander(player, entry), commander = sells ? commanderOfBuy(player, x, y) : -1;
-    if (!sells || commander >= 0) addMixedRecruits(player, entry, x, y, commander, 0);
+    int sells = entrySellsCommander(player, entry), commander = sells ? commanderOfBuy(player, x, y) : -1, leftOut = mixedAiBuy.noBase;
+    commander = endMixedRecruits(x, y, commander, !sells || commander >= 0);
+    if (leftOut && entrySellsCommander(player, entry)) makeAiSpawnbooster(commander);
 }
 static int installMixedAiBuys(void) {
     static StepHook start = {.handler = mixedAiBuyStart}, end = {.handler = mixedAiBuyEnd};
@@ -563,6 +743,7 @@ static int installRecruitNewWorld(void);
 static const MixedOffer *mixedOfferOfRow(int entry) { return mixedOfferOfEntry(G32(RVA_ACTIVE_PLAYER), entry, 0); }
 
 static int countMixedOfferUnits(const MixedOffer *o, int variant, int count) {
+    if (mixedLeavesBaseOut(o, variant)) count = 0;
     for (int i = 0; i < o->count; i++)
         if (mixedUnitsIn(&o->units[i], variant)) count += o->units[i].count;
     return count;
@@ -603,10 +784,14 @@ static void writeMixedRowTexts(const MixedOffer *o, int variant, int count, int 
     if (variant >= 0) at = (size_t)snprintf(mixedRowHover, sizeof mixedRowHover, "%s (%s)\n", full, translateText(o->variants[variant], part, sizeof part));
     else if (strcmp(mixedRowName, full)) at = (size_t)snprintf(mixedRowHover, sizeof mixedRowHover, "%s\n", full);
     if (at < sizeof mixedRowHover) at += (size_t)snprintf(mixedRowHover + at, sizeof mixedRowHover - at, "%s%s", hover, hover[0] ? "\n" : "");
-    if (at < sizeof mixedRowHover) at += (size_t)snprintf(mixedRowHover + at, sizeof mixedRowHover - at, commander ? "%.0d%s" : "%d %s", commander ? 0 : count, own);
-    for (int i = 0; i < o->count && at < sizeof mixedRowHover; i++)
-        if (mixedUnitsIn(&o->units[i], variant)) at += (size_t)snprintf(mixedRowHover + at, sizeof mixedRowHover - at, "\n%d %s", o->units[i].count,
+    int first = mixedLeavesBaseOut(o, variant);
+    if (at < sizeof mixedRowHover && !first) at += (size_t)snprintf(mixedRowHover + at, sizeof mixedRowHover - at, commander ? "%.0d%s" : "%d %s", commander ? 0 : count, own);
+    for (int i = 0; i < o->count && at < sizeof mixedRowHover; i++) {
+        if (!mixedUnitsIn(&o->units[i], variant)) continue;
+        at += (size_t)snprintf(mixedRowHover + at, sizeof mixedRowHover - at, "%s%d %s", first ? "" : "\n", o->units[i].count,
                                mixedCountNameOf(o->units[i].count, o->units[i].monster, 1, part));
+        first = 0;
+    }
     endAtWholeLetter(mixedRowHover, sizeof mixedRowHover);
 }
 
@@ -631,6 +816,13 @@ static int isNewMixedKind(const MixedUnits *u, const int *kinds, int count) {
 static int listMixedRowKinds(const MixedOffer *o, int variant, int lead, int kinds[MIXED_PICTURES_MAX]) {
     int count = 0, last = variant < 0 ? -1 : nextMixedUnits(o, -1, variant + 1);
     if (last >= 0 && mixedPictureOf(o->units[last].number) < 0) last = -1;
+    if (mixedLeavesBaseOut(o, variant)) {
+        for (int i = -1; count < MIXED_PICTURES_MAX - (last >= 0) && (i = nextMixedUnits(o, i, 0)) >= 0;)
+            if (isNewMixedKind(&o->units[i], kinds, count)) kinds[count++] = o->units[i].number;
+        for (int i = -1; variant >= 0 && count < MIXED_PICTURES_MAX && (i = nextMixedUnits(o, i, variant + 1)) >= 0;)
+            if (isNewMixedKind(&o->units[i], kinds, count)) kinds[count++] = o->units[i].number;
+        return count;
+    }
     kinds[count++] = lead;
     if (last >= 0) kinds[count++] = o->units[last].number;
     for (int i = -1; count < MIXED_PICTURES_MAX && (i = nextMixedUnits(o, i, 0)) >= 0;)
@@ -701,7 +893,12 @@ static void drawMixedPicture(int sprite, int size) {
 static void drawMixedRowPictures(int sprite) {
     int kinds[MIXED_PICTURES_MAX], count = 0, player = G32(RVA_ACTIVE_PLAYER);
     const MixedOffer *o = mixedRowNow.offer;
-    if (o) count = listMixedRowKinds(o, pickedRecruitVariant(player, mixedRowNow.entry, o), PSLOT32(RVA_SHOP_OFFERS + (size_t)mixedRowNow.entry * 4, player, PLAYER_BLOCK_SIZE), kinds);
+    if (o) {
+        int variant = pickedRecruitVariant(player, mixedRowNow.entry, o);
+        count = listMixedRowKinds(o, variant, PSLOT32(RVA_SHOP_OFFERS + (size_t)mixedRowNow.entry * 4, player, PLAYER_BLOCK_SIZE), kinds);
+        if (!count) return;
+        if (mixedLeavesBaseOut(o, variant)) sprite = mixedPictureOf(kinds[0]);
+    }
     if (count < 2) {
         drawMixedPicture(sprite, RECRUIT_ROW_PICTURE_SIZE);
         return;
@@ -817,10 +1014,12 @@ static void showMixedCard(int monster) {
 static u64 mixedStatsScreenHook(u64 a1, u64 a2, u64 a3, u64 a4, u64 a5, u64 a6, u64 a7, u64 a8) {
     int entry = mixedCardEntry, monster = mixedUnitMonster((int)a1);
     mixedCardEntry = -1;
-    u64 r = nextMixedStatsScreen(a1, a2, a3, a4, a5, a6, a7, a8);
     const MixedOffer *o = entry >= 0 ? mixedOfferOfRow(entry) : NULL;
+    if (o && monster != PSLOT32(RVA_SHOP_OFFERS + (size_t)entry * 4, G32(RVA_ACTIVE_PLAYER), PLAYER_BLOCK_SIZE)) o = NULL;
     int variant = o ? pickedRecruitVariant(G32(RVA_ACTIVE_PLAYER), entry, o) : -1;
-    if (!o || monster != PSLOT32(RVA_SHOP_OFFERS + (size_t)entry * 4, G32(RVA_ACTIVE_PLAYER), PLAYER_BLOCK_SIZE)) return r;
+    if (o && mixedLeavesBaseOut(o, variant)) monster = -1;
+    u64 r = monster < 0 && o ? 0 : nextMixedStatsScreen(a1, a2, a3, a4, a5, a6, a7, a8);
+    if (!o) return r;
     for (int i = 0; i < o->count; i++) {
         if (!mixedUnitsIn(&o->units[i], variant)) continue;
         int shown = monsterByName(o->units[i].monster), again = shown < 0 || shown == monster || monsterAbility(shown, MONSTER_ABILITY_UNIQUE) > 0;

@@ -128,7 +128,7 @@ static const ConsoleWords CONSOLE_WORDS[] = {
     {CONSOLE_WORD_NEXT_TURN, "CT", "m####!", "addcomrec"},
     {CONSOLE_WORD_NEXT_TURN, "CT", "", "clearrec"},
     {CONSOLE_WORD_NEXT_TURN, "CT", "^", "humanrec nogathererrec towerrec"},
-    {CONSOLE_WORD_NEXT_TURN, "CT", "^@", "templerec libraryrec atavirec terrainrec recname recvariant"},
+    {CONSOLE_WORD_NEXT_TURN, "CT", "^@", "templerec libraryrec atavirec terrainrec recname recvariant recnobase"},
     {CONSOLE_WORD_NEXT_TURN, "CT", "^#", "recterr priestrec"},
     {CONSOLE_WORD_NEXT_TURN, "CT", "^##", "recxcost"},
     {CONSOLE_WORD_NEXT_TURN, "CT", "^k@=", "reclimiter"},
@@ -158,10 +158,11 @@ static const ConsoleWords CONSOLE_WORDS[] = {
     {CONSOLE_WORD_FILE, "", "@", "fontlanguage"},
     {CONSOLE_WORD_INCLUDE, "", "f", "include"},
     {CONSOLE_WORD_EDIT, "M", "@",
-     "keepweapons keepspellpaths growkills growxp fixedname itemslots uniquegroup magictattoo transportland transportair"},
+     "keepweapons keepspellpaths startaff growkills growxp fixedname itemslots uniquegroup magictattoo transportland transportair"},
     {CONSOLE_WORD_EDIT, "MI", "@",
      "forest jungle small combatcaster hates hated tag killres polymorphres petrifyres feebleres rangebonus mirrorcloaking "
-     "bringerofplenty limitgem wallcover wallrangebonus healarmy bypassnoheal"},
+     "bringerofplenty limitgem wallcover wallrangebonus healarmy bypassnoheal disenchant"},
+    {CONSOLE_WORD_EDIT, "MIR", "@", "disenchantname"},
     {CONSOLE_WORD_EDIT, "I", "@",
      "consumableitem extralife eyeitem heartitem indestructible itemgroup useableitem usebeanstalk usebreakseal useonlyin usepit "
      "useplanetravel usereveal useteleport newspell1 newspell2 newspell3 spellweapon spellweaponitem"},
@@ -169,7 +170,7 @@ static const ConsoleWords CONSOLE_WORDS[] = {
      "beamwidth beamlines chain chainall chainchance chainfriend chainreq chainfrom chainrange doesntaffect onlyaffects doubledmgvs minrange vfxcolor "
      "flyvfxcolor vfxsmokecolor flyvfxsmokecolor lookcolor flylookcolor"},
     {CONSOLE_WORD_EDIT, "WR", "@", "noexplode"},
-    {CONSOLE_WORD_EDIT, "R", "@", "castermaxcast ritualmenu randartifact tripleentityrejoin spellweapon"},
+    {CONSOLE_WORD_EDIT, "R", "@", "andterr castermaxcast disenchantable ornearby orterr resurrect ritualmenu randartifact tripleentityrejoin spellweapon"},
     {CONSOLE_WORD_EDIT, "S", "@",
      "spellpath path weapon slowcast notsea notunderground prioritylearn heallivingarmy healhumanarmy healarmy bypassnoheal clearspell level burnforest name descr"},
     {CONSOLE_WORD_EDIT, "P", "@", "name"},
@@ -226,7 +227,7 @@ static const ConsoleWords CONSOLE_WORDS[] = {
     {CONSOLE_WORD_EDIT, "R", "@",
      "guildsquareench remsquareench incsquareench noenchherereq purgeguilds enchhide enchgold enchenemygold enchiron enchenemyiron "
      "enchtrade enchenemytrade enchlibrary enchsummon enchenemysummon enchitem enchgoldbonus enchironbonus enchtradebonus enchminebonus "
-     "enchseabonus enchpirate enchadventurer enchbrigand enchmerc enchfort"},
+     "enchseabonus enchpirate enchadventurer enchbrigand enchmerc enchfort enchaff enchenemyaff"},
     {CONSOLE_WORD_ANYWHERE, "", "s", "disableevent"},
     {CONSOLE_WORD_SELECT, "U", "@", "terrainart terrainlooks"},
     {CONSOLE_WORD_EDIT, "U", "@", "terrainground terraindecor terrainsprite"},

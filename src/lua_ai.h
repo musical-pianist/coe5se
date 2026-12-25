@@ -260,6 +260,7 @@ typedef struct AiRecruitCalls {
     void (*payCostAt)(int player, int type, int amount, int x, int y);
     int (*giveItem)(int unit, int item);
 } AiRecruitCalls;
+static int buyMixedForScript(const AiRecruitCalls *g, int player, int entry, int x, int y, int shown, int *commander);
 static AiRecruitCalls aiRecruitCalls;
 
 #if defined(__APPLE__) || defined(COE5SE_BUY_SELFCHECK) || defined(COE5SE_COPY_SELFCHECK)
@@ -275,6 +276,34 @@ static const char *commanderTheName(int commander) {
 }
 #endif
 
+// ---- An "=" offer's upgrade ----------------------------------------------------------------------
+static int commanderOfUnit(int unit) {
+    int last = G32(RVA_LAST_COMMANDER);
+    for (int c = 0; c <= last && c < COMMANDER_TABLE_MAX; c++)
+        if (G32(RVA_COMMANDERS + (size_t)c * COMMANDER_SIZE) == unit) return c;
+    return -1;
+}
+static void upgradeUnitInPlace(int u, int monster, int free) {
+    size_t rec = (size_t)u * UNIT_SIZE;
+    int (*maxHp)(int) = GAME_FN(int (*)(int), RVA_UNIT_MAX_HP);
+    int wounds = maxHp(u) - (short)G16(RVA_UNIT_HP + rec);
+    G16(RVA_UNIT_MONSTER + rec) = (short)monster;
+    if (free) G32(RVA_UNIT_LEADER + rec) = -1;
+    int hp = maxHp(u) - wounds;
+    G16(RVA_UNIT_HP + rec) = (short)(hp < 1 ? 1 : hp);
+}
+
+static void giveCommanderUnit(int commander, int unit) {
+    int made = G32(RVA_COMMANDERS + (size_t)commander * COMMANDER_SIZE);
+    if (unit < 0 || made < 0 || made >= UNIT_TABLE_MAX) return;
+    G32(RVA_COMMANDERS + (size_t)commander * COMMANDER_SIZE) = unit;
+    G32(RVA_UNIT_LEADER + (size_t)unit * UNIT_SIZE) = -1;
+    G16(RVA_UNIT_HP + (size_t)made * UNIT_SIZE) = -1;
+    G32(RVA_UNIT_X + (size_t)made * UNIT_SIZE) = -1;
+    G32(RVA_UNIT_X + (size_t)made * UNIT_SIZE + 4) = -1;
+    G32(RVA_UNIT_LEADER + (size_t)made * UNIT_SIZE) = -1;
+}
+
 // ---- The AI's buys, as CoE5SE's code ------------------------------------------------------------
 #if defined(__APPLE__) || defined(COE5SE_BUY_SELFCHECK)
 #define AI_SPAWN_ABILITY_MINO 403
@@ -286,12 +315,6 @@ static const char *commanderTheName(int commander) {
 
 static int unitAt(int unit, int x, int y) {
     return G32(RVA_UNIT_X + (size_t)unit * UNIT_SIZE) == x && G32(RVA_UNIT_X + (size_t)unit * UNIT_SIZE + 4) == y;
-}
-static int commanderOfUnit(int unit) {
-    int last = G32(RVA_LAST_COMMANDER);
-    for (int c = 0; c <= last && c < COMMANDER_TABLE_MAX; c++)
-        if (G32(RVA_COMMANDERS + (size_t)c * COMMANDER_SIZE) == unit) return c;
-    return -1;
 }
 static int buyTerrainAt(int x, int y) {
     if (x < 0 || y < 0 || x >= G32(RVA_MAP_W) || y >= G32(RVA_MAP_H) || x >= MAP_COLUMNS_MAX || y >= MAP_COLUMN_SQUARES) return -1;
@@ -342,16 +365,6 @@ static void aiOfferLimiter(int player, int offer, char out[SHOP_OFFER_TEXT_SIZE 
     memcpy(out, playerSlotAddress(RVA_SHOP_OFFER_LIMITS + (size_t)offer * SHOP_OFFER_TEXT_SIZE, player, PLAYER_BLOCK_SIZE), SHOP_OFFER_TEXT_SIZE);
     out[SHOP_OFFER_TEXT_SIZE] = 0;
 }
-static void upgradeAiUnit(int u, int monster, int free) {
-    size_t rec = (size_t)u * UNIT_SIZE;
-    int (*maxHp)(int) = GAME_FN(int (*)(int), RVA_UNIT_MAX_HP);
-    int wounds = maxHp(u) - (short)G16(RVA_UNIT_HP + rec);
-    G16(RVA_UNIT_MONSTER + rec) = (short)monster;
-    if (free) G32(RVA_UNIT_LEADER + rec) = -1;
-    int hp = maxHp(u) - wounds;
-    G16(RVA_UNIT_HP + rec) = (short)(hp < 1 ? 1 : hp);
-}
-
 static void buyAiTroops(int player, int offer, int x, int y) {
     if (x < 0 || y < 0 || player < 0) return;
     int monster = PSLOT32(RVA_SHOP_OFFERS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE), count = PSLOT32(RVA_SHOP_OFFER_COUNTS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE);
@@ -375,7 +388,7 @@ static void buyAiTroops(int player, int offer, int x, int y) {
         if (u < 0) {
             u = ((int (*)(int, int, int, int, int))siteEntry(SITE_NEW_UNIT, GAME_PTR(RVA_NEW_UNIT)))(x, y, player, -1, monster);
         } else {
-            upgradeAiUnit(u, monster, 1);
+            upgradeUnitInPlace(u, monster, 1);
         }
         if (u < 0 || u >= UNIT_TABLE_MAX) continue;
         unsigned long long *flags = (unsigned long long *)GAME_PTR(RVA_UNITS + (size_t)u * UNIT_SIZE);
@@ -410,7 +423,7 @@ static int buyAiCommander(int player, int offer, int x, int y) {
         GAME_FN(void (*)(const char *, ...), RVA_TRACE_C)("upgrading from %s (du %d)\n", limiter, upgraded);
         if (upgraded < 0) return -1;
         commander = commanderOfUnit(upgraded);
-        if (commander >= 0) upgradeAiUnit(upgraded, monster, 0);
+        if (commander >= 0) upgradeUnitInPlace(upgraded, monster, 0);
     }
     if (commander < 0) {
         commander = GAME_FN(int (*)(int, int, int, int), RVA_NEW_COMMANDER)(x, y, player, monster);
@@ -420,15 +433,9 @@ static int buyAiCommander(int player, int offer, int x, int y) {
             size_t n = 0;
             while (n < COMMANDER_NAME_SIZE - 1 && offered[n]) name[n] = offered[n], n++;
             name[n] = 0;
-            int made = G32(RVA_COMMANDERS + (size_t)commander * COMMANDER_SIZE);
-            if (upgraded >= 0 && made >= 0 && made < UNIT_TABLE_MAX) {
-                G32(RVA_COMMANDERS + (size_t)commander * COMMANDER_SIZE) = upgraded;
+            if (upgraded >= 0) {
                 G16(RVA_UNIT_MONSTER + (size_t)upgraded * UNIT_SIZE) = (short)monster;
-                G32(RVA_UNIT_LEADER + (size_t)upgraded * UNIT_SIZE) = -1;
-                G16(RVA_UNIT_HP + (size_t)made * UNIT_SIZE) = -1;
-                G32(RVA_UNIT_X + (size_t)made * UNIT_SIZE) = -1;
-                G32(RVA_UNIT_X + (size_t)made * UNIT_SIZE + 4) = -1;
-                G32(RVA_UNIT_LEADER + (size_t)made * UNIT_SIZE) = -1;
+                giveCommanderUnit(commander, upgraded);
             }
         } else {
             commander = -1;
@@ -877,16 +884,12 @@ static int lAiBuyOffer(lua_State *L) {
     int monster = PSLOT32(RVA_SHOP_OFFERS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE);
     int count = PSLOT32(RVA_SHOP_OFFER_COUNTS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE);
     int commander = *(const char *)playerSlotAddress(RVA_SHOP_OFFER_NAMES + (size_t)offer * SHOP_OFFER_TEXT_SIZE, player, PLAYER_BLOCK_SIZE) != 0;
-    int goldBefore = PSLOT32(RVA_PLAYER_INTS, player, PLAYER_BLOCK_SIZE), made = -1;
+    int goldBefore = PSLOT32(RVA_PLAYER_INTS, player, PLAYER_BLOCK_SIZE), made = -1, brought = 0;
     if (forSale) {
         made = buyShopItem(g, (int)player, (int)offer, item, (int)receiver, (int)x, (int)y);
-    } else if (commander) {
-        made = g->buyCommander((int)player, (int)offer, (int)x, (int)y);
-        g->makeSpawnbooster(made);
     } else {
-        g->buyTroops((int)player, (int)offer, (int)x, (int)y);
+        brought = buyMixedForScript(g, (int)player, (int)offer, (int)x, (int)y, humanTurn, &made);
     }
-    if (!forSale && (!commander || made >= 0)) addMixedRecruits((int)player, (int)offer, (int)x, (int)y, made, humanTurn);
     size_t square = ((size_t)x * MAP_COLUMN_SQUARES + (size_t)y) * SQUARE_SIZE;
     if (!forSale && !(flags & SHOP_FLAG_EXTRA)) G32(RVA_SQUARE_FLAGS + square) |= SQUARE_FLAG_RECRUITED;
     if (forSale ? made >= 0 : flags & SHOP_FLAG_ONCE) PSLOT32(RVA_SHOP_OFFER_COUNTS + (size_t)offer * 4, player, PLAYER_BLOCK_SIZE) = 0;
@@ -902,7 +905,7 @@ static int lAiBuyOffer(lua_State *L) {
     writeLog("ai_offer_bought", "mod=%s player=%lld offer=%lld monster=%d count=%d commander=%d new_commander=%d x=%lld y=%lld "
              "gold_before=%d gold_after=%d flags=0x%x", mod, (long long)player, (long long)offer, monster, count, commander, made,
              (long long)x, (long long)y, goldBefore, PSLOT32(RVA_PLAYER_INTS, player, PLAYER_BLOCK_SIZE), flags);
-    lua_pushboolean(L, !commander || made >= 0);
+    lua_pushboolean(L, brought);
     return 1;
 }
 
@@ -1017,7 +1020,7 @@ static int lPlanRitual(lua_State *L) {
 
 static int lTerrainMatch(lua_State *L) {
     lua_Integer code = luaL_checkinteger(L, 1), x = luaL_checkinteger(L, 2), y = luaL_checkinteger(L, 3);
-    if (code < TERRAIN_MATCH_CODE_MIN || code >= TERRAIN_TABLE_MAX) {
+    if ((code < TERRAIN_MATCH_CODE_MIN && !isTerrainRule(code)) || code >= TERRAIN_TABLE_MAX) {
         lua_pushnil(L);
         return 1;
     }

@@ -66,7 +66,7 @@ static const char *gameCallArgProblem(char letter, lua_Integer v) {
     case 'X': return v < 0 || v >= G32(RVA_BATTLE_WIDTH) ? "off_field" : NULL;
     case 'Y': return v < 0 || v >= BATTLE_ROWS ? "off_field" : NULL;
     case 't': return v < 0 || v >= TERRAIN_TABLE_MAX ? "bad_terrain" : NULL;
-    case 'q': return !isTerrainMatchCode(v) ? "bad_terrain" : NULL;
+    case 'q': return !isTerrainMatchCode(v) && !isTerrainRule(v) ? "bad_terrain" : NULL;
     case 'a': return v < 0 || v >= RITUAL_EFFECT_ID_COUNT ? "bad_ability" : NULL;
     case 'A': return v < 0 || v >= RITUAL_EFFECT_ID_COUNT || isUnitOffsetAbility(v) ? "bad_ability" : NULL;
     default: return v < INT_MIN || v > INT_MAX ? "out_of_range" : NULL;

@@ -234,13 +234,7 @@ static __attribute__((unused)) uint64_t indestructiblePromoteHook(uint64_t owner
 static void indestructibleNewUnitBefore(const CallInfo *call) {
     int monster = (int)call->args[4];
     if (!keptItemsSize || monster < 0 || monster >= MONSTER_TABLE_MAX || monsterAbility(monster, MONSTER_ABILITY_UNIQUE) <= 0) return;
-#ifndef __APPLE__
-    int preview = testFieldMonsterPreview.constructing && GetCurrentThreadId() == testFieldMonsterPreview.thread &&
-                  monster == testFieldMonsterPreview.monster;
-#else
-    int preview = 0;
-#endif
-    if (preview || testFieldAllowsSecondUnique()) return;
+    if (testFieldMakesSecondUnique(call)) return;
 #ifndef __APPLE__
     int unit = uniqueGroupUnitFirst(monster);
 #else

@@ -18,7 +18,7 @@ enum {
     CONSOLE_SAY_LANGUAGE, CONSOLE_SAY_DATA_CAP, CONSOLE_SAY_NO_EFFECT, CONSOLE_SAY_NEEDS_MOD, CONSOLE_SAY_INCLUDED, CONSOLE_SAY_NO_ENDEVENT, CONSOLE_SAY_NEEDS_GAME, CONSOLE_SAY_AT_END, CONSOLE_SAY_NO_OFFER,
     CONSOLE_SAY_NEEDS_CLASS, CONSOLE_SAY_EVENT_RAN, CONSOLE_SAY_EVENT_HELD, CONSOLE_SAY_NO_NEXT, CONSOLE_SAY_IN_BATTLE, CONSOLE_SAY_GONE, CONSOLE_SAY_SAVE_GONE, CONSOLE_SAY_SAVE_MADE_GONE,
     CONSOLE_SAY_NOT_SAVED, CONSOLE_SAY_NEEDS_SIGN, CONSOLE_SAY_STOPPED, CONSOLE_SAY_COMMAND_OFF, CONSOLE_SAY_NETWORK, CONSOLE_SAY_BUSY, CONSOLE_SAY_NO_MOD,
-    CONSOLE_SAY_NO_BLOCK, CONSOLE_SAY_NEEDS_RECNAME, CONSOLE_SAY_TOO_LONG, CONSOLE_SAYS
+    CONSOLE_SAY_NO_BLOCK, CONSOLE_SAY_NEEDS_RECNAME, CONSOLE_SAY_NEEDS_UNITS, CONSOLE_SAY_TOO_LONG, CONSOLE_SAYS
 };
 static const char *const CONSOLE_COMMAND_TEXTS[CONSOLE_SAYS] = {
     [CONSOLE_SAY_NOTHING_SELECTED] = "%s: nothing selected",
@@ -75,6 +75,7 @@ static const char *const CONSOLE_COMMAND_TEXTS[CONSOLE_SAYS] = {
     [CONSOLE_SAY_NO_MOD] = "No mod named %s",
     [CONSOLE_SAY_NO_BLOCK] = "end: nothing open",
     [CONSOLE_SAY_NEEDS_RECNAME] = "%s: offer of %s needs a recname, sells its own units alone until then",
+    [CONSOLE_SAY_NEEDS_UNITS] = "%s: offer of %s needs recxunits or recxcom; selling base offer",
     [CONSOLE_SAY_TOO_LONG] = "Line too long",
 };
 static const char *const CONSOLE_KIND_TEXTS[CONSOLE_NAME_KINDS] = {
@@ -272,11 +273,13 @@ static void sayConsole(int ink, int say, ...) {
     addConsoleRows(ink, text);
 }
 
-static int sayConsoleMixedNameless(const char *word, const char *monster) {
+static int sayConsoleMixedNeeds(int say, const char *word, const char *monster) {
     if (!consoleCommand.running) return 0;
-    sayConsole(CONSOLE_INK_NOTE, CONSOLE_SAY_NEEDS_RECNAME, word, monster);
+    sayConsole(CONSOLE_INK_NOTE, say, word, monster);
     return 1;
 }
+static int sayConsoleMixedNameless(const char *word, const char *monster) { return sayConsoleMixedNeeds(CONSOLE_SAY_NEEDS_RECNAME, word, monster); }
+static int sayConsoleMixedEmpty(const char *word, const char *monster) { return sayConsoleMixedNeeds(CONSOLE_SAY_NEEDS_UNITS, word, monster); }
 
 static int refuseConsoleLine(const char *reason, int say, ...) {
     char text[sizeof consoleCommand.error];
@@ -1132,7 +1135,7 @@ static int endConsolePaste(void) {
     }
     consolePaste.count = 0;
     consoleCommand.running = 1;
-    refuseNamelessMixedOffers();
+    refuseNamelessMixedOffers(), refuseEmptyMixedOffers();
     consoleCommand.running = 0;
     return named;
 }
@@ -1221,7 +1224,7 @@ static const struct { const char *words; void (*open)(void), (*undo)(void), (*fi
      "copyritual clearritspec",
      NULL, NULL, finishConsoleBlessings, NULL},
     {"classhero clearclasshero nomercs", NULL, NULL, NULL, classWordsAfterPass},
-    {"recxunits recxcom recname recvariant clearrec addunitrec addcomrec addmercrec", NULL, NULL, NULL, mixedRecruitsAfterPass},
+    {"recxunits recxcom recname recvariant recnobase clearrec addunitrec addcomrec addmercrec", NULL, NULL, NULL, mixedRecruitsAfterPass},
     {"newcorpsetype newcorpsekind selectcorpsetype addcorpsetype clearcorpsetype corpsetype corpsekind raisecorpses needcorpses excludecorpses maxraise raiseinto "
      "farraisedead farraiseanimals farraisecorpses raisedead raiseanimals reanimate reanimateinto putcorpses copyritual clearritspec",
      NULL, NULL, NULL, settleCorpseWords},
@@ -1229,6 +1232,7 @@ static const struct { const char *words; void (*open)(void), (*undo)(void), (*fi
      "enchenemyiron enchtrade enchenemytrade enchlibrary enchsummon enchenemysummon enchitem enchgoldbonus enchironbonus enchtradebonus "
      "enchminebonus enchseabonus enchpirate enchadventurer enchbrigand enchmerc enchfort copyritual clearritspec",
      NULL, NULL, NULL, enchantWordsAfterPass},
+    {"disenchantable disenchantname copyritual", NULL, NULL, NULL, disenchantWordsAfterPass},
     {"split copystats clearspec", NULL, NULL, NULL, splitWordsAfterPass},
     {"reanimate reanimateinto mutate", NULL, NULL, finishConsoleKills, NULL},
     {"randitemloc randnewitemloc", NULL, NULL, NULL, itemScryAfterPass},
@@ -1773,7 +1777,7 @@ static void runEventLineParts(const char *line, int level) {
 static void markConsoleGrounds(void) {
     int player = G32(RVA_TURN) < 0 ? -1 : G32(RVA_ACTIVE_PLAYER);
     GAME_FN(int (*)(int, int), RVA_MAP_BG_MARK)(-1, player);
-    for (int plane = PLANE_ELYSIUM2 + 1; plane <= lastCustomPlaneIndex(); plane++) GAME_FN(int (*)(int, int), RVA_MAP_BG_MARK)(plane, player);
+    markCustomPlaneImages(player);
 }
 
 static int runConsoleEvent(int mod) {

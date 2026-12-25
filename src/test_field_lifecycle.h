@@ -196,11 +196,21 @@ static int pointTestFieldUniqueRead(void) {
 }
 #endif
 
-static int testFieldNewUnitHook(int x, int y, int player, int commander, int monster) {
+static int isTestFieldNewUnit(int x, int y, int player) {
     const char *mod = runningLuaMod();
     int scope = testFieldLife.active && testFieldLife.depth > 0 && GetCurrentThreadId() == testFieldLife.thread && (!mod || !_stricmp(mod, testFieldLife.owner));
-    int fieldPlayer = player == 0 || player == TEST_BATTLE_ENEMY_PLAYER;
-    int local = scope && (fieldPlayer || player == 31) && ((x == testField.x && y == testField.y) || (x == -1 && y == -1));
+    return scope && (player == 0 || player == TEST_BATTLE_ENEMY_PLAYER || player == 31) && ((x == testField.x && y == testField.y) || (x == -1 && y == -1));
+}
+
+static int testFieldMakesSecondUnique(const CallInfo *call) {
+#ifndef __APPLE__
+    if (testFieldMonsterPreview.constructing && GetCurrentThreadId() == testFieldMonsterPreview.thread && (int)call->args[4] == testFieldMonsterPreview.monster) return 1;
+#endif
+    return testFieldLife.allowMultiple && isTestFieldNewUnit((int)call->args[0], (int)call->args[1], (int)call->args[2]);
+}
+
+static int testFieldNewUnitHook(int x, int y, int player, int commander, int monster) {
+    int fieldPlayer = player == 0 || player == TEST_BATTLE_ENEMY_PLAYER, local = isTestFieldNewUnit(x, y, player);
     TestFieldCreationSource source = fieldPlayer ? TEST_FIELD_ROSTER : TEST_FIELD_UNVERIFIED;
 #ifndef __APPLE__
     uintptr_t caller = observedNewUnitCaller;

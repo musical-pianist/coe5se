@@ -515,6 +515,7 @@ static long long afflictionExecuteRitual(int unit, int ritual, int x, int y, int
     afflictionCastDepth--;
     for (int i = 0; i < afftargStandInCount; i++) AFFLICTION_WORD(afftargStandIns[i].unit) &= ~afftargStandIns[i].bits;
     afftargStandInCount = 0;
+    if (!afflictionCastDepth) settleCastBirths();
     return result;
 }
 

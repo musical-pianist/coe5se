@@ -49,6 +49,11 @@ static int translateStringArgs(const int *stringArg, int slots, u64 *args,
     for (int k = 0, used = 0; k < slots; k++) {
         const char *s = (const char *)args[k];
         if (!stringArg[k] || !s || argWasLookedUp(s)) continue;
+        const char *terrains = shownTerrainRuleText(s);
+        if (terrains) {
+            args[k] = (u64)terrains;
+            continue;
+        }
         if (used >= MAX_TRANSLATED_ARGS || strlen(s) >= TRANSLATED_ARG_SIZE - 1) {
             all = 0;
             continue;

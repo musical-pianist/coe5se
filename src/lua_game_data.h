@@ -727,6 +727,12 @@ static const char *ritualEffectWord(int id) {
 }
 
 static void pushGameTerrainName(lua_State *L, int code) {
+    if (isTerrainRule(code)) {
+        char text[400];
+        readTerrainRuleText(code, 0, text, sizeof text);
+        lua_pushstring(L, text);
+        return;
+    }
     GAME_FN(void (*)(int), RVA_TERRAIN_NAME)(code);
     const char *text = (const char *)(gameBase + RVA_TERRAIN_NAME_TEXT);
     lua_pushlstring(L, text, strnlen(text, TERRAIN_NAME_TEXT_SIZE));
@@ -741,7 +747,7 @@ static int ritualTerrainAt(int code, int x, int y) {
         const char *have = (const char *)(gameBase + RVA_TERRAIN_TABLE + (size_t)here * TERRAIN_SIZE);
         return strncmp(need, have, TERRAIN_NAME_SIZE) == 0;
     }
-    if (code < -1 && code >= TERRAIN_MATCH_CODE_MIN) return GAME_FN(int (*)(int, int, int), RVA_TERRAIN_MATCH)(code, x, y) != 0;
+    if ((code < -1 && code >= TERRAIN_MATCH_CODE_MIN) || isTerrainRule(code)) return GAME_FN(int (*)(int, int, int), RVA_TERRAIN_MATCH)(code, x, y) != 0;
     return -1;
 }
 
@@ -751,11 +757,18 @@ static int isTerrainMatchCode(long long code) {
     return code >= TERRAIN_MATCH_CODE_MIN && code < TERRAIN_TABLE_MAX;
 }
 
+#define RITUAL_TERRAIN_RULE (-1987654321)
+#define RITUAL_TERRAIN_NONE (RITUAL_TERRAIN_RULE + 1)
+
+static int isTerrainRuleNumber(long long value) { return (int)value <= RITUAL_TERRAIN_RULE; }
+
+static int isNearbyEffect(long long id) { return id >= RITUAL_FX_NONEARBY1REQ && id < RITUAL_FX_NONEARBY1REQ + 10; }
+
 static int ritualNearbyRule(const unsigned char *fx, int *code) {
     int rule = *(const int *)fx - RITUAL_FX_NONEARBY1REQ;
     if (rule < 0 || rule >= 10) return -1;
     long long value = *(const long long *)(fx + RITUAL_FX_VALUE);
-    if (!isTerrainMatchCode(value)) return -1;
+    if (!isTerrainMatchCode(value) && !isTerrainRule(value)) return -1;
     *code = (int)value;
     return rule;
 }

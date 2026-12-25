@@ -215,9 +215,6 @@ static int gameSplitAbilityTotal(int unit, int ability, int add, char *out, int 
     return GAME_FN(int (*)(int, int, int, char *, int, int *), RVA_UNIT_ABILITY_TOTAL)(unit, ability, add, out, outIf, last);
 }
 static int gameSplitMaxHp(int unit) { return GAME_FN(int (*)(int), RVA_UNIT_MAX_HP)(unit); }
-static int gameSplitNewUnit(int x, int y, int player, int commander, int monster) {
-    return GAME_FN(int (*)(int, int, int, int, int), RVA_NEW_UNIT)(x, y, player, commander, monster);
-}
 static void gameSplitDeploy(int unit, int x, int y, int mode) {
     ((void (*)(int, int, int, int))siteEntry(SITE_BATTLE_DEPLOY_UNIT, GAME_PTR(RVA_BATTLE_DEPLOY_UNIT)))(unit, x, y, mode);
 }
@@ -251,7 +248,7 @@ static void wholeKillBegin(const CallInfo *call) { wholeKillUnit = (int)call->ar
 static void wholeKillEnd(const CallInfo *call) { (void)call, wholeKillUnit = -1; }
 
 static void splitNamesInit(void) {
-    splitGame.abilityTotal = gameSplitAbilityTotal, splitGame.maxHp = gameSplitMaxHp, splitGame.newUnit = gameSplitNewUnit;
+    splitGame.abilityTotal = gameSplitAbilityTotal, splitGame.maxHp = gameSplitMaxHp, splitGame.newUnit = makeDirectUnit;
     splitGame.deploy = gameSplitDeploy, splitGame.announce = gameSplitAnnounce, splitGame.settle = gameSplitSettle;
     int calls = redirectBattleCall(RVA_FIRSTSHAPE_ABILITY_CALL, RVA_UNIT_ABILITY_TOTAL, (void *)splitShapeHook, "firstshape_ability") +
                 redirectBattleCall(RVA_FIRSTSHAPE_MAX_HP_CALL, RVA_UNIT_MAX_HP, (void *)splitMaxHpHook, "firstshape_max_hp");

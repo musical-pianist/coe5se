@@ -254,11 +254,13 @@ static void carryCopiedMonsterWords(int source, int mod) {
     copyMoveWords(MOVE_WORD_MONSTER, source, target);
     copyTransportWords(source, target);
     copyAffresRules(0, source, target);
+    if (!copyStartAfflictions(source, target)) ok = 0;
     copyBlessMarks(source, target);
     copyHealArmyRules(0, source, target);
     if (featureOn(FEATURE_GROWTH) && !copyMonsterGrowth(source, target)) ok = 0;
     if (featureOn(FEATURE_SPLIT_NAMES) && !copyMonsterSplit(source, target)) ok = 0;
     if (!copyMonsterTripleEntity(source, target)) ok = 0;
+    if (!copyDisenchantName(0, source, target)) ok = 0;
     if (!copyMonsterWallWords(source, target)) ok = 0;
     copyMonsterUniqueGroup(source, target);
     if (!copyMonsterPlaneShapes(source, target, spellModName(mod), G32(RVA_MOD_LINE))) ok = 0;
@@ -285,6 +287,7 @@ static void carryCopiedItemWords(int source, int mod) {
     for (int i = 0; i < marks && ok; i++)
         if (monsterTags.itemMarks[i].monster == source) ok = addItemTagMark(target, monsterTags.itemMarks[i].tag);
     if (!copyItemReformBanishRefs(source, target)) ok = 0;
+    if (!copyDisenchantName(1, source, target)) ok = 0;
     if (!copyItemWallWords(source, target)) ok = 0;
     if ((bits && !growItemRes()) || !ok) refuseC5mLine("copystats", spellModName(mod), "out_of_memory", "line=%d", G32(RVA_MOD_LINE));
     if (target < monsterTags.itemResSize) monsterTags.itemRes[target] = (unsigned char)bits;
@@ -306,11 +309,13 @@ static void clearspecLineHook(const char *line, int level) {
     clearMonsterCarryWords(G32(RVA_MONSTER_CURRENT));
     clearTransportWords(G32(RVA_MONSTER_CURRENT));
     clearAffresRules(0, G32(RVA_MONSTER_CURRENT));
+    clearStartAfflictions(G32(RVA_MONSTER_CURRENT));
     clearMonsterBlessMarks(G32(RVA_MONSTER_CURRENT));
     clearHealArmyRules(0, G32(RVA_MONSTER_CURRENT));
     if (featureOn(FEATURE_GROWTH)) clearMonsterGrowth(G32(RVA_MONSTER_CURRENT));
     if (featureOn(FEATURE_SPLIT_NAMES)) clearMonsterSplit(G32(RVA_MONSTER_CURRENT));
     clearMonsterTripleEntity(G32(RVA_MONSTER_CURRENT));
+    clearDisenchantName(0, G32(RVA_MONSTER_CURRENT));
     clearMonsterWallWords(G32(RVA_MONSTER_CURRENT));
     clearMonsterUniqueGroup(G32(RVA_MONSTER_CURRENT));
     clearMonsterPlaneShapes(G32(RVA_MONSTER_CURRENT));
@@ -405,6 +410,7 @@ static int itemWordLineHook(const char *line, size_t len, int mod, int level) {
         indestructibleClear(item);
         itemSpellPathsClear(item);
         itemTaughtPathsClear(item);
+        clearDisenchantName(1, item);
         clearItemWallWords(item);
     }
     writeLog("item_words_cleared", "word=%.*s item=%d mod=%d", (int)len, line, item, mod);

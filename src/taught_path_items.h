@@ -176,6 +176,12 @@ static void learnPathsItemGone(int unit, int item) {
     }
 }
 
+static int countItemsGoneInFight(void) { return goneItemCount; }
+static void moveItemsGoneInFight(int from, int to, int first) {
+    for (int i = first; i < goneItemCount; i++)
+        if (itemsGoneInFight[i].unit == from) itemsGoneInFight[i].unit = to;
+}
+
 static void settleItemsGoneInFight(void) {
     if (!goneItemCount || *(const unsigned char *)GAME_PTR(RVA_IN_BATTLE)) return;
     for (int i = 0; i < goneItemCount; i++)

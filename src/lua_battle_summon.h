@@ -6,11 +6,16 @@
 
 static void moveUnitAfflictions(int from, int to);
 static void lendAfflictionSlot(int unit);
+static void moveUnitTaughtPaths(int from, int to);
+static void lendTaughtPathSlot(int unit);
+static int countItemsGoneInFight(void);
+static void moveItemsGoneInFight(int from, int to, int first);
 static int unitBattleCell(int unit, int *x, int *y);
 
 // ---- Units that stay, through the fight's end --------------------------------------------------
 static struct { int *list; int count, capacity; } stayingSummons;
 static int summonFightsDepth;
+static int summonFightGoneItems;
 static int battleSummonState;
 static unsigned char *parkedSlots;
 
@@ -47,11 +52,14 @@ static int unparkedSlot(int highest) {
 
 static void moveUnitSlot(int from, int to) {
     unsigned char *a = GAME_PTR(RVA_UNITS + (size_t)from * UNIT_SIZE), *b = GAME_PTR(RVA_UNITS + (size_t)to * UNIT_SIZE);
-    lendUnitSlot(to), lendAfflictionSlot(to);
+    lendUnitSlot(to), lendAfflictionSlot(to), lendTaughtPathSlot(to);
     memcpy(b, a, UNIT_SIZE);
     for (int p = UNIT_ITEM_SLOTS; p < ITEM_POSITION_MAX && unitExtraItemCount(from); p++)
         if (unitItemAt(from, p) >= 0) setUnitItemAt(to, p, unitItemAt(from, p)), setUnitItemAt(from, p, -1);
     moveUnitAfflictions(from, to);
+    moveUnitTaughtPaths(from, to);
+    moveItemsGoneInFight(from, to, summonFightGoneItems);
+    moveBanishRecords(from, to);
     G16(RVA_UNIT_PLAYER + (size_t)from * UNIT_SIZE) = -1, G16(RVA_UNIT_HP + (size_t)from * UNIT_SIZE) = 0;
     G16(RVA_UNIT_XP + (size_t)from * UNIT_SIZE) = -1;
     if (to > G32(RVA_UNIT_COUNT)) G32(RVA_UNIT_COUNT) = to;
@@ -59,7 +67,7 @@ static void moveUnitSlot(int from, int to) {
 
 static void battleSummonFightsBegin(const CallInfo *call) { (void)call, summonFightsDepth++; }
 static void battleSummonFightsEnd(const CallInfo *call) { (void)call, summonFightsDepth -= summonFightsDepth > 0; }
-static void battleSummonFightBegin(const CallInfo *call) { (void)call, stayingSummons.count = 0; }
+static void battleSummonFightBegin(const CallInfo *call) { (void)call, stayingSummons.count = 0, summonFightGoneItems = countItemsGoneInFight(); }
 
 static void battleSummonFightEnd(const CallInfo *call) {
     (void)call;
@@ -73,13 +81,18 @@ static void battleSummonFightEnd(const CallInfo *call) {
     for (int i = 0; i < count; i++) {
         int unit = stayingSummons.list[i];
         size_t at = (size_t)unit * UNIT_SIZE;
-        if (!parkedSlots[unit] || G16(RVA_UNIT_HP + at) <= 0 || G16(RVA_UNIT_PLAYER + at) < 0) continue;
+        if (G16(RVA_UNIT_HP + at) <= 0 || G16(RVA_UNIT_PLAYER + at) < 0) continue;
+        if (!parkedSlots[unit]) {
+            dropCommanderCasts(keepOtherUnit, unit);
+            continue;
+        }
         int to = unparkedSlot(highest);
         if (to < 0) {
             writeLogError("battle_summon_not_moved", "unit=%d reason=no_free_slot", unit);
             continue;
         }
         moveUnitSlot(unit, to);
+        dropCommanderCasts(keepOtherUnit, to);
         parkedSlots[to] = 1;
         writeLog("battle_summon_moved", "unit=%d to=%d monster=%d player=%d", unit, to, G16(RVA_UNIT_MONSTER + (size_t)to * UNIT_SIZE),
                  G16(RVA_UNIT_PLAYER + (size_t)to * UNIT_SIZE));
@@ -113,7 +126,7 @@ static int lBattleSummon(lua_State *L) {
     const char *reason = battleSummonProblem(monster, player, x, y, stays);
     int unit = -1, kept = stays && summonFightsDepth > 0;
     if (!reason) {
-        unit = GAME_FN(int (*)(int, int, int, int, int), RVA_NEW_UNIT)(G32(RVA_BATTLE_X), G32(RVA_BATTLE_Y), (int)player, -1, (int)monster);
+        unit = makeDirectUnit(G32(RVA_BATTLE_X), G32(RVA_BATTLE_Y), (int)player, -1, (int)monster);
         if (unit < 0) reason = "no_free_slot";
     }
     if (!reason && kept && !growList((void **)&stayingSummons.list, &stayingSummons.capacity, stayingSummons.count + 1, sizeof(int)))

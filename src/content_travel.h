@@ -1,6 +1,7 @@
 #pragma once
 
 #define CONTENT_WRITES_VERSION     1
+#define CONTENT_WRITES_RULES       2
 #define CONTENT_WRITE_WIDTH_MAX    4096
 #define FNV_OFFSET_64              0xcbf29ce484222325ull
 #define FNV_PRIME_64               0x100000001b3ull
@@ -58,6 +59,35 @@ static int compareContentWriteAt(const void *x, const void *y) {
 
 static int contentWritesChunkEntries;
 
+// ---- An ornearby line's terrains ------------------------------------------------------------------
+static const int *terrainRuleCodes(int code, int *single, int *count);
+static int terrainRuleOf(const int *codes, int count);
+#define RITUAL_FX_BYTES (RITUAL_FX_MAX * RITUAL_FX_SIZE)
+
+static int isEffectListWrite(int kind, int offset, int width) { return kind == CONTENT_RITUAL && offset == RITUAL_FX && width == RITUAL_FX_BYTES; }
+
+static int listedEffect(const unsigned char *list, int slot, long long *value) {
+    int id;
+    memcpy(&id, list + (size_t)slot * RITUAL_FX_SIZE, sizeof id);
+    memcpy(value, list + (size_t)slot * RITUAL_FX_SIZE + RITUAL_FX_VALUE, sizeof *value);
+    return id;
+}
+
+static int takeListedRules(unsigned char *list, int entry, SaveBuffer *rules) {
+    int taken = 0, single, count;
+    for (int s = 0; s < RITUAL_FX_MAX; s++) {
+        long long value, none = RITUAL_TERRAIN_NONE;
+        if (!isNearbyEffect(listedEffect(list, s, &value)) || !isTerrainRuleNumber(value)) continue;
+        memcpy(list + (size_t)s * RITUAL_FX_SIZE + RITUAL_FX_VALUE, &none, sizeof none);
+        if (!isTerrainRule(value)) continue;
+        const int *codes = terrainRuleCodes((int)value, &single, &count);
+        saveBufferInt(rules, entry), saveBufferInt(rules, s), saveBufferInt(rules, count);
+        for (int i = 0; i < count; i++) saveBufferInt(rules, codes[i]);
+        taken++;
+    }
+    return taken;
+}
+
 static void addContentWritesChunk(SaveList *list) {
     contentWritesChunkEntries = 0;
     if (saveTailPlayer >= 0 || netRoleNow() == NET_ROLE_OFFICIAL) return;
@@ -76,24 +106,38 @@ static void addContentWritesChunk(SaveList *list) {
         if (i == n - 1 || contentWriteKeyOrder(&contentWrites.writes[order[i]], &contentWrites.writes[order[i + 1]]))
             kept[order[i] - first] = 1;
     free(order);
-    SaveBuffer chunk = {0};
+    SaveBuffer chunk = {0}, entries = {0}, rules = {0};
     u64 mods = contentModsFingerprint();
-    int count = 0;
-    for (int i = 0; i < n; i++) count += kept[i];
-    saveBufferInt(&chunk, CONTENT_WRITES_VERSION);
-    saveBufferInt(&chunk, (int)(mods & 0xffffffffu));
-    saveBufferInt(&chunk, (int)(mods >> 32));
-    saveBufferInt(&chunk, count);
+    int count = 0, ruleCount = 0;
     for (int i = 0; i < n; i++) {
         if (!kept[i]) continue;
         const ContentWrite *w = &contentWrites.writes[first + i];
-        saveBufferInt(&chunk, w->kind);
-        saveBufferInt(&chunk, w->index);
-        saveBufferInt(&chunk, w->offset);
-        saveBufferInt(&chunk, w->width);
-        saveBufferAdd(&chunk, w->bytes, (size_t)w->width);
+        unsigned char effects[RITUAL_FX_BYTES];
+        const unsigned char *bytes = w->bytes;
+        if (isEffectListWrite(w->kind, w->offset, w->width)) {
+            memcpy(effects, w->bytes, sizeof effects);
+            ruleCount += takeListedRules(effects, count, &rules);
+            bytes = effects;
+        }
+        saveBufferInt(&entries, w->kind);
+        saveBufferInt(&entries, w->index);
+        saveBufferInt(&entries, w->offset);
+        saveBufferInt(&entries, w->width);
+        saveBufferAdd(&entries, bytes, (size_t)w->width);
+        count++;
     }
     free(kept);
+    saveBufferInt(&chunk, ruleCount ? CONTENT_WRITES_RULES : CONTENT_WRITES_VERSION);
+    saveBufferInt(&chunk, (int)(mods & 0xffffffffu));
+    saveBufferInt(&chunk, (int)(mods >> 32));
+    saveBufferInt(&chunk, count);
+    saveBufferAdd(&chunk, entries.bytes, entries.size);
+    if (ruleCount) {
+        saveBufferInt(&chunk, ruleCount);
+        saveBufferAdd(&chunk, rules.bytes, rules.size);
+    }
+    chunk.failed |= entries.failed | rules.failed;
+    free(entries.bytes), free(rules.bytes);
     if (!chunk.failed) contentWritesChunkEntries = count;
     writeLog("content_writes_written", "entries=%d listed=%d bytes=%zu", count, n, chunk.size);
     saveListAdd(list, SAVE_TAG_CWRT, &chunk);
@@ -116,12 +160,53 @@ static int undoPlayContentWrites(void) {
 
 typedef struct { int kind, index, offset, width; const unsigned char *bytes; } ContentWriteRead;
 
-static const char *readContentWritesPayload(const SaveChunk *chunk, u64 *mods, ContentWriteRead **out, int *count) {
+typedef struct { int entry, slot, count; const unsigned char *codes; } ContentRuleRead;
+
+static const char *readContentRules(SaveCursor *c, const ContentWriteRead *entries, int entryCount, ContentRuleRead **out, int *count) {
+    int n = saveCursorInt(c);
+    if (c->failed || n < 1 || n > (c->end - c->at) / 16) return "bad_chunk";
+    ContentRuleRead *r = malloc((size_t)n * sizeof *r);
+    if (!r) return "out_of_memory";
+    for (int i = 0; i < n; i++) {
+        long long value;
+        r[i].entry = saveCursorInt(c), r[i].slot = saveCursorInt(c), r[i].count = saveCursorInt(c);
+        int isWhole = !c->failed && r[i].entry >= 0 && r[i].entry < entryCount && r[i].slot >= 0 && r[i].slot < RITUAL_FX_MAX && r[i].count > 0 &&
+                      r[i].count <= (c->end - c->at) / 4 && isEffectListWrite(entries[r[i].entry].kind, entries[r[i].entry].offset, entries[r[i].entry].width) &&
+                      isNearbyEffect(listedEffect(entries[r[i].entry].bytes, r[i].slot, &value));
+        r[i].codes = c->at;
+        for (int k = 0; isWhole && k < r[i].count; k++) {
+            int code = saveCursorInt(c);
+            isWhole = code != -1 && !isTerrainRuleNumber(code);
+        }
+        if (isWhole) continue;
+        free(r);
+        return "bad_chunk";
+    }
+    *out = r, *count = n;
+    return NULL;
+}
+
+static int putListedRules(const ContentWriteRead *e, int entry, const ContentRuleRead *rules, int ruleCount, unsigned char *list) {
+    memcpy(list, e->bytes, RITUAL_FX_BYTES);
+    for (int i = 0; i < ruleCount; i++) {
+        if (rules[i].entry != entry) continue;
+        int *codes = malloc((size_t)rules[i].count * sizeof *codes);
+        if (!codes) return 0;
+        memcpy(codes, rules[i].codes, (size_t)rules[i].count * sizeof *codes);
+        long long number = terrainRuleOf(codes, rules[i].count);
+        free(codes);
+        if (!number) return 0;
+        memcpy(list + (size_t)rules[i].slot * RITUAL_FX_SIZE + RITUAL_FX_VALUE, &number, sizeof number);
+    }
+    return 1;
+}
+
+static const char *readContentWritesPayload(const SaveChunk *chunk, u64 *mods, ContentWriteRead **out, int *count, ContentRuleRead **rules, int *ruleCount) {
     SaveCursor c = {chunk->payload, chunk->payload + chunk->size, 0};
-    *out = NULL, *count = 0;
+    *out = NULL, *count = 0, *rules = NULL, *ruleCount = 0;
     int version = saveCursorInt(&c);
     if (c.failed) return "bad_chunk";
-    if (version != CONTENT_WRITES_VERSION) return "other_version";
+    if (version != CONTENT_WRITES_VERSION && version != CONTENT_WRITES_RULES) return "other_version";
     unsigned low = (unsigned)saveCursorInt(&c), high = (unsigned)saveCursorInt(&c);
     int n = saveCursorInt(&c);
     if (c.failed || n < 0 || n > chunk->size / 16) return "bad_chunk";
@@ -138,9 +223,12 @@ static const char *readContentWritesPayload(const SaveChunk *chunk, u64 *mods, C
         e[i].bytes = c.at;
         c.at += e[i].width;
     }
-    if (c.at != c.end) {
-        free(e);
-        return "bad_chunk";
+    const char *reason = version == CONTENT_WRITES_RULES ? readContentRules(&c, e, n, rules, ruleCount) : NULL;
+    if (!reason && c.at != c.end) reason = "bad_chunk";
+    if (reason) {
+        free(e), free(*rules);
+        *rules = NULL, *ruleCount = 0;
+        return reason;
     }
     *out = e, *count = n;
     return NULL;
@@ -206,7 +294,7 @@ static int contentValuePlace(const ContentWriteRead *e, int row) {
         return CONTENT_PLACE_NONE;
     }
     if (v->type == T_RITUAL_SUMMONS)
-        return e->offset == RITUAL_FX && e->width == RITUAL_FX_MAX * RITUAL_FX_SIZE ? CONTENT_PLACE_TAKES : CONTENT_PLACE_NONE;
+        return e->offset == RITUAL_FX && e->width == RITUAL_FX_BYTES ? CONTENT_PLACE_TAKES : CONTENT_PLACE_NONE;
     if (v->type == T_CLASS_STDTROOPS || v->type == T_CLASS_ABILITY || v->type == T_MONSTER_ABILITY) return CONTENT_PLACE_NONE;
     if (at < 0 || (stride2 ? at % stride2 || at / stride2 >= count2 : at != 0)) return CONTENT_PLACE_NONE;
     if (v->type == T_STR) {
@@ -276,6 +364,30 @@ static int isAttackEntryHuge(const ContentWriteRead *e) {
                                        field == MONSTER_ATTACK_VALUE ? own : contentFinalValue(CONTENT_MONSTER, e->index, row + MONSTER_ATTACK_VALUE, 8));
 }
 
+static int isRuleNumberEntry(const ContentWriteRead *e) {
+    const unsigned char *record = e->kind == CONTENT_RITUAL && e->offset >= RITUAL_FX && e->offset < RITUAL_FX + RITUAL_FX_BYTES ? contentRecord(CONTENT_RITUAL, e->index) : NULL;
+    if (!record || e->width > RITUAL_FX + RITUAL_FX_BYTES - e->offset) return 0;
+    unsigned char left[RITUAL_FX_BYTES], own[RITUAL_FX_BYTES];
+    memcpy(left, record + RITUAL_FX, sizeof left), memcpy(own, left, sizeof own);
+    memcpy(own + (e->offset - RITUAL_FX), e->bytes, (size_t)e->width);
+    for (int i = 0; contentReadEntries && i < contentReadCount; i++) {
+        const ContentWriteRead *o = &contentReadEntries[i];
+        if (o->kind == CONTENT_RITUAL && o->index == e->index && o->offset >= RITUAL_FX && o->offset < RITUAL_FX + RITUAL_FX_BYTES &&
+            o->width <= RITUAL_FX + RITUAL_FX_BYTES - o->offset)
+            memcpy(left + (o->offset - RITUAL_FX), o->bytes, (size_t)o->width);
+    }
+    if (!contentReadEntries) memcpy(left, own, sizeof left);
+    for (int s = 0; s < RITUAL_FX_MAX; s++) {
+        int at = RITUAL_FX + s * RITUAL_FX_SIZE, isId = e->offset <= at && e->offset + e->width > at;
+        int isValue = e->offset <= at + RITUAL_FX_VALUE && e->offset + e->width > at + RITUAL_FX_VALUE;
+        long long value, leftValue, was;
+        int id = listedEffect(own, s, &value), leftId = listedEffect(left, s, &leftValue), wasId = listedEffect(record + RITUAL_FX, s, &was);
+        if (isValue && isTerrainRuleNumber(value) && (isNearbyEffect(leftId) || isNearbyEffect(id))) return 1;
+        if (isId && !isValue && isNearbyEffect(id) && !isNearbyEffect(wasId) && (isTerrainRuleNumber(leftValue) || isTerrainRuleNumber(was))) return 1;
+    }
+    return 0;
+}
+
 static const char *contentWriteEntryRefusal(const ContentWriteRead *e) {
     const unsigned char *terrain = e->kind == CONTENT_TERRAIN && e->offset == TERRAIN_FLAGS && e->width == 8 ? contentRecord(CONTENT_TERRAIN, e->index) : NULL;
     if (terrain) {
@@ -294,6 +406,7 @@ static const char *contentWriteEntryRefusal(const ContentWriteRead *e) {
     const char *weapon = e->kind == CONTENT_WEAPON ? weaponEntryRefusal(e) : NULL;
     if (weapon) return weapon;
     if (e->kind == CONTENT_MONSTER && isAttackEntryHuge(e)) return "out_of_range";
+    if (isRuleNumberEntry(e)) return "out_of_range";
     if (e->kind == CONTENT_RITUAL && ((e->offset == RITUAL_LEVEL && e->width == 4) || (e->offset == RITUAL_FLAGS && e->width == 8))) {
         long long own = contentBytesValue(e->bytes, e->width);
         int level = (int)(e->offset == RITUAL_LEVEL ? own : contentFinalValue(CONTENT_RITUAL, e->index, RITUAL_LEVEL, 4));
@@ -370,11 +483,12 @@ static const char *contentWriteEntryRefusal(const ContentWriteRead *e) {
 
 static void useContentWritesChunk(const SaveChunk *chunk, SaveFile kind) {
     if (kind != SAVE_FILE_SAVE || netRoleNow() == NET_ROLE_OFFICIAL) return;
-    int undone = undoPlayContentWrites(), applied = 0, dropped = 0, n = 0;
+    int undone = undoPlayContentWrites(), applied = 0, dropped = 0, n = 0, ruleCount = 0;
     const char *reason = NULL;
     ContentWriteRead *e = NULL;
+    ContentRuleRead *rules = NULL;
     u64 mods = 0;
-    if (chunk) reason = readContentWritesPayload(chunk, &mods, &e, &n);
+    if (chunk) reason = readContentWritesPayload(chunk, &mods, &e, &n, &rules, &ruleCount);
     if (chunk && !reason && n && mods != contentModsFingerprint()) {
         writeLogWarning("content_writes_dropped", "file=save reason=mods_differ entries=%d", n);
         dropped = n, n = 0;
@@ -383,8 +497,11 @@ static void useContentWritesChunk(const SaveChunk *chunk, SaveFile kind) {
     contentReadEntries = e, contentReadCount = n;
     contentWriteUnlisted = 0;
     for (int i = 0; i < n; i++) {
+        unsigned char list[RITUAL_FX_BYTES];
+        int isList = ruleCount && isEffectListWrite(e[i].kind, e[i].offset, e[i].width);
         const char *why = contentWriteEntryRefusal(&e[i]);
-        if (!why) why = writeContent(e[i].kind, e[i].index, e[i].offset, e[i].bytes, e[i].width);
+        if (!why && isList && !putListedRules(&e[i], i, rules, ruleCount, list)) why = "out_of_memory";
+        if (!why) why = writeContent(e[i].kind, e[i].index, e[i].offset, isList ? list : e[i].bytes, e[i].width);
         if (why) {
             if (dropped < CONTENT_WRITES_DROPS_LOGGED)
                 writeLogWarning("content_writes_dropped", "file=save reason=%s at=%d kind=%d index=%d offset=%d width=%d", why, i, e[i].kind, e[i].index,
@@ -393,6 +510,6 @@ static void useContentWritesChunk(const SaveChunk *chunk, SaveFile kind) {
         } else applied++;
     }
     contentReadEntries = NULL, contentReadCount = 0;
-    free(e);
+    free(e), free(rules);
     if (chunk || undone) writeLog("content_writes_read", "undone=%d applied=%d dropped=%d role=%d", undone, applied, dropped, netRoleNow());
 }

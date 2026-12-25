@@ -63,7 +63,7 @@ static void redrawSeatSight(int seat) {
     memset(playerSlotAddress(RVA_PLAYER_PLANE_SEEN, seat, PLANE_SEEN_ROW), 0xff, PLANE_SEEN_ROW);
     GAME_FN(void (*)(int), RVA_UPDATE_DRAW_SQUARES)(seat);
     GAME_FN(int (*)(int, int), RVA_MAP_BG_MARK)(-1, seat);
-    for (int index = PLANE_ELYSIUM2 + 1; index <= lastCustomPlaneIndex(); index++) GAME_FN(int (*)(int, int), RVA_MAP_BG_MARK)(index, seat);
+    markCustomPlaneImages(seat);
     GAME_FN(void (*)(void), RVA_RESET_SQUARE_CACHE)();
 #else
     (void)seat;

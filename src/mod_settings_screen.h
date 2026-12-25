@@ -762,11 +762,14 @@ static void modsRunHook(int level) {
     partlyReadBeforePass(level);
     corpseWordsBeforePass(level);
     commanderCastsBeforePass(level);
+    resurrectBeforePass(level);
     enchantWordsBeforePass(level);
+    ritualTerrainsBeforePass(level);
     ritualMenusBeforePass(level);
     itemScryBeforePass(level);
     itemSlotsBeforePass(level);
     afflictionWordsBeforePass(level);
+    afflictionSourcesBeforePass(level);
     blessPoolsBeforePass(level);
     testFieldBeforePass(level);
     keepWeaponsBeforePass(level);
@@ -777,6 +780,7 @@ static void modsRunHook(int level) {
     secondLinesBeforePass(level);
     killWordsBeforePass(level);
     tripleEntitiesBeforePass(level);
+    disenchantNamesBeforePass(level);
     wallWordsBeforePass(level);
     splitWordsBeforePass(level);
     modPicturesBeforePass(level);
@@ -818,12 +822,14 @@ static void modsRunHook(int level) {
     applyLoadedSaveFactions(level);
     resolveFactionNames(level);
     enchantWordsAfterPass(level);
+    disenchantWordsAfterPass(level);
     resolveTaughtPathKeys(level);
     ritualWordsAfterPass(level);
     blessPoolsAfterPass(level);
     itemScryAfterPass(level);
     corpseWordsAfterPass(level);
     afflictionOutcomesAfterPass(level);
+    afflictionSourcesAfterPass(level);
     splitWordsAfterPass(level);
     if (featureOn(FEATURE_MONSTER_STEPS)) monsterStepsAfterPass(level);
     killWordsAfterPass(level);

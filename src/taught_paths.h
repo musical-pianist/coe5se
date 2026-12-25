@@ -184,8 +184,17 @@ static int setTaughtPath(int unit, TaughtPath entry) {
     return 1;
 }
 
+static void noteTaughtPathUnit(int unit);
 static void clearUnitTaughtPaths(int unit) {
     while (unitTaughtPathCount(unit)) removeTaughtPathAt(unit, unitTaughtPaths[unit].count - 1);
+}
+
+static void moveUnitTaughtPaths(int from, int to) {
+    if (!taughtUnitInRange(from) || !taughtUnitInRange(to) || from == to) return;
+    clearUnitTaughtPaths(to);
+    for (int i = 0; i < unitTaughtPaths[from].count; i++) setTaughtPath(to, unitTaughtPaths[from].list[i]);
+    if (unitTaughtPaths[from].count) noteTaughtPathUnit(from), noteTaughtPathUnit(to);
+    clearUnitTaughtPaths(from);
 }
 
 static void noteTaughtPathUnit(int unit) {

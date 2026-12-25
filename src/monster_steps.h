@@ -155,6 +155,7 @@ static void holdReformMonster(int unit, int *monster) {
 static int (*gameTerrainMatch)(int code, int x, int y);
 static int terrainMatchHook(int code, int x, int y) {
     if (isTerrainMatchCode(code)) return gameTerrainMatch(code, x, y);
+    if (isTerrainRule(code)) return matchTerrainRule(code, x, y);
     for (int i = 0; i < steps.codeCount; i++)
         if (steps.codes[i] == code) return 0;
     if (growList((void **)&steps.codes, &steps.codeCapacity, steps.codeCount + 1, sizeof *steps.codes)) steps.codes[steps.codeCount++] = code;

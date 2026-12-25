@@ -72,6 +72,18 @@ static int lastCustomPlaneIndex(void) {
     return last < PLANE_RECORDS_MOVED ? last : PLANE_INDEX_LAST_MOVED;
 }
 
+// ---- The ground picture ---------------------------------------------------------------------------
+
+static void markCustomPlaneImages(int player) {
+    for (int index = PLANE_ELYSIUM2 + 1; index <= lastCustomPlaneIndex(); index++) GAME_FN(int (*)(int, int), RVA_MAP_BG_MARK)(index, player);
+}
+
+static int sightImagesHook(int plane, int player) {
+    int unchanged = GAME_FN(int (*)(int, int), RVA_MAP_BG_MARK)(plane, player);
+    markCustomPlaneImages(player);
+    return unchanged;
+}
+
 // ---- Discovered planes and Reveal Map -----------------------------------------------------------
 
 static int planeDiscovered(int index) { return (planeField(index, PLANE_FLAGS) & PLANE_FLAG_DISCOVERED) != 0; }
@@ -259,6 +271,7 @@ static int installCustomPlaneViewHooks(int *wanted) {
         {RVA_PLANE_INFO_ICON_CALL,           RVA_SPRITE_BUTTON, (void *)planeInfoIconHook,       "plane_info_icon"},
         {RVA_REVEAL_MAP_CALL,                RVA_REVEAL_MAP_FOR, (void *)revealMapPlaneHook,     "reveal_map"},
         {RVA_PLANE_DISCOVERED_NEXT_CALL,     RVA_DEAD_UNITS_PASS, (void *)planeDiscoveredNextHook, "plane_discovered"},
+        {RVA_UPDATE_SIGHT_BG_MARK_CALL,      RVA_MAP_BG_MARK,   (void *)sightImagesHook,         "sight_images"},
     };
     int ok = 0;
     *wanted = (int)(sizeof CALLS / sizeof CALLS[0]);
