@@ -51,6 +51,16 @@ static int declinedNamedLine(const char *line, size_t len) {
     return spellWordIs(line, len, SPLIT_WORD);
 }
 
+static int declinedCommanderLocLine(const char *line, size_t len, int kind) {
+    const char *args = line + len;
+    long long place;
+    if (kind != RECORD_RITUAL || !spellWordIs(line, len, "randomloc")) return 0;
+    skipSpaces(&args);
+    if (!readSpellNumber(&args, &place) || place != RANDOMLOC_COMMANDER) return 0;
+    skipSpaces(&args);
+    return startsScryPlayer(args);
+}
+
 static int declinedWordHere(const char *line, size_t len, int kind) {
     if (kind == RECORD_ITEM && itemBlockWord(line, len)) return 1;
     if ((kind == RECORD_ITEM || kind == RECORD_RITUAL) && spellWordIs(line, len, SPELLWEAPON_WORD)) return 1;
@@ -89,7 +99,8 @@ static int commandLineNeedsCoe5se(const char *line, int mod, int level) {
                     declinedBlessPoolLine(line, len, mod, level) | declinedTerrainRecruitLine(line, len, mod, level);
     int named = isHomePlaneNameLine(line, len) || declinedOffsetNameLine(line, len, level) || declinedNameListLine(line, len, level) ||
                 isNamedEnchantLine(line, len, level) || declinedFactionNameLine(line, len);
-    int content = level == 2 && (declinedFlagOffLine(line, len, kind) || declinedNamedLine(line, len) || declinedWordHere(line, len, kind));
+    int content = level == 2 && (declinedFlagOffLine(line, len, kind) || declinedNamedLine(line, len) ||
+                                declinedCommanderLocLine(line, len, kind) || declinedWordHere(line, len, kind));
     return word[0] && (blockLine || named || content || (!isGameWord(word) && !gameLearnedWord(word)));
 }
 

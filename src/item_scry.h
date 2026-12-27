@@ -1,4 +1,4 @@
-// ---- randitemloc and randnewitemloc: a ritual's target on a square holding a matching item ----------------------
+// ---- randitemloc, randnewitemloc and randomloc 3 <player>: a ritual's target on an item's or a commander's square ----
 #pragma once
 
 #define ITEM_SCRY_MARK        0x4953ULL
@@ -6,11 +6,22 @@
 #define ITEM_SCRY_WORD_SIZE   32
 #define ITEM_SCRY_SEEN        2
 #define ITEM_SCRY_PLAYERS     24
+#define SCRY_PLAYER_NONE      (-1000)
+#define SCRY_PLAYER_ANY       (-1)
+#define SCRY_PLAYER_CASTER    (-2)
+#define SCRY_PLAYER_LAST      30
+#define RANDOMLOC_COMMANDER   3
 
 enum { ITEM_SCRY_TAG = 1, ITEM_SCRY_NAME, ITEM_SCRY_COMMAND };
 
 typedef struct {
-    int ritual, unseenFirst;
+    int player;
+    char faction[FACTION_NAME_SIZE];
+} ScryPlayer;
+
+typedef struct {
+    int ritual, unseenFirst, commanders;
+    ScryPlayer owner;
 } ItemScrySet;
 
 typedef struct {
@@ -31,8 +42,9 @@ static struct {
     int ruleCount, ruleCapacity;
     int state;
     int casterPlayer;
+    int casterUnit;
     unsigned char *picked;
-} itemScry = {.casterPlayer = -1};
+} itemScry = {.casterPlayer = -1, .casterUnit = -1};
 
 static int (*itemScryRandom)(int n);
 static int (*itemScryPlaneAt)(int x, int y);
@@ -94,33 +106,54 @@ static int itemScrySetMatches(int set, int item) {
 
 static int itemScryOnPlane(int plane, int x, int y) { return plane < 0 || itemScryPlaneAt(x, y) == plane; }
 
+static int scryPlayerCounts(const ScryPlayer *of, int owner, int player) {
+    if (owner < 0) return 0;
+    if (of->faction[0]) return owner == factionSlotNamed(of->faction);
+    if (of->player == SCRY_PLAYER_NONE) return owner < ITEM_SCRY_PLAYERS && !itemScrySameTeam(owner, player);
+    if (of->player == SCRY_PLAYER_ANY) return 1;
+    return owner == (of->player == SCRY_PLAYER_CASTER ? player : of->player);
+}
+
+static int scryUnitCounts(const ScryPlayer *of, int unit, int player, int plane, int *x, int *y) {
+    if (unit < 0 || unit >= UNIT_TABLE_MAX) return 0;
+    size_t at = (size_t)unit * UNIT_SIZE;
+    if ((short)G16(RVA_UNIT_HP + at) <= 0) return 0;
+    *x = G32(RVA_UNIT_X + at), *y = G32(RVA_UNIT_X + 4 + at);
+    if (*x < 0 || *y < 0 || *x >= G32(RVA_MAP_W) || *y >= G32(RVA_MAP_H) || *x >= MAP_COLUMNS_MAX || *y >= MAP_COLUMN_SQUARES) return 0;
+    return scryPlayerCounts(of, (short)G16(RVA_UNIT_PLAYER + at), player) && itemScryOnPlane(plane, *x, *y);
+}
+
+static void itemScryMarkHolder(int set, int unit, int player, int plane) {
+    int x, y;
+    if (!scryUnitCounts(&itemScry.sets[set].owner, unit, player, plane, &x, &y)) return;
+    int positions = unitExtraItemCount(unit) ? ITEM_POSITION_MAX : UNIT_ITEM_SLOTS;
+    for (int p = 0; p < positions; p++)
+        if (itemScrySetMatches(set, unitItemAt(unit, p))) {
+            itemScry.picked[(size_t)x * MAP_COLUMN_SQUARES + (size_t)y] = 1;
+            return;
+        }
+}
+
 static int itemScryMarkSquares(int set, int player, int plane, int *unseen) {
     int w = G32(RVA_MAP_W), h = G32(RVA_MAP_H), squares = 0;
+    const ScryPlayer *of = &itemScry.sets[set].owner;
+    int onGround = !of->faction[0] && (of->player == SCRY_PLAYER_NONE || of->player == SCRY_PLAYER_ANY);
     if (w > MAP_COLUMNS_MAX) w = MAP_COLUMNS_MAX;
     if (h > MAP_COLUMN_SQUARES) h = MAP_COLUMN_SQUARES;
     *unseen = 0;
-    for (int x = 0; x < w; x++)
+    for (int x = 0; onGround && x < w; x++)
         for (int y = 0; y < h; y++) {
             const short *ground = groundItemsAt(x, y);
             int found = 0;
             for (int i = 0; i < GROUND_ITEMS_PER_SQUARE && ground[i] >= 0 && !found; i++) found = itemScrySetMatches(set, ground[i]);
             if (found && itemScryOnPlane(plane, x, y)) itemScry.picked[(size_t)x * MAP_COLUMN_SQUARES + (size_t)y] = 1;
         }
-    int last = G32(RVA_LAST_COMMANDER);
-    for (int c = 0; c <= last && c < COMMANDER_TABLE_MAX; c++) {
-        int unit = G32(RVA_COMMANDERS + (size_t)c * COMMANDER_SIZE);
-        if (unit < 0 || unit >= UNIT_TABLE_MAX) continue;
-        size_t at = (size_t)unit * UNIT_SIZE;
-        int x = G32(RVA_UNIT_X + at), y = G32(RVA_UNIT_X + 4 + at), owner = (short)G16(RVA_UNIT_PLAYER + at);
-        if ((short)G16(RVA_UNIT_HP + at) <= 0 || x < 0 || y < 0 || x >= w || y >= h || owner < 0 || owner >= ITEM_SCRY_PLAYERS ||
-            itemScrySameTeam(owner, player) || !itemScryOnPlane(plane, x, y))
-            continue;
-        int positions = unitExtraItemCount(unit) ? ITEM_POSITION_MAX : UNIT_ITEM_SLOTS;
-        for (int p = 0; p < positions; p++)
-            if (itemScrySetMatches(set, unitItemAt(unit, p))) {
-                itemScry.picked[(size_t)x * MAP_COLUMN_SQUARES + (size_t)y] = 1;
-                break;
-            }
+    if (!of->faction[0] && of->player == SCRY_PLAYER_NONE) {
+        int last = G32(RVA_LAST_COMMANDER);
+        for (int c = 0; c <= last && c < COMMANDER_TABLE_MAX; c++) itemScryMarkHolder(set, G32(RVA_COMMANDERS + (size_t)c * COMMANDER_SIZE), player, plane);
+    } else {
+        int last = G32(RVA_UNIT_COUNT);
+        for (int u = 0; u <= last && u < UNIT_TABLE_MAX; u++) itemScryMarkHolder(set, u, player, plane);
     }
     for (int x = 0; x < w; x++)
         for (int y = 0; y < h; y++)
@@ -145,6 +178,22 @@ static void itemScryTakeSquare(int n, int unseenOnly, int player, int *x, int *y
         }
 }
 
+static int scryTakeCommander(int set, int player, int plane, int *unseen, int *x, int *y) {
+    int last = G32(RVA_LAST_COMMANDER), found = 0, cx, cy;
+    *unseen = 0;
+    for (int pass = 0, n = -1; pass < 2; pass++) {
+        for (int c = 0; c <= last && c < COMMANDER_TABLE_MAX; c++) {
+            int unit = G32(RVA_COMMANDERS + (size_t)c * COMMANDER_SIZE);
+            if (unit == itemScry.casterUnit || !scryUnitCounts(&itemScry.sets[set].owner, unit, player, plane, &cx, &cy)) continue;
+            int hidden = itemScrySeenAt(player, cx, cy) < ITEM_SCRY_SEEN;
+            if (!pass) found++, *unseen += hidden;
+            else if ((hidden || !*unseen) && n-- == 0) *x = cx, *y = cy;
+        }
+        if (!pass && found) n = itemScryRandom(*unseen ? *unseen : found);
+    }
+    return found;
+}
+
 static __attribute__((unused)) int itemScryAtEffect(int ritual, int effect, int plane, int *x, int *y) {
     if (ritual < 0 || ritual >= ritualSlotCount() || effect < 0 || effect >= RITUAL_FX_MAX) return 0;
     const long long *fx = ritualWordEffect(ritualWordRecord(ritual), effect);
@@ -152,6 +201,11 @@ static __attribute__((unused)) int itemScryAtEffect(int ritual, int effect, int 
     if (set < 0) return 0;
     int player = itemScry.casterPlayer, unseen = 0;
     *x = *y = -1;
+    if (itemScry.sets[set].commanders) {
+        int found = scryTakeCommander(set, player, plane, &unseen, x, y);
+        writeLog("commander_loc_target", "ritual=%d player=%d plane=%d commanders=%d unseen=%d x=%d y=%d", ritual, player, plane, found, unseen, *x, *y);
+        return 1;
+    }
     if (!itemScry.picked) itemScry.picked = calloc((size_t)MAP_COLUMNS_MAX * MAP_COLUMN_SQUARES, 1);
     if (!itemScry.picked) {
         writeLogWarning("item_scry_target", "ritual=%d reason=out_of_memory", ritual);
@@ -195,14 +249,60 @@ static int readItemScryCommand(const char *word, ItemScryRule *r) {
 
 static int installItemScry(void);
 
+static const char *readScryPlayer(const char **p, ScryPlayer *of) {
+    if (**p == '"') {
+        char name[FACTION_NAME_SIZE + 2];
+        int len = readSpellQuoted(p, name, sizeof name), player = len > 0 && len < FACTION_NAME_SIZE ? playerNamed(name) : -1;
+        if (player < 0) return "unknown_faction";
+        of->player = player;
+        if (player > SCRY_PLAYER_LAST) snprintf(of->faction, sizeof of->faction, "%.*s", FACTION_NAME_SIZE - 1, name);
+        return NULL;
+    }
+    long long number;
+    if (!readSpellNumber(p, &number) || number < SCRY_PLAYER_CASTER || number > SCRY_PLAYER_LAST) return "bad_player";
+    of->player = (int)number;
+    return NULL;
+}
+
+static int scryPlayerFirst(const char *p) {
+    if (*p == '-' || (*p >= '0' && *p <= '9')) return 1;
+    const char *end = *p == '"' ? strchr(p + 1, '"') : NULL;
+    if (!end) return 0;
+    end++;
+    skipSpaces(&end);
+    return !isLineEnd(end);
+}
+
+static int addScrySet(const char *word, const char *mod, const ItemScrySet *set, int line) {
+    const char *reason = NULL;
+    int max = 0;
+    if (itemScry.setCount >= ITEM_SCRY_SETS_MAX) reason = "too_many_lines", max = ITEM_SCRY_SETS_MAX;
+    else if (!growList((void **)&itemScry.sets, &itemScry.setCapacity, itemScry.setCount + 1, sizeof *itemScry.sets) ||
+             !growList((void **)&itemScry.rules, &itemScry.ruleCapacity, itemScry.ruleCount + 1, sizeof *itemScry.rules))
+        reason = "out_of_memory";
+    else if (!addRitualWordEffect(set->ritual, RITUAL_FX_RANDOMLOC, (long long)itemScryValue(itemScry.setCount)))
+        reason = "too_many_effects", max = RITUAL_FX_MAX;
+    if (reason) {
+        refuseC5mLine(word, mod, reason, "line=%d ritual=%.48s max=%d cause=%s", line, (const char *)ritualWordRecord(set->ritual), max,
+                      strcmp(reason, "too_many_lines") ? "-" : CAUSE_ALL_MODS);
+        return -1;
+    }
+    itemScry.sets[itemScry.setCount] = *set;
+    return itemScry.setCount++;
+}
+
 static void itemScryLine(const char *word, int unseenFirst, const char *args, int mod, int level) {
     if (level != 2) return;
     int ritual = G32(RVA_RITUAL_CURRENT), line = G32(RVA_MOD_LINE);
     const char *p = args, *reason = NULL;
     ItemScryRule r = {.line = line};
     snprintf(r.mod, sizeof r.mod, "%s", spellModName(mod));
+    ItemScrySet set = {ritual, unseenFirst, 0, {SCRY_PLAYER_NONE, ""}};
     skipSpaces(&p);
-    if (!strncmp(p, "tag", 3) && (p[3] == ' ' || p[3] == '\t' || isLineEnd(p + 3))) {
+    if (scryPlayerFirst(p)) reason = readScryPlayer(&p, &set.owner);
+    skipSpaces(&p);
+    if (reason) p = "";
+    else if (!strncmp(p, "tag", 3) && (p[3] == ' ' || p[3] == '\t' || isLineEnd(p + 3))) {
         p += 3;
         char name[MONSTER_TAG_NAME_SIZE];
         int len = readTagName(&p, name, sizeof name);
@@ -238,21 +338,33 @@ static void itemScryLine(const char *word, int unseenFirst, const char *args, in
         refuseC5mLine(word, r.mod, reason, "line=%d text=%.40s", line, args);
         return;
     }
-    const char *ritualName = (const char *)ritualWordRecord(ritual);
-    int max = 0;
-    if (itemScry.setCount >= ITEM_SCRY_SETS_MAX) reason = "too_many_lines", max = ITEM_SCRY_SETS_MAX;
-    else if (!growList((void **)&itemScry.sets, &itemScry.setCapacity, itemScry.setCount + 1, sizeof *itemScry.sets) ||
-             !growList((void **)&itemScry.rules, &itemScry.ruleCapacity, itemScry.ruleCount + 1, sizeof *itemScry.rules))
-        reason = "out_of_memory";
-    else if (!addRitualWordEffect(ritual, RITUAL_FX_RANDOMLOC, (long long)itemScryValue(itemScry.setCount)))
-        reason = "too_many_effects", max = RITUAL_FX_MAX;
+    r.set = addScrySet(word, r.mod, &set, line);
+    if (r.set >= 0) itemScry.rules[itemScry.ruleCount++] = r;
+}
+
+static int startsScryPlayer(const char *text) { return *text == '-' || *text == '"' || isdigit((unsigned char)*text); }
+
+static const char *randomlocLineHook(const char *line, size_t len, int mod, int level) {
+    if (level != 2 || !spellWordIs(line, len, "randomloc")) return line;
+    const char *p = line + len;
+    long long kind;
+    skipSpaces(&p);
+    if (!readSpellNumber(&p, &kind) || kind != RANDOMLOC_COMMANDER) return line;
+    skipSpaces(&p);
+    if (!startsScryPlayer(p)) return line;
+    int ritual = G32(RVA_RITUAL_CURRENT), at = G32(RVA_MOD_LINE);
+    if (ritual < 0 || ritual >= ritualSlotCount()) return line;
+    ItemScrySet set = {ritual, 1, 1, {SCRY_PLAYER_NONE, ""}};
+    const char *reason = readScryPlayer(&p, &set.owner);
+    skipSpaces(&p);
+    if (!reason && !isLineEnd(p)) reason = "text_after_word";
+    if (!reason && !installItemScry()) reason = "not_installed";
     if (reason) {
-        refuseC5mLine(word, r.mod, reason, "line=%d ritual=%.48s max=%d cause=%s", line, ritualName, max, strcmp(reason, "too_many_lines") ? "-" : CAUSE_ALL_MODS);
-        return;
+        refuseC5mLine("randomloc", spellModName(mod), reason, "line=%d text=%.40s", at, line + len);
+        return NULL;
     }
-    r.set = itemScry.setCount++;
-    itemScry.sets[r.set] = (ItemScrySet){ritual, unseenFirst};
-    itemScry.rules[itemScry.ruleCount++] = r;
+    addScrySet("randomloc", spellModName(mod), &set, at);
+    return NULL;
 }
 
 static void randitemlocLine(const char *args, int mod, int level) { itemScryLine("randitemloc", 0, args, mod, level); }
@@ -270,7 +382,8 @@ static int copyItemScryRitual(int source, int target) {
             !growList((void **)&itemScry.sets, &itemScry.setCapacity, itemScry.setCount + 1, sizeof *itemScry.sets))
             return 0;
         int to = itemScry.setCount++;
-        itemScry.sets[to] = (ItemScrySet){target, itemScry.sets[from].unseenFirst};
+        itemScry.sets[to] = itemScry.sets[from];
+        itemScry.sets[to].ritual = target;
         fx[1] = (long long)itemScryValue(to);
         int count = itemScry.ruleCount;
         for (int i = 0; i < count; i++) {
@@ -305,10 +418,12 @@ static void itemScryAfterPass(int level) {
 
 static long long (*nextItemScryExecute)(int, int, int, int, int, int);
 static __attribute__((unused)) long long itemScryExecuteRitual(int unit, int ritual, int x, int y, int percent, int pay) {
-    int outer = itemScry.casterPlayer;
+    int outer = itemScry.casterPlayer, outerUnit = itemScry.casterUnit;
+    itemScry.casterUnit = unit;
     itemScry.casterPlayer = unit >= 0 && unit < UNIT_TABLE_MAX ? (short)G16(RVA_UNIT_PLAYER + (size_t)unit * UNIT_SIZE) : -1;
     long long result = nextItemScryExecute(unit, ritual, x, y, percent, pay);
     itemScry.casterPlayer = outer;
+    itemScry.casterUnit = outerUnit;
     return result;
 }
 

@@ -502,6 +502,9 @@
 #define LAYOUT_ELEMENT_COLUMN_X                0x0c
 #define LAYOUT_ELEMENT_WIDTH                   0x10
 #define LAYOUT_ELEMENT_TYPE                    0x60
+#define LAYOUT_ELEMENT_DIVISOR                 0x24
+#define LAYOUT_ELEMENT_SPRITE_KIND             0x64
+#define LAYOUT_ELEMENT_SPRITE                  0x66
 #define LAYOUT_ELEMENT_LINE_END                0x6c
 #define LAYOUT_ELEMENT_LABEL                   0x58
 #define LAYOUT_ELEMENT_COLOUR                  0x14
@@ -5126,6 +5129,8 @@
 #define RVA_UNIT_LONGEST_RANGE                 ADDR(        0x3208e0,          MAC_NOT_FOUND)
 #define RVA_UNIT_ATTACK_ROW_COPY               ADDR(        0x321ef0,          MAC_INLINED)
 #define RVA_MAP_TOKEN_ITEMS                    ADDR(        0x09af80,          MAC_INLINED)
+#define RVA_MAP_TOKEN_PICTURE_LOAD_CALL        ADDR(        0x09b5c8,          0x10037c2a0)
+#define RVA_MAP_TOKEN_PICTURE_SLOT_CALL        ADDR(        0x09b608,          0x10037c2d0)
 #define RVA_MAP_TOKEN_ITEM_ICON_CALL           ADDR(        0x09b805,          0x10037c474)
 #define RVA_SAVE_UNIT_ITEMS_LOOP               ADDR(        0x18c0d4,          0x1004f09b8)
 #define RVA_LOAD_UNIT_ITEMS_READ               ADDR(        0x18d47d,          0x1004ef3e0)

@@ -1,6 +1,6 @@
 #pragma once
 
-#define ENTRY_HOOK_COUNT 108
+#define ENTRY_HOOK_COUNT 109
 #ifndef __APPLE__
 static const EntryHookSite ENTRY_HOOK_SITES[ENTRY_HOOK_COUNT] = {
     {"find_all_mods", 0x1c9640, 5, 0, {{0, 0}}},
@@ -111,6 +111,7 @@ static const EntryHookSite ENTRY_HOOK_SITES[ENTRY_HOOK_COUNT] = {
     {"wait_for_click", 0x23ec30, 5, 0, {{0, 0}}},
     {"summon_to_unit", 0x2d5db0, 5, 0, {{0, 0}}},
     {"summon_at_square", 0x2d7210, 5, 0, {{0, 0}}},
+    {"layout_pass", 0x0304e0, 6, 0, {{0, 0}}},
 };
 #else
 static const EntryHookSite ENTRY_HOOK_SITES[ENTRY_HOOK_COUNT] = {
@@ -222,5 +223,6 @@ static const EntryHookSite ENTRY_HOOK_SITES[ENTRY_HOOK_COUNT] = {
     {"wait_for_click", 0x485000, 16, 0, {{0, 0}}},
     {"summon_to_unit", 0x357d34, 16, 0, {{0, 0}}},
     {"summon_at_square", 0x356dd0, 16, 0, {{0, 0}}},
+    {"layout_pass", 0x34198c, 16, 0, {{0, 0}}},
 };
 #endif

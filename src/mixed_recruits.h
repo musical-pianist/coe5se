@@ -834,23 +834,7 @@ static int listMixedRowKinds(const MixedOffer *o, int variant, int lead, int kin
     return count;
 }
 
-static int gameMixedFigureWidth(int sprite) {
-    int figure = 0, height = 0;
-    GAME_FN(int (*)(int, int, int), RVA_LOAD_SPRITE)(SPRITE_KIND_MONSTER, sprite, 4);
-    GAME_FN(void (*)(int, int, int *, int *), RVA_SPRITE_FIGURE_SIZE)(SPRITE_KIND_MONSTER, sprite, &figure, &height);
-    size_t at = (size_t)SPRITE_KIND_MONSTER * SPRITES_PER_KIND + (size_t)sprite;
-    int wide = ((const short *)GAME_PTR(RVA_SPRITE_WIDTHS))[at], high = ((const short *)GAME_PTR(RVA_SPRITE_HEIGHTS))[at];
-    const int *replaced = ((int *const *)GAME_PTR(RVA_SPRITE_REPLACED))[SPRITE_KIND_MONSTER];
-    const char *path = replaced && replaced[sprite] >= 0 ? ((const char *const *)GAME_PTR(RVA_EXTERNAL_IMAGE_PATHS))[replaced[sprite]] : NULL;
-    for (int x = wide - 1; path && 2 * (x + 1) - wide > figure; x--)
-        for (int y = 0; y < high; y++) {
-            int r = 0, g = 0, b = 0, a = 0;
-            if (GAME_FN(int (*)(const char *, int, int, int *, int *, int *, int *, int), RVA_IMAGE_CACHE_SAMPLE)(path, x, y, &r, &g, &b, &a, 0) != 1 || !a || !(r | g | b)) continue;
-            figure = 2 * (x + 1) - wide;
-            break;
-        }
-    return figure < 1 || figure > wide ? wide : figure;
-}
+static int gameMixedFigureWidth(int sprite) { return listFigureWidth(sprite); }
 static int (*mixedFigureWidthOf)(int sprite) = gameMixedFigureWidth;
 static int mixedFigureWidth(int sprite) {
     if (!mixedFigures[sprite]) mixedFigures[sprite] = (short)mixedFigureWidthOf(sprite);

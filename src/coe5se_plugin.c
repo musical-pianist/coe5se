@@ -213,6 +213,7 @@ static void refuseFactionPlanesAfterScripts(int level);
 static void applyLoadedSavePlanes(int level);
 static void applyLoadedSaveFactions(int level);
 static const char *factionNameLineHook(const char *line, size_t len, int mod, int level);
+static const char *randomlocLineHook(const char *line, size_t len, int mod, int level);
 static const char *factionNameEventLine(const char *line, int level, const char *mod);
 static int declinedFactionNameLine(const char *line, size_t len);
 static void checkEventOptionsLine(const char *line, int level, const char *mod);
@@ -2221,6 +2222,7 @@ static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u6
 #include "rec_bonus.h"
 #include "shop_chances.h"
 #include "rec_flags.h"
+#include "card_pictures.h"
 #include "mixed_recruits.h"
 #include "recruit_variants.h"
 #include "terrain_recruits.h"
@@ -2321,7 +2323,6 @@ static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u6
 #include "taught_path_words.h"
 #include "enchant_words.h"
 #include "disenchant_order.h"
-#include "item_scry.h"
 #include "affliction_effects.h"
 #include "affliction_outcomes.h"
 #include "affliction_sources.h"
@@ -2336,6 +2337,7 @@ static u64 modErrorDialogWrapper(u64 title, u64 text, u64 a3, u64 a4, u64 a5, u6
 #include "faction_movers.h"
 #include "faction_saves.h"
 #include "faction_names.h"
+#include "item_scry.h"
 #include "event_options.h"
 #include "event_portals.h"
 #include "game_imports.h"
@@ -2491,6 +2493,7 @@ static void startCoe5se(const char *via) {
     if (featureOn(FEATURE_MONSTER_STEPS)) monsterStepsInit();
     if (featureOn(FEATURE_RITUAL_TERRAINS)) ritualTerrainsInit();
     if (featureOn(FEATURE_MOD_PICTURES)) modPicturesInit();
+    if (featureOn(FEATURE_MOD_PICTURES)) cardPicturesInit();
     if (featureOn(FEATURE_BATTLE_TOKENS)) battleTokenWordsInit();
     if (featureOn(FEATURE_WEAPON_TRAITS)) beamWidthInit();
     if (featureOn(FEATURE_WEAPON_TRAITS)) minRangeInit();

@@ -150,6 +150,8 @@ static void runModCommandLineBody(const char *line, int mod, int level) {
     }
     if (featureOn(FEATURE_MOD_PICTURES)) line = modPictureLineHook(line, len, mod, level);
     if (!line) return;
+    if (featureOn(FEATURE_RITUAL_WORDS)) line = randomlocLineHook(line, len, mod, level);
+    if (!line) return;
     int copySource = copystatsCarrySource(line, level);
     int copyItemSource = copystatsItemCarrySource(line, level), copyRitualSource = copyritualCarrySource(line, level);
     if (featureOn(FEATURE_MONSTER_STEPS)) monsterStepLine(line, len, mod, level);

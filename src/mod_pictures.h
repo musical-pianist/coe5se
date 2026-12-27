@@ -177,7 +177,9 @@ static void giveTerrainClearPicture(int terrain) {
 }
 
 static void modPicturesBeforePass(int level) {
-    if (level == 2) modPictures.firstLost = -1;
+    if (level != 2) return;
+    modPictures.firstLost = -1;
+    cardPicturesBeforePass();
 }
 
 static int readModPictureName(const char *args, int mod, const char **name, char *path, size_t size) {
